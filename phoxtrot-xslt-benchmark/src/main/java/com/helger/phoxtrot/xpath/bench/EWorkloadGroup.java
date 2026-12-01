@@ -48,7 +48,9 @@ public enum EWorkloadGroup implements IHasID <String>
   /** Many small transformations in the threading modes: {@link SmallTransformWorkload}. */
   SMALL ("small"),
   /** The rounding stylesheets: {@link RoundingWorkload}. */
-  ROUNDING ("rounding");
+  ROUNDING ("rounding"),
+  /** Predicate filters over a node list: {@link PredicateFilterWorkload}. */
+  FILTER ("filter");
 
   /** The case of the XPath group that runs the rule set. */
   public static final String XPATH_RULES = "rules";
@@ -111,6 +113,9 @@ public enum EWorkloadGroup implements IHasID <String>
         for (final String sCase : RoundingWorkload.CASES)
           ret.add (sCase);
         break;
+      case FILTER:
+        ret.addAll (PredicateFilterWorkload.getAllCaseIDs ());
+        break;
     }
     return ret;
   }
@@ -150,6 +155,8 @@ public enum EWorkloadGroup implements IHasID <String>
         if (RoundingWorkload.getCaseOrNull (sCase) != null)
           return new RoundingWorkload (sCase, nSize);
         break;
+      case FILTER:
+        return new PredicateFilterWorkload (sCase, nSize);
     }
     throw new IllegalArgumentException ("Unknown case '" + sCase + "' of group '" + m_sID + "'");
   }

@@ -1848,3 +1848,78 @@ library (so `xsl:evaluate` sees them) and the library of the static expressions,
    Tests: a function contributed on one factory is available in stylesheets of that factory (call and
    `function-available`, also in `use-when`) and unknown (XPST0017) in stylesheets of another factory; a global
    function stays available on both.
+
+## Suggestions from the ph-schematron Saxon vs. phoxtrot benchmark (2026-12-01)
+
+ph-schematron's `BenchmarkSaxonVsPhoxtrot` (module `ph-schematron-benchmarks`, JMH, phoxtrot 0.5.0 against Saxon-HE
+13.1, JDK 25) compiles the BII core order rules (`BIICORE-UBL-T01.sch`, one abstract pattern with 457 `sch:param` and
+about 2,000 asserts) 6.5 times slower on phoxtrot with the SchXslt 1 XSLT 1.0 stylesheets (7,950 against 1,224 ms) and
+1.8 to 2 times slower with the XSLT 2.0 stylesheets of SchXslt 1 and SchXslt 2. Everywhere else phoxtrot compiles
+faster (0.3 to 0.65 of Saxon's time).
+
+### S57 - Predicate filters over a node list: cost per node and invariant parts evaluated per node
+
+Status: items 1 and 2 done (2026-12-01), item 3 open. The name predicates became candidate predicates
+(`XPathEvaluator._isCandidatePredicateTrue`): an `and` of `=`/`eq` comparisons of `@a`, a child `a` (`=` only), `.`,
+`string(@a)`, `string()`/`string(.)` or a name accessor with a candidate-invariant value. The value is evaluated once
+per filter (when the first candidate reaches it, so an empty sequence raises nothing), atomised once (a temporary tree
+too) and compared as strings with the string value of the untyped node. Typed nodes and values that are not exactly
+xs:string/xs:untypedAtomic still take the generic comparison. `[@a]` and `[a]` test the attributes or children
+directly. New benchmark group `filter` (`PredicateFilterWorkload`, the cases E to J below), JDK 21, ms per run,
+before/after: E `attr-var` 277/67, F `attr-substring` 519/66, G `attr-substring-tree` 588/67, I `string-attr-var`
+286/55, H `attr-literal` 614/65, J `count-attr` 194/55. E and F are now within the Saxon figures below; H and J
+remain about 30 to 50 times Saxon's, which only item 3 (evaluating the whole filter once per loop) would change.
+
+Timed per step (SchXslt 1.10.1, best of three warm runs): `include` 5 ms, `compile-for-svrl` 4 ms and the compilation
+of the created XSLT 18 ms (Saxon 44 ms) are fast. All of the difference is in `xslt/1.0/expand.xsl`: 8,047 ms against
+1,163 ms on Saxon (`xslt/2.0/expand.xsl`: 7,906 against 4,716 ms). For every `@test`, `@context`, `@select` and
+`@value` of the instantiated pattern, `expand.xsl` calls the recursive named template `schxslt:replace-params` once per
+parameter, and each call evaluates
+
+```xml
+<xsl:variable name="replacement" select="key('schxslt:params', $instanceId)[@name = substring($param, 2)]/@value"/>
+```
+
+where `$param` is a temporary tree (`xsl:variable` with an `xsl:choose` body). That is about 2,000 x 457 filters over
+457 nodes, around 400 million evaluations of the predicate. The sort of the parameters and the recursive string
+templates are not the problem (phoxtrot is about 3 times faster than Saxon on the recursion alone).
+
+Isolated with a document of 457 `<p name="..." value="..."/>` and 40 x 457 filters
+(`<xsl:for-each select="root/p[position() <= 40]"><xsl:for-each select="/root/p">` ... `</xsl:for-each></xsl:for-each>`,
+`$all` = `key('params', generate-id(root))`), milliseconds per run, version 1.0 (2.0 similar):
+
+| Filter in the inner loop | Saxon | phoxtrot | Ratio |
+| ------------------------ | ----: | -------: | ----: |
+| E `$all[@name = $s]`, `$s` = `string(@name)` in a variable | 65 | 276 | 4.2 |
+| F `$all[@name = substring($param, 2)]`, `$param` a string | 75 | 459 | 6.1 |
+| G as F, `$param` a temporary tree (as in `expand.xsl`) | 68 | 519 | 7.6 |
+| I `$all[string(@name) = $s]` | 69 | 339 | 4.9 |
+| H `$all[@name = 'param400']` (invariant for the whole loop) | 2 | 240 | 120 |
+| J `count($all[@name])` (invariant for the whole loop) | 1 | 190 | 190 |
+
+1. **Cost per node of a simple predicate (E).** About 33 ns per node against 8 ns on Saxon for
+   `[@name = $s]`. A JFR profile of `expand.xsl` shows no single hot spot, but the general machinery per node:
+   `SequenceTypeMatcher._convertNoCompat` / `matches` / `_convertSingleAtomic` (6.4, 6.1, 2.7 %),
+   `NodeTestMatcher.matches` (6.2 %), `AtomicComparator._generalCompare10` (6.1 %), `XPathOperators.invokeBuiltIn`
+   (5.7 %), `XdmAtomic.getAsDouble` (4.9 %), `XmlWhitespace.isXmlWhitespace` (5.3 %), `XPathOperators.atomize` (4.3 %),
+   `XdmAtomic.<init>` (3.7 %), `Preconditions.checkFromToIndex` (11 %, sub lists) and `Arrays.copyOf` (3 %).
+   Proposal: a fast path for a predicate that compares an attribute or child of the context node with a string value
+   (no sequence type conversion and no `XdmAtomic` per node: compare the string value of the node directly), and no
+   sub list or array copy per predicate evaluation.
+2. **Invariant parts of a predicate are evaluated for every node (F, G against E).** `substring($param, 2)` does not
+   depend on the focus, but it is evaluated, and the temporary tree `$param` atomised, once per node of the filtered
+   sequence. S30 does not cover it: its arguments are only a variable and a literal ("an argument with work" is
+   required), and S30 explicitly looks nothing up in a predicate. Saxon evaluates such an operand once per filter
+   (F costs it 10 ms more than E, phoxtrot 183 ms).
+   Proposal: evaluate the operands of a predicate that do not depend on the focus (no context item, `position`,
+   `last`, no context-dependent functions) once per evaluation of the filter expression, before the loop over the
+   nodes; this includes the atomisation of a variable bound to a temporary tree.
+3. **Expressions invariant for the whole loop (H, J).** Saxon evaluates `$all[@name = 'param400']` once, phoxtrot
+   for every iteration of the enclosing `xsl:for-each`. Not the cause in `expand.xsl` (there the filter depends on the
+   parameter of the template call), so lower priority; it would extend the memo of S30 to filter expressions whose
+   variables are bound outside the loop.
+
+Tests: the timings of E to J as regression benchmarks (E and F within a factor of 2 of Saxon); for item 2 a predicate
+with a focus-independent operand that raises an error only if evaluated (must not raise for an empty sequence, as
+now); ph-schematron `BenchmarkSaxonVsPhoxtrot -p scenario=biicore-t01` and
+`SVRLPhoxtrotVsSaxonComparisonTest` (no SVRL difference).

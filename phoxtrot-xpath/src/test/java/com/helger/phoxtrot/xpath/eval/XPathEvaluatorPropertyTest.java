@@ -262,6 +262,46 @@ public final class XPathEvaluatorPropertyTest
   private static final String [] NAME_CANDIDATES = { "//node()", "//*", "child::node()", "//@*", "(//*, //@*)" };
 
   /**
+   * Predicates that compare a string of the candidate (attribute, child elements, the candidate
+   * itself, <code>fn:string</code> of these) with a value that is the same for every candidate,
+   * with <code>{V}</code> for the value, and two existence predicates.
+   */
+  private static final String [] STRING_PREDICATES = { "@x = {V}",
+                                                       "@x eq {V}",
+                                                       "{V} = @x",
+                                                       "@p:x = {V}",
+                                                       "a = {V}",
+                                                       "p:b = {V}",
+                                                       ". = {V}",
+                                                       ". eq {V}",
+                                                       "string(@x) = {V}",
+                                                       "string(@y) eq {V}",
+                                                       "string() = {V}",
+                                                       "string(.) eq {V}",
+                                                       "@x = {V} and . = 'a'",
+                                                       "@x != {V}",
+                                                       "@x",
+                                                       "a" };
+
+  private static final String [] STRING_VALUES = { "'1'",
+                                                   "'a'",
+                                                   "''",
+                                                   "' '",
+                                                   "xs:untypedAtomic('a')",
+                                                   "xs:anyURI('a')",
+                                                   "xs:token('a')",
+                                                   "1",
+                                                   "('1', 'a')",
+                                                   "()",
+                                                   "$v",
+                                                   "substring($v, 2)",
+                                                   "concat($v, '')",
+                                                   "error()",
+                                                   "//@y" };
+
+  private static final String [] STRING_CANDIDATES = { "//node()", "//*", "//@*", "(//*, //@*)", "(//*, 1)" };
+
+  /**
    * Expressions with built-in calls in loops that the run memo keeps
    * (<code>CallMemo</code>), each with a reference whose arguments are passed
    * through an inline function, which makes the calls ineligible.
@@ -610,6 +650,39 @@ public final class XPathEvaluatorPropertyTest
                                                                     .replace ("name()", "string(node-name(.))");
                                      m_aHelper.assertEquivalent (sCandidates + "[" + sPred + "]",
                                                                  sCandidates + "[" + sReference + "]",
+                                                                 aDoc,
+                                                                 aV,
+                                                                 aW);
+                                   });
+  }
+
+  /**
+   * A predicate that compares a string of the candidate with a value that is the same for every
+   * candidate (evaluated once per filter and compared as strings, see
+   * <code>XPathEvaluator._isCandidatePredicateTrue</code>) and an existence predicate
+   * <code>[@x]</code> give the same results and errors as the same predicate in a form that takes
+   * the generic evaluation, also when the value raises an error.
+   */
+  @Test
+  public void testStringPredicates ()
+  {
+    new PropertyChecker ().setTries (300)
+                          .forAll (XPathPropertyTestHelper.DOCUMENTS,
+                                   Generators.lists (Generators.ints (0, 100), 3, 3),
+                                   NAME_VARIABLE_VALUES,
+                                   NAME_VARIABLE_VALUES,
+                                   (sXml, aChoice, aV, aW) -> {
+                                     final IXdmNode aDoc = XPathPropertyTestHelper.parse (sXml);
+                                     final String sCandidates = STRING_CANDIDATES[aChoice.get (0).intValue () %
+                                                                                  STRING_CANDIDATES.length];
+                                     final String sPred = STRING_PREDICATES[aChoice.get (1).intValue () %
+                                                                            STRING_PREDICATES.length].replace ("{V}",
+                                                                                                               STRING_VALUES[aChoice.get (2)
+                                                                                                                                    .intValue () %
+                                                                                                                             STRING_VALUES.length]);
+                                     // The reference has another shape, so it takes the generic evaluation
+                                     m_aHelper.assertEquivalent (sCandidates + "[" + sPred + "]",
+                                                                 sCandidates + "[if (exists(.)) then (" + sPred + ") else ()]",
                                                                  aDoc,
                                                                  aV,
                                                                  aW);

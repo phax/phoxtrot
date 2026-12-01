@@ -99,10 +99,10 @@ public final class XPathEvaluator
   // Results of _evalFocusIndependentPredicate besides a 1-based position
   private static final int SELECT_ALL = 0;
   private static final int SELECT_NONE = -1;
-  /** The name accessors of a name predicate (see _getNameComparisons) */
+  /** The name accessors that take a node as argument (see _isCandidateInvariant) */
   private static final Set <String> NAME_ACCESSORS = Set.of ("name", "local-name", "namespace-uri");
-  /** The maximum nesting of <code>and</code> in a name predicate */
-  private static final int MAX_NAME_COMPARISONS = 8;
+  /** The maximum nesting of <code>and</code> in a candidate predicate */
+  private static final int MAX_CANDIDATE_COMPARISONS = 8;
   private static final AbstractCompiledExpr [] NO_EXPRS = new AbstractCompiledExpr [0];
 
   @PresentForCodeCoverage
@@ -256,51 +256,174 @@ public final class XPathEvaluator
   }
 
   /**
-   * One comparison of a name predicate (see
-   * {@link #_getNameComparisons(AbstractCompiledExpr, DynamicContext)}): a name accessor of the candidate
-   * compared for equality with an expression that has the same value for every candidate. The
-   * strings of that value are computed on first use, so within one predicate application.
+   * @return The element name of a descendant or descendant-or-self step with an
+   *         exact name test, which the name index of a document can answer;
+   *         <code>null</code> for any other step.
+   */
+  @Nullable
+  private static XdmQName _getExactName (@Nullable final NodeTest aTest)
+  {
+    if (aTest == null ||
+        aTest.kind () != ENodeTestKind.NAME ||
+        aTest.anyName () ||
+        aTest.anyNamespace () ||
+        aTest.anyLocalName ())
+      return null;
+    return aTest.name ();
+  }
+
+  /**
+   * What a comparison of a candidate predicate (see
+   * {@link #_getCandidateComparisons(AbstractCompiledExpr, DynamicContext)}) reads from the
+   * candidate.
+   */
+  private enum ECandidateAccessor
+  {
+    /** <code>fn:name()</code> */
+    NAME,
+    /** <code>fn:local-name()</code> */
+    LOCAL_NAME,
+    /** <code>fn:namespace-uri()</code> */
+    NAMESPACE_URI,
+    /** <code>@a</code>: the typed value of the attribute of an exact name */
+    ATTRIBUTE,
+    /** <code>a</code>: the typed values of the child elements of an exact name */
+    CHILD,
+    /** <code>.</code>: the typed value of the candidate */
+    SELF,
+    /** <code>string(@a)</code>: the string value of the attribute, "" without one */
+    STRING_OF_ATTRIBUTE,
+    /** <code>string()</code>, <code>string(.)</code>: the string value of the candidate */
+    STRING_OF_SELF;
+
+    /** @return <code>true</code> for the three name accessors. */
+    boolean isName ()
+    {
+      return this == NAME || this == LOCAL_NAME || this == NAMESPACE_URI;
+    }
+  }
+
+  /**
+   * One comparison of a candidate predicate (see
+   * {@link #_getCandidateComparisons(AbstractCompiledExpr, DynamicContext)}): a name or a string of
+   * the candidate compared for equality with an expression that has the same value for every
+   * candidate. The strings of that value are computed on first use, so within one predicate
+   * application.
    */
   @NotThreadSafe
-  private static final class NameComparison
+  private static final class CandidateComparison
   {
     private final AbstractCompiledExpr m_aComparison;
-    // Local name of fn:name, fn:local-name or fn:namespace-uri
-    private final String m_sAccessor;
+    private final ECandidateAccessor m_eAccessor;
+    // The node test of ATTRIBUTE, CHILD and STRING_OF_ATTRIBUTE, null otherwise
+    private final NodeTest m_aTest;
     private final AbstractCompiledExpr m_aValue;
     private final boolean m_bValueComparison;
     private boolean m_bEvaluated;
     // Null if the value needs the generic comparison
     private String [] m_aStrings;
 
-    NameComparison (@NonNull final ComparisonNode aComparison,
-                    @NonNull final String sAccessor,
-                    @NonNull final AbstractCompiledExpr aValue)
+    CandidateComparison (@NonNull final ComparisonNode aComparison,
+                         @NonNull final ECandidateAccessor eAccessor,
+                         @Nullable final NodeTest aTest,
+                         @NonNull final AbstractCompiledExpr aValue)
     {
       m_aComparison = aComparison;
-      m_sAccessor = sAccessor;
+      m_eAccessor = eAccessor;
+      m_aTest = aTest;
       m_aValue = aValue;
       m_bValueComparison = aComparison.m_eOp == EComparisonOp.VALUE_EQ;
     }
   }
 
   /**
-   * @return The local name of the accessor if the expression is a static call of
-   *         <code>fn:name()</code>, <code>fn:local-name()</code> or <code>fn:namespace-uri()</code>
-   *         without argument (the context node) that resolves to the built-in implementation,
-   *         otherwise <code>null</code>.
+   * What a candidate predicate reads from the candidate (see {@link CandidateComparison}).
+   *
+   * @param eAccessor
+   *        The kind of access.
+   * @param test
+   *        The node test of a step, <code>null</code> for the other kinds.
+   */
+  @Immutable
+  private record CandidateAccessor (@NonNull ECandidateAccessor eAccessor, @Nullable NodeTest test)
+  {}
+
+  /**
+   * @return The node test of a relative path of one <code>attribute::</code> or
+   *         <code>child::</code> step (as given) with an exact name test, no predicates and no
+   *         postfix expression, otherwise <code>null</code>.
    */
   @Nullable
-  private static String _getNameAccessor (@NonNull final IExpr aExpr, @NonNull final DynamicContext aCtx)
+  private static NodeTest _getSingleNamedStep (@NonNull final IExpr aExpr, @NonNull final EAxis eAxis)
   {
-    if (!(aExpr instanceof final IExpr.FunctionCallExpr aCall) ||
-        !aCall.args ().isEmpty () ||
-        !XdmConstants.NS_FN.equals (aCall.name ().namespaceUri ()))
+    if (!(aExpr instanceof final IExpr.PathExpr aPath) ||
+        aPath.start () != null ||
+        aPath.absolute () ||
+        aPath.steps ().size () != 1)
       return null;
-    final String sLocalName = aCall.name ().localName ();
-    if (!NAME_ACCESSORS.contains (sLocalName) || !_isDefaultImplementation (aCall, aCtx))
+    final IExpr.StepExpr aStep = aPath.steps ().get (0);
+    if (aStep.axis () != eAxis || aStep.postfix () != null || !aStep.predicates ().isEmpty ())
       return null;
-    return sLocalName;
+    return _getExactName (aStep.test ()) == null ? null : aStep.test ();
+  }
+
+  /**
+   * Recognise what one side of a comparison reads from the candidate: a built-in name accessor
+   * without argument (<code>name()</code>, <code>local-name()</code>,
+   * <code>namespace-uri()</code>), the built-in <code>fn:string</code> of the context item or of
+   * one attribute (<code>string()</code>, <code>string(.)</code>, <code>string(@a)</code>), the
+   * context item (<code>.</code>), an attribute (<code>@a</code>) or, for a general comparison
+   * only (a value comparison would raise an error for two of them), the child elements of a name
+   * (<code>a</code>).
+   *
+   * @return The accessor, or <code>null</code> for any other expression.
+   */
+  @Nullable
+  private static CandidateAccessor _getCandidateAccessor (@NonNull final IExpr aExpr,
+                                                          final boolean bValueComparison,
+                                                          @NonNull final DynamicContext aCtx)
+  {
+    if (aExpr instanceof IExpr.ContextItemExpr)
+      return new CandidateAccessor (ECandidateAccessor.SELF, null);
+    if (aExpr instanceof final IExpr.FunctionCallExpr aCall)
+    {
+      if (!XdmConstants.NS_FN.equals (aCall.name ().namespaceUri ()))
+        return null;
+      final String sLocalName = aCall.name ().localName ();
+      final ECandidateAccessor eAccessor;
+      NodeTest aTest = null;
+      if (aCall.args ().isEmpty ())
+        eAccessor = switch (sLocalName)
+        {
+          case "name" -> ECandidateAccessor.NAME;
+          case "local-name" -> ECandidateAccessor.LOCAL_NAME;
+          case "namespace-uri" -> ECandidateAccessor.NAMESPACE_URI;
+          case "string" -> ECandidateAccessor.STRING_OF_SELF;
+          default -> null;
+        };
+      else
+        if (aCall.args ().size () == 1 && sLocalName.equals ("string"))
+        {
+          final IExpr aArg = aCall.args ().get (0);
+          aTest = _getSingleNamedStep (aArg, EAxis.ATTRIBUTE);
+          if (aTest != null)
+            eAccessor = ECandidateAccessor.STRING_OF_ATTRIBUTE;
+          else
+            eAccessor = aArg instanceof IExpr.ContextItemExpr ? ECandidateAccessor.STRING_OF_SELF : null;
+        }
+        else
+          eAccessor = null;
+      if (eAccessor == null || !_isDefaultImplementation (aCall, aCtx))
+        return null;
+      return new CandidateAccessor (eAccessor, aTest);
+    }
+    NodeTest aTest = _getSingleNamedStep (aExpr, EAxis.ATTRIBUTE);
+    if (aTest != null)
+      return new CandidateAccessor (ECandidateAccessor.ATTRIBUTE, aTest);
+    aTest = bValueComparison ? null : _getSingleNamedStep (aExpr, EAxis.CHILD);
+    if (aTest != null)
+      return new CandidateAccessor (ECandidateAccessor.CHILD, aTest);
+    return null;
   }
 
   /**
@@ -308,7 +431,8 @@ public final class XPathEvaluator
    * <code>current()</code> (the XSLT implementation {@link FnContext#XSLT_CURRENT}, whose item
    * the focus of the predicate does not change), for a built-in name accessor applied to it
    * (<code>name(current())</code>) and for whatever {@link ExprWalker#isFocusIndependent} accepts
-   * with built-in functions only (<code>'x'</code>, <code>$name</code>).
+   * with built-in functions only (<code>'x'</code>, <code>$name</code>,
+   * <code>substring($param, 2)</code>).
    */
   private static boolean _isCandidateInvariant (@NonNull final IExpr aExpr, @NonNull final DynamicContext aCtx)
   {
@@ -327,127 +451,272 @@ public final class XPathEvaluator
   }
 
   /**
-   * Collect the comparisons of a name predicate, an <code>and</code> of comparisons (depth-limited).
+   * Collect the comparisons of a candidate predicate, an <code>and</code> of comparisons
+   * (depth-limited).
    *
    * @return <code>false</code> if the expression has another shape.
    */
-  private static boolean _collectNameComparisons (@NonNull final AbstractCompiledExpr aExpr,
-                                                  @NonNull final DynamicContext aCtx,
-                                                  final int nDepth,
-                                                  @NonNull final ICommonsList <NameComparison> aTarget)
+  private static boolean _collectCandidateComparisonsRecursive (@NonNull final AbstractCompiledExpr aExpr,
+                                                                @NonNull final DynamicContext aCtx,
+                                                                final int nDepth,
+                                                                @NonNull final ICommonsList <CandidateComparison> aTarget)
   {
     if (aExpr instanceof final BinaryNode aAnd && aAnd.m_eOp == EBinaryOp.AND)
-      return nDepth < MAX_NAME_COMPARISONS &&
-             _collectNameComparisons (aAnd.m_aLeft, aCtx, nDepth + 1, aTarget) &&
-             _collectNameComparisons (aAnd.m_aRight, aCtx, nDepth + 1, aTarget);
+      return nDepth < MAX_CANDIDATE_COMPARISONS &&
+             _collectCandidateComparisonsRecursive (aAnd.m_aLeft, aCtx, nDepth + 1, aTarget) &&
+             _collectCandidateComparisonsRecursive (aAnd.m_aRight, aCtx, nDepth + 1, aTarget);
     if (!(aExpr instanceof final ComparisonNode aComp) ||
         (aComp.m_eOp != EComparisonOp.GENERAL_EQ && aComp.m_eOp != EComparisonOp.VALUE_EQ))
       return false;
-    String sAccessor = _getNameAccessor (aComp.m_aLeft.getExpression (), aCtx);
+    final boolean bValueComparison = aComp.m_eOp == EComparisonOp.VALUE_EQ;
+    CandidateAccessor aAccessor = _getCandidateAccessor (aComp.m_aLeft.getExpression (), bValueComparison, aCtx);
     AbstractCompiledExpr aValue = aComp.m_aRight;
-    if (sAccessor == null)
+    if (aAccessor == null)
     {
-      sAccessor = _getNameAccessor (aComp.m_aRight.getExpression (), aCtx);
+      aAccessor = _getCandidateAccessor (aComp.m_aRight.getExpression (), bValueComparison, aCtx);
       aValue = aComp.m_aLeft;
     }
-    if (sAccessor == null || !_isCandidateInvariant (aValue.getExpression (), aCtx))
+    if (aAccessor == null || !_isCandidateInvariant (aValue.getExpression (), aCtx))
       return false;
-    aTarget.add (new NameComparison (aComp, sAccessor, aValue));
+    aTarget.add (new CandidateComparison (aComp, aAccessor.eAccessor (), aAccessor.test (), aValue));
     return true;
   }
 
   /**
-   * Recognise a name predicate: <code>name() = name(current())</code>,
+   * Recognise a candidate predicate: an <code>and</code> of <code>=</code> or <code>eq</code>
+   * comparisons, each of something read from the candidate (see
+   * {@link #_getCandidateAccessor(IExpr, boolean, DynamicContext)}) with an expression of the same
+   * value for every candidate (see {@link #_isCandidateInvariant(IExpr, DynamicContext)}), under
+   * the codepoint collation: <code>name() = name(current())</code>,
    * <code>local-name() = local-name(current()) and namespace-uri() = namespace-uri(current())</code>,
-   * <code>local-name() eq 'x'</code> and the like, i.e. an <code>and</code> of <code>=</code> or
-   * <code>eq</code> comparisons, each of a name accessor of the context node with an expression of
-   * the same value for every candidate (see {@link #_isCandidateInvariant(IExpr, DynamicContext)}),
-   * under the codepoint collation. Such a predicate is tested per candidate by
-   * {@link #_isNamePredicateTrue(ICommonsList, IXdmItem, int, int, DynamicContext)}.
+   * <code>local-name() eq 'x'</code>, <code>@name = substring($param, 2)</code>,
+   * <code>string(@id) = $s</code>, <code>. = $v</code> and the like. Such a predicate is tested
+   * per candidate by
+   * {@link #_isCandidatePredicateTrue(ICommonsList, IXdmItem, int, int, DynamicContext)}.
    *
    * @return The comparisons in the order of the expression, or <code>null</code> for any other
    *         predicate.
    */
   @Nullable
-  private static ICommonsList <NameComparison> _getNameComparisons (@NonNull final AbstractCompiledExpr aPredicate,
-                                                                   @NonNull final DynamicContext aCtx)
+  private static ICommonsList <CandidateComparison> _getCandidateComparisons (@NonNull final AbstractCompiledExpr aPredicate,
+                                                                             @NonNull final DynamicContext aCtx)
   {
     if (!(aPredicate instanceof ComparisonNode) && !(aPredicate instanceof BinaryNode))
       return null;
     if (XPathOperators.getDefaultCollation (aCtx) != null)
       return null;
-    final ICommonsList <NameComparison> ret = new CommonsArrayList <> ();
-    return _collectNameComparisons (aPredicate, aCtx, 0, ret) ? ret : null;
+    final ICommonsList <CandidateComparison> ret = new CommonsArrayList <> ();
+    return _collectCandidateComparisonsRecursive (aPredicate, aCtx, 0, ret) ? ret : null;
   }
 
   /**
    * @return The strings an equality with the value matches, or <code>null</code> if the
-   *         comparison must be evaluated generically: an atom that is not string-like, an
-   *         untypedAtomic compared with <code>namespace-uri()</code> (cast to xs:anyURI) or more
-   *         than one atom for <code>eq</code> (an error).
+   *         comparison must be evaluated generically: more than one atom for <code>eq</code> (an
+   *         error); for a name accessor an atom that is not string-like or an untypedAtomic
+   *         compared with <code>namespace-uri()</code> (cast to xs:anyURI); for the other
+   *         accessors an atom that is not exactly xs:string or xs:untypedAtomic (an untypedAtomic
+   *         typed value of the candidate is cast to the type of the other operand, which may
+   *         change its whitespace, as for xs:anyURI and xs:token, and a number compares as a
+   *         number).
    */
   @Nullable
-  private static String [] _getComparedStrings (@NonNull final NameComparison aComp, @NonNull final XdmSequence aValue)
+  private static String [] _getComparedStrings (@NonNull final CandidateComparison aComp,
+                                                @NonNull final XdmSequence aValue)
   {
     final XdmSequence aAtoms = XPathOperators.atomize (aValue);
     if (aComp.m_bValueComparison && aAtoms.size () > 1)
       return null;
+    final boolean bName = aComp.m_eAccessor.isName ();
     final String [] ret = new String [aAtoms.size ()];
     for (int i = 0; i < ret.length; ++i)
     {
-      if (!(aAtoms.get (i) instanceof final XdmAtomic aAtomic) || !aAtomic.isStringLike ())
+      if (!(aAtoms.get (i) instanceof final XdmAtomic aAtomic))
         return null;
-      if (aAtomic.getType () == EAtomicType.UNTYPED_ATOMIC && aComp.m_sAccessor.equals ("namespace-uri"))
-        return null;
+      final EAtomicType eType = aAtomic.getType ();
+      if (bName)
+      {
+        if (!aAtomic.isStringLike ())
+          return null;
+        if (eType == EAtomicType.UNTYPED_ATOMIC && aComp.m_eAccessor == ECandidateAccessor.NAMESPACE_URI)
+          return null;
+      }
+      else
+        if (eType != EAtomicType.STRING && eType != EAtomicType.UNTYPED_ATOMIC)
+          return null;
       ret[i] = aAtomic.getString ();
     }
     return ret;
   }
 
   /**
-   * Test a name predicate (see {@link #_getNameComparisons(AbstractCompiledExpr, DynamicContext)}) for one
-   * candidate, as the generic evaluation would: the comparisons left to right, each stopping the
-   * test when false. The compared value of a comparison is evaluated once, when the first
-   * candidate reaches it; the name of the candidate is then compared directly. A candidate that is
-   * no node and a value that is no string go through the generic evaluation of the comparison.
+   * @return <code>true</code> if the node has neither a schema type nor a type annotation, so that
+   *         its typed value is its string value as xs:untypedAtomic (xs:string for comments,
+   *         processing instructions and namespace nodes), see {@link Atomizer#getUntypedValue}.
    */
-  private static boolean _isNamePredicateTrue (@NonNull final ICommonsList <NameComparison> aComparisons,
-                                               @NonNull final IXdmItem aItem,
-                                               final int nPosition,
-                                               final int nSize,
-                                               @NonNull final DynamicContext aCtx)
+  private static boolean _isUntyped (@NonNull final IXdmNode aNode)
   {
-    for (final NameComparison aComp : aComparisons)
+    return aNode.getSchemaType () == null && aNode.getTypeAnnotation () == null;
+  }
+
+  /** @return The attribute of the node that passes the name test, or <code>null</code>. */
+  @Nullable
+  private static IXdmNode _findAttribute (@NonNull final IXdmNode aNode, @NonNull final NodeTest aTest)
+  {
+    final int nCount = aNode.getAttributeCount ();
+    for (int i = 0; i < nCount; ++i)
     {
+      final IXdmNode aAttr = aNode.getAttributeAtIndex (i);
+      if (NodeTestMatcher.matches (aTest, aAttr, ENodeKind.ATTRIBUTE))
+        return aAttr;
+    }
+    return null;
+  }
+
+  /** @return <code>true</code> if the string is one of the strings. */
+  private static boolean _containsString (@NonNull final String [] aStrings, @NonNull final String sValue)
+  {
+    for (final String s : aStrings)
+      if (s.equals (sValue))
+        return true;
+    return false;
+  }
+
+  /**
+   * Test one comparison of a candidate predicate directly on a node with the strings of its
+   * compared value.
+   *
+   * @return {@link Boolean#TRUE} or {@link Boolean#FALSE}, or <code>null</code> if the node (or one
+   *         of its compared children or attribute) has a typed value other than its string value,
+   *         so that the comparison must be evaluated generically.
+   */
+  @Nullable
+  private static Boolean _testCandidateNode (@NonNull final CandidateComparison aComp, @NonNull final IXdmNode aNode)
+  {
+    final String [] aStrings = aComp.m_aStrings;
+    switch (aComp.m_eAccessor)
+    {
+      case NAME:
+        return Boolean.valueOf (_containsString (aStrings, FnAccessor.getName (aNode)));
+      case LOCAL_NAME:
+        return Boolean.valueOf (_containsString (aStrings, FnAccessor.getLocalName (aNode)));
+      case NAMESPACE_URI:
+        return Boolean.valueOf (_containsString (aStrings, FnAccessor.getNamespaceUri (aNode)));
+      case ATTRIBUTE:
+      {
+        // No attribute is an empty operand, which equals nothing
+        final IXdmNode aAttr = _findAttribute (aNode, aComp.m_aTest);
+        if (aAttr == null)
+          return Boolean.FALSE;
+        if (!_isUntyped (aAttr))
+          return null;
+        return Boolean.valueOf (_containsString (aStrings, aAttr.getStringValue ()));
+      }
+      case CHILD:
+      {
+        // The generic evaluation atomises all children first, so a typed one decides before any match
+        final int nCount = aNode.getChildCount ();
+        for (int i = 0; i < nCount; ++i)
+        {
+          final IXdmNode aChild = aNode.getChildAtIndex (i);
+          if (NodeTestMatcher.matches (aComp.m_aTest, aChild, ENodeKind.ELEMENT) && !_isUntyped (aChild))
+            return null;
+        }
+        for (int i = 0; i < nCount; ++i)
+        {
+          final IXdmNode aChild = aNode.getChildAtIndex (i);
+          if (NodeTestMatcher.matches (aComp.m_aTest, aChild, ENodeKind.ELEMENT) &&
+              _containsString (aStrings, aChild.getStringValue ()))
+            return Boolean.TRUE;
+        }
+        return Boolean.FALSE;
+      }
+      case SELF:
+        if (!_isUntyped (aNode))
+          return null;
+        return Boolean.valueOf (_containsString (aStrings, aNode.getStringValue ()));
+      case STRING_OF_ATTRIBUTE:
+      {
+        final IXdmNode aAttr = _findAttribute (aNode, aComp.m_aTest);
+        return Boolean.valueOf (_containsString (aStrings, aAttr == null ? "" : aAttr.getStringValue ()));
+      }
+      case STRING_OF_SELF:
+        return Boolean.valueOf (_containsString (aStrings, aNode.getStringValue ()));
+      default:
+        throw new IllegalStateException ("Unknown accessor " + aComp.m_eAccessor);
+    }
+  }
+
+  /**
+   * Test a candidate predicate (see
+   * {@link #_getCandidateComparisons(AbstractCompiledExpr, DynamicContext)}) for one candidate, as
+   * the generic evaluation would: the comparisons left to right, each stopping the test when false.
+   * The compared value of a comparison is evaluated once, when the first candidate reaches it; the
+   * name or string of the candidate is then compared directly, without a focus, atomic values or
+   * the generic comparison per candidate. A candidate that is no node, a value that is no string
+   * and a typed node go through the generic evaluation of the comparison.
+   */
+  private static boolean _isCandidatePredicateTrue (@NonNull final ICommonsList <CandidateComparison> aComparisons,
+                                                    @NonNull final IXdmItem aItem,
+                                                    final int nPosition,
+                                                    final int nSize,
+                                                    @NonNull final DynamicContext aCtx)
+  {
+    // Indexed: the iterator of the list showed in the profile of the hot loop
+    final int nComparisons = aComparisons.size ();
+    for (int i = 0; i < nComparisons; ++i)
+    {
+      final CandidateComparison aComp = aComparisons.get (i);
       if (!aComp.m_bEvaluated)
       {
         aComp.m_aStrings = _getComparedStrings (aComp, aComp.m_aValue.evaluate (aCtx.withFocus (aItem, nPosition, nSize)));
         aComp.m_bEvaluated = true;
       }
-      final boolean bTrue;
-      if (aComp.m_aStrings == null || !(aItem instanceof final IXdmNode aNode))
-        bTrue = aComp.m_aComparison.getEbv (aCtx.withFocus (aItem, nPosition, nSize));
-      else
-      {
-        final String sName = switch (aComp.m_sAccessor)
-        {
-          case "name" -> FnAccessor.getName (aNode);
-          case "local-name" -> FnAccessor.getLocalName (aNode);
-          default -> FnAccessor.getNamespaceUri (aNode);
-        };
-        boolean bFound = false;
-        for (final String sValue : aComp.m_aStrings)
-          if (sValue.equals (sName))
-          {
-            bFound = true;
-            break;
-          }
-        bTrue = bFound;
-      }
+      Boolean aDirect = null;
+      if (aComp.m_aStrings != null && aItem instanceof final IXdmNode aNode)
+        aDirect = _testCandidateNode (aComp, aNode);
+      final boolean bTrue = aDirect != null ? aDirect.booleanValue ()
+                                            : aComp.m_aComparison.getEbv (aCtx.withFocus (aItem, nPosition, nSize));
       if (!bTrue)
         return false;
     }
     return true;
+  }
+
+  /**
+   * @return The single step of an existence predicate, <code>[@a]</code> or <code>[a]</code> (see
+   *         {@link #_getSingleNamedStep(IExpr, EAxis)}), or <code>null</code> for any other
+   *         predicate.
+   */
+  private static IExpr.@Nullable StepExpr _getExistenceStep (@NonNull final AbstractCompiledExpr aPredicate)
+  {
+    final IExpr aExpr = aPredicate.getExpression ();
+    if (_getSingleNamedStep (aExpr, EAxis.ATTRIBUTE) == null && _getSingleNamedStep (aExpr, EAxis.CHILD) == null)
+      return null;
+    return ((IExpr.PathExpr) aExpr).steps ().get (0);
+  }
+
+  /**
+   * Test an existence predicate (see {@link #_getExistenceStep(AbstractCompiledExpr)}) for one
+   * candidate: a node passes if it has an attribute or child element that passes the name test;
+   * anything else goes through the generic evaluation (which raises the error of a path over an
+   * atomic value).
+   */
+  private static boolean _isExistencePredicateTrue (final IExpr.@NonNull StepExpr aStep,
+                                                    @NonNull final AbstractCompiledExpr aPredicate,
+                                                    @NonNull final IXdmItem aItem,
+                                                    final int nPosition,
+                                                    final int nSize,
+                                                    @NonNull final DynamicContext aCtx)
+  {
+    if (!(aItem instanceof final IXdmNode aNode))
+      return _isPredicateTrue (aPredicate, aItem, nPosition, nSize, aCtx);
+    if (aStep.axis () == EAxis.ATTRIBUTE)
+      return _findAttribute (aNode, aStep.test ()) != null;
+    final int nCount = aNode.getChildCount ();
+    for (int i = 0; i < nCount; ++i)
+      if (NodeTestMatcher.matches (aStep.test (), aNode.getChildAtIndex (i), ENodeKind.ELEMENT))
+        return true;
+    return false;
   }
 
   /**
@@ -521,14 +790,26 @@ public final class XPathEvaluator
         return nFrom;
       return nSelected > nFrom && nSelected <= nSize ? nSelected - 1 : -1;
     }
-    final ICommonsList <NameComparison> aNameComparisons = _getNameComparisons (aPredicate, aCtx);
-    if (aNameComparisons != null)
+    final ICommonsList <CandidateComparison> aCandidateComparisons = _getCandidateComparisons (aPredicate, aCtx);
+    if (aCandidateComparisons != null)
     {
-      // Optimisation: a name predicate evaluates its compared values once
+      // Optimisation: a candidate predicate evaluates its compared values once and compares strings
       for (int i = nFrom; i < nSize; ++i)
       {
         aCtx.checkInterrupt ();
-        if (_isNamePredicateTrue (aNameComparisons, aSeq.get (i), i + 1, nSize, aCtx))
+        if (_isCandidatePredicateTrue (aCandidateComparisons, aSeq.get (i), i + 1, nSize, aCtx))
+          return i;
+      }
+      return -1;
+    }
+    final IExpr.StepExpr aExistenceStep = _getExistenceStep (aPredicate);
+    if (aExistenceStep != null)
+    {
+      // Optimisation: [@a] and [a] look at the attributes or children without a focus per candidate
+      for (int i = nFrom; i < nSize; ++i)
+      {
+        aCtx.checkInterrupt ();
+        if (_isExistencePredicateTrue (aExistenceStep, aPredicate, aSeq.get (i), i + 1, nSize, aCtx))
           return i;
       }
       return -1;
@@ -570,15 +851,28 @@ public final class XPathEvaluator
       return nSelected >= 1 && nSelected <= nSize ? XdmSequence.of (aSeq.get (nSelected - 1)) : XdmSequence.EMPTY;
     }
     final XdmSequence.Builder aBuilder = new XdmSequence.Builder ();
-    final ICommonsList <NameComparison> aNameComparisons = _getNameComparisons (aPredicate, aCtx);
-    if (aNameComparisons != null)
+    final ICommonsList <CandidateComparison> aCandidateComparisons = _getCandidateComparisons (aPredicate, aCtx);
+    if (aCandidateComparisons != null)
     {
-      // Optimisation: a name predicate evaluates its compared values once
+      // Optimisation: a candidate predicate evaluates its compared values once and compares strings
       for (int i = 0; i < nSize; ++i)
       {
         aCtx.checkInterrupt ();
         final IXdmItem aItem = aSeq.get (i);
-        if (_isNamePredicateTrue (aNameComparisons, aItem, i + 1, nSize, aCtx))
+        if (_isCandidatePredicateTrue (aCandidateComparisons, aItem, i + 1, nSize, aCtx))
+          aBuilder.add (aItem);
+      }
+      return aBuilder.build ();
+    }
+    final IExpr.StepExpr aExistenceStep = _getExistenceStep (aPredicate);
+    if (aExistenceStep != null)
+    {
+      // Optimisation: [@a] and [a] look at the attributes or children without a focus per candidate
+      for (int i = 0; i < nSize; ++i)
+      {
+        aCtx.checkInterrupt ();
+        final IXdmItem aItem = aSeq.get (i);
+        if (_isExistencePredicateTrue (aExistenceStep, aPredicate, aItem, i + 1, nSize, aCtx))
           aBuilder.add (aItem);
       }
       return aBuilder.build ();
@@ -639,23 +933,6 @@ public final class XPathEvaluator
       return !aSeq.isEmpty ();
     final XdmSequence aCandidates = _applyPredicatesButLast (aSeq, aPredicates, aCtx);
     return _findPassing (aCandidates, aPredicates[aPredicates.length - 1], 0, aCtx) >= 0;
-  }
-
-  /**
-   * @return The element name of a descendant or descendant-or-self step with an
-   *         exact name test, which the name index of a document can answer;
-   *         <code>null</code> for any other step.
-   */
-  @Nullable
-  private static XdmQName _getExactName (@Nullable final NodeTest aTest)
-  {
-    if (aTest == null ||
-        aTest.kind () != ENodeTestKind.NAME ||
-        aTest.anyName () ||
-        aTest.anyNamespace () ||
-        aTest.anyLocalName ())
-      return null;
-    return aTest.name ();
   }
 
   /**
