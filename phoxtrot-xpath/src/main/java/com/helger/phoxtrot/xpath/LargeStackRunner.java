@@ -16,16 +16,15 @@
  */
 package com.helger.phoxtrot.xpath;
 
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Future;
-import java.util.concurrent.SynchronousQueue;
-import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.Supplier;
 
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import com.helger.annotation.concurrent.Immutable;
 import com.helger.annotation.concurrent.ThreadSafe;
@@ -52,6 +51,9 @@ public final class LargeStackRunner
   /** Seconds a pool thread is kept without a call. */
   private static final long POOL_KEEP_ALIVE_SECONDS = 60;
 
+  /** Nanoseconds a pool thread and its caller spin before they park. */
+  private static final long POOL_SPIN_NANOS = 50_000;
+
   @PresentForCodeCoverage
   private static final LargeStackRunner INSTANCE = new LargeStackRunner ();
 
@@ -68,26 +70,139 @@ public final class LargeStackRunner
   }
 
   /**
+   * One run on a pool thread: the action, the calling thread that waits for it, and the outcome.
+   * The worker writes the result or error before it sets the volatile done flag, so a caller that
+   * sees the flag sees them.
+   */
+  @ThreadSafe
+  private static final class PoolTask
+  {
+    private final Supplier <?> m_aAction;
+    private final Thread m_aCaller;
+    private Object m_aResult;
+    private Throwable m_aError;
+    private volatile boolean m_bDone;
+
+    PoolTask (@NonNull final Supplier <?> aAction, @NonNull final Thread aCaller)
+    {
+      m_aAction = aAction;
+      m_aCaller = aCaller;
+    }
+
+    /** Run the action on the current (pool) thread and wake the caller. */
+    void execute ()
+    {
+      try
+      {
+        m_aResult = _runHere (m_aAction);
+      }
+      catch (final Throwable t)
+      {
+        m_aError = t;
+      }
+      m_bDone = true;
+      LockSupport.unpark (m_aCaller);
+    }
+  }
+
+  /**
+   * A thread of the pool of {@link EThreading#THREAD_POOL}: it runs the task it was started with,
+   * then waits for the next one as an idle worker, first spinning for {@link #POOL_SPIN_NANOS}
+   * (the next small run of a busy caller usually comes within that time, and waking a parked
+   * thread costs several microseconds), then parked; after {@link #POOL_KEEP_ALIVE_SECONDS}
+   * without a task it ends.
+   */
+  @ThreadSafe
+  private static final class PoolWorker implements Runnable
+  {
+    private final AtomicReference <PoolTask> m_aNext;
+    private Thread m_aThread;
+
+    PoolWorker (@NonNull final PoolTask aFirst)
+    {
+      m_aNext = new AtomicReference <> (aFirst);
+    }
+
+    /**
+     * Hand a task to this idle worker (taken from the idle workers, so no other caller does).
+     */
+    void hand (@NonNull final PoolTask aTask)
+    {
+      m_aNext.set (aTask);
+      LockSupport.unpark (m_aThread);
+    }
+
+    /**
+     * Wait for the next task as an idle worker.
+     *
+     * @return The task, or <code>null</code> if none came within the keep alive time and the
+     *         worker ends.
+     */
+    @Nullable
+    private PoolTask _awaitNext ()
+    {
+      PoolHolder.IDLE.push (this);
+      final long nSpinEnd = System.nanoTime () + POOL_SPIN_NANOS;
+      PoolTask ret;
+      while ((ret = m_aNext.getAndSet (null)) == null && System.nanoTime () < nSpinEnd)
+        Thread.onSpinWait ();
+      if (ret != null)
+        return ret;
+      final long nKeepAliveEnd = System.nanoTime () + TimeUnit.SECONDS.toNanos (POOL_KEEP_ALIVE_SECONDS);
+      while ((ret = m_aNext.getAndSet (null)) == null)
+      {
+        final long nLeft = nKeepAliveEnd - System.nanoTime ();
+        if (nLeft <= 0)
+        {
+          // Only a worker that is still idle may end: one a caller took gets its task
+          if (PoolHolder.IDLE.remove (this))
+            return null;
+          LockSupport.park (this);
+        }
+        else
+          LockSupport.parkNanos (this, nLeft);
+      }
+      return ret;
+    }
+
+    public void run ()
+    {
+      PoolTask aTask = m_aNext.getAndSet (null);
+      while (aTask != null)
+      {
+        aTask.execute ();
+        aTask = _awaitNext ();
+      }
+    }
+  }
+
+  /**
    * The pool of {@link EThreading#THREAD_POOL}, created on first use: daemon worker threads, as
-   * many as there are concurrent calls (no queue, so a call never waits for another one), each kept
-   * for {@link #POOL_KEEP_ALIVE_SECONDS} after its last call.
+   * many as there are concurrent calls (a call never waits for another one), each kept for
+   * {@link #POOL_KEEP_ALIVE_SECONDS} after its last call. The most recently idle worker is used
+   * first.
    */
   @ThreadSafe
   private static final class PoolHolder
   {
     private static final AtomicInteger THREAD_COUNTER = new AtomicInteger (0);
-    private static final ExecutorService POOL = new ThreadPoolExecutor (0,
-                                                                        Integer.MAX_VALUE,
-                                                                        POOL_KEEP_ALIVE_SECONDS,
-                                                                        TimeUnit.SECONDS,
-                                                                        new SynchronousQueue <> (),
-                                                                        aRunnable -> {
-                                                                          final Thread ret = new WorkerThread (aRunnable,
-                                                                                                               "phoxtrot-pool-" +
-                                                                                                                          THREAD_COUNTER.incrementAndGet ());
-                                                                          ret.setDaemon (true);
-                                                                          return ret;
-                                                                        });
+    private static final ConcurrentLinkedDeque <PoolWorker> IDLE = new ConcurrentLinkedDeque <> ();
+
+    /** Run a task on an idle worker, or on a new one if none is idle. */
+    static void submit (@NonNull final PoolTask aTask)
+    {
+      final PoolWorker aIdle = IDLE.pollFirst ();
+      if (aIdle != null)
+        aIdle.hand (aTask);
+      else
+      {
+        final PoolWorker aWorker = new PoolWorker (aTask);
+        final Thread aThread = new WorkerThread (aWorker, "phoxtrot-pool-" + THREAD_COUNTER.incrementAndGet ());
+        aThread.setDaemon (true);
+        aWorker.m_aThread = aThread;
+        aThread.start ();
+      }
+    }
   }
 
   /**
@@ -170,24 +285,24 @@ public final class LargeStackRunner
   /**
    * Run an action on a thread of the shared pool and wait for it.
    */
+  @SuppressWarnings ("unchecked")
   private static <T> T _runOnPool (@NonNull final Supplier <T> aAction)
   {
-    final Future <T> aFuture = PoolHolder.POOL.submit (() -> _runHere (aAction));
-    try
+    final PoolTask aTask = new PoolTask (aAction, Thread.currentThread ());
+    PoolHolder.submit (aTask);
+    // Optimisation: a short run is awaited by spinning, without parking the calling thread
+    final long nSpinEnd = System.nanoTime () + POOL_SPIN_NANOS;
+    while (!aTask.m_bDone && System.nanoTime () < nSpinEnd)
+      Thread.onSpinWait ();
+    while (!aTask.m_bDone)
     {
-      return aFuture.get ();
-    }
-    catch (final InterruptedException ex)
-    {
+      LockSupport.park (aTask);
       // The run goes on, as on a thread of its own
-      Thread.currentThread ().interrupt ();
-      throw new XPathException ("FOER0000", "The processing was interrupted");
+      if (!aTask.m_bDone && Thread.currentThread ().isInterrupted ())
+        throw new XPathException ("FOER0000", "The processing was interrupted");
     }
-    catch (final ExecutionException ex)
-    {
-      _rethrow (ex.getCause ());
-      throw new IllegalStateException (ex);
-    }
+    _rethrow (aTask.m_aError);
+    return (T) aTask.m_aResult;
   }
 
   /**

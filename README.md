@@ -326,6 +326,10 @@ v0.5.1 - work in progress
 * Integer comparisons of values that fit into a `long` (positions, lengths, counts, also as sort keys) no longer go through `BigInteger`; `xsl:sort` no longer converts every numeric key to `xs:double` per comparison to test for NaN and keeps its key values in one array
 * An `xsl:for-each` whose body is only `<xsl:sequence select="."/>` (sorting a sequence in XSLT 2.0) adds its items at once, without a context per item
 * New benchmark workload `recursion` (`phoxtrot-xslt-benchmark`) modelled on SchXslt's recursive `schxslt:replace-params`; the recursion over `$params[position() > 1]` runs about 23 times faster, the whole function about twice as fast
+* A local variable that is only passed on with `xsl:with-param` (`select="$v"`) is evaluated when the template reads the parameter, and not at all if it never does, as a local variable that is never read; the variable passed to a template that reads it under a condition that is never true now costs about as much as one that is never read in the same template (20 times faster in the benchmark)
+* `EThreading.THREAD_POOL` hands a run to an idle pool thread and back without parking either thread for short runs (the pool is no `ThreadPoolExecutor` any more): a tiny transformation on the pool takes about 1.5 microseconds longer than on the calling thread instead of about 5.5, and about 30 % less time when several callers use the pool
+* The memo of loop-invariant calls and filters resolves the variables of an expression to their slots once instead of looking them up by name per evaluation, and stops memoising an expression for the run after 32 evaluations in a row that did not find the kept value
+* New benchmark cases `filter`/`param-unread`, `param-read`, `variable-unread` and `recursion`/`index`
 
 v0.5.0 - 2026-11-28
 * New benchmark workload `rounding` (`phoxtrot-xslt-benchmark`) with the rounding stylesheets of the property tests

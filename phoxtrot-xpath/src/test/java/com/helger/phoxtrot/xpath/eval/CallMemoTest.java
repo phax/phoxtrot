@@ -18,6 +18,7 @@ package com.helger.phoxtrot.xpath.eval;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
@@ -203,6 +204,29 @@ public final class CallMemoTest
       if (aKey instanceof final IExpr.FunctionCallExpr aCall && "count".equals (aCall.name ().localName ()))
         bCountKept = true;
     assertTrue (bCountKept);
+  }
+
+  @Test
+  public void testMissLimit ()
+  {
+    // A call whose variable changes on every evaluation is no longer memoised after MAX_MISSES
+    // misses in a row; one that hits in between stays memoised
+    final String [] [] aCases = { { "for $i in 1 to 40 return string-join(($i, 'a'), '-')", "true" },
+                                  { "for $o in 1 to 40 return for $i in 1 to 2 return string-join(($o, 'a'), '-')", "false" } };
+    for (final String [] aCase : aCases)
+    {
+      final CompiledXPath aCompiled = XPathCompiler.compile (aCase[0], new StaticContext ());
+      final DynamicContext aCtx = aCompiled.createDynamicContext ().withFocus (DOC_NODE, 1, 1);
+      final XdmSequence aResult = aCompiled.evaluate (aCtx);
+      assertEquals (aCase[0], aCase[0].contains ("$o") ? 80 : 40, aResult.size ());
+      assertEquals ("40-a", FnAccessor.getStringValue (aResult.get (aResult.size () - 1)));
+      IExpr aCall = null;
+      for (final Object aKey : aCtx.getRunMemo ().keySet ())
+        if (aKey instanceof final IExpr.FunctionCallExpr aFunctionCall && "string-join".equals (aFunctionCall.name ().localName ()))
+          aCall = aFunctionCall;
+      assertNotNull (aCase[0], aCall);
+      assertEquals (aCase[0], Boolean.valueOf (aCase[1]), Boolean.valueOf (CallMemo.isMemoStopped (aCtx, aCall)));
+    }
   }
 
   @Test

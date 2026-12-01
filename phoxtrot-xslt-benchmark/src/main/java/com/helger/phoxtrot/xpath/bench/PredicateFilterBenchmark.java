@@ -44,7 +44,7 @@ import org.openjdk.jmh.annotations.Warmup;
 @Fork (value = 1, jvmArgsAppend = { "-Xmx3g", "-Xss8m" })
 public class PredicateFilterBenchmark
 {
-  @Param ({ "attr-var", "attr-substring", "attr-substring-tree", "string-attr-var", "attr-literal", "count-attr" })
+  @Param ({ "attr-var", "attr-substring", "attr-substring-tree", "string-attr-var", "attr-literal", "count-attr", "param-unread", "param-read", "variable-unread" })
   public String m_sCase;
 
   /** The number of elements of the filtered node list. */

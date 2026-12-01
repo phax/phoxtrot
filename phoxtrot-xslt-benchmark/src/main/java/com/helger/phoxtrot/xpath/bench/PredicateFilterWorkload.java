@@ -48,6 +48,12 @@ import com.helger.phoxtrot.xslt.XsltTransformRequest;
  * <li><code>attr-literal</code>: <code>$all[@name = 'param<i>n-1</i>']</code>, the same for the
  * whole loop</li>
  * <li><code>count-attr</code>: <code>count($all[@name])</code>, the same for the whole loop</li>
+ * <li><code>param-unread</code>: <code>$all[@name = $s]/@value</code> in a variable that is
+ * passed with <code>xsl:with-param</code> to a named template, which reads it only under a
+ * condition that is never true (suggestion S59)</li>
+ * <li><code>param-read</code>: as <code>param-unread</code>, the condition always true</li>
+ * <li><code>variable-unread</code>: as <code>param-unread</code>, but the variable is read under
+ * the condition in the same template</li>
  * </ul>
  * Measured: one transformation including the serialisation of the text result; not measured:
  * generating and parsing the document and compiling the stylesheet.
@@ -78,7 +84,26 @@ public final class PredicateFilterWorkload implements IWorkload
     /** The value of the last element. */
     LAST_VALUE,
     /** The number of elements. */
-    COUNT
+    COUNT,
+    /** Nothing. */
+    NONE
+  }
+
+  /** The variable of the template parameter cases. */
+  private static final String REPLACEMENT = "<xsl:variable name=\"s\" select=\"string(@name)\"/>" +
+                                            "<xsl:variable name=\"replacement\" select=\"$all[@name = $s]/@value\"/>";
+
+  /** Pass the variable of the template parameter cases to the template that reads it if the condition is true. */
+  @NonNull
+  private static String _callUse (@NonNull final String sCondition)
+  {
+    return REPLACEMENT +
+           "<xsl:call-template name=\"use\">" +
+           "<xsl:with-param name=\"r\" select=\"$replacement\"/>" +
+           "<xsl:with-param name=\"c\" select=\"" +
+           sCondition +
+           "\"/>" +
+           "</xsl:call-template>";
   }
 
   private static final String SEPARATOR = "<xsl:text>,</xsl:text>";
@@ -107,7 +132,13 @@ public final class PredicateFilterWorkload implements IWorkload
                                                                           Kind.LAST_VALUE),
                                                           new FilterCase ("count-attr",
                                                                           "<xsl:value-of select=\"count($all[@name])\"/>",
-                                                                          Kind.COUNT));
+                                                                          Kind.COUNT),
+                                                          new FilterCase ("param-unread", _callUse ("@name = 'none'"), Kind.NONE),
+                                                          new FilterCase ("param-read", _callUse ("@name != 'none'"), Kind.OWN_VALUE),
+                                                          new FilterCase ("variable-unread",
+                                                                          REPLACEMENT +
+                                                                                             "<xsl:if test=\"@name = 'none'\"><xsl:value-of select=\"$replacement\"/></xsl:if>",
+                                                                          Kind.NONE));
 
   private final FilterCase m_aCase;
   private final int m_nSize;
@@ -152,6 +183,9 @@ public final class PredicateFilterWorkload implements IWorkload
                          "</xsl:for-each>" +
                          "</xsl:for-each>" +
                          "</xsl:template>" +
+                         "<xsl:template name=\"use\"><xsl:param name=\"r\"/><xsl:param name=\"c\"/>" +
+                         "<xsl:if test=\"$c\"><xsl:value-of select=\"$r\"/></xsl:if>" +
+                         "</xsl:template>" +
                          "</xsl:stylesheet>";
     m_aExecutable = XsltCompiler.compile (sXslt, new XsltCompileOptions ());
   }
@@ -193,6 +227,9 @@ public final class PredicateFilterWorkload implements IWorkload
           case OWN_VALUE -> aExpected.append ('v').append (i);
           case LAST_VALUE -> aExpected.append ('v').append (m_nSize - 1);
           case COUNT -> aExpected.append (m_nSize);
+          case NONE -> {
+            // Nothing but the separator
+          }
         }
         aExpected.append (',');
       }

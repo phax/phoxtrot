@@ -49,6 +49,10 @@ import com.helger.phoxtrot.xslt.XsltTransformRequest;
  * <li><code>position</code>: only the recursion with <code>$params[position() &gt; 1]</code></li>
  * <li><code>tail</code>: only the recursion with <code>tail($params)</code></li>
  * <li><code>subsequence</code>: only the recursion with <code>subsequence($params, 2)</code></li>
+ * <li><code>index</code>: a recursion over an index instead, as ph-schematron's
+ * <code>iae:multi-macro-expand</code> (suggestion S59): per level <code>count($params)</code>,
+ * <code>$params[$index]/@name</code> and <code>$params[$index]/@value</code>, the index new on
+ * every level</li>
  * </ul>
  * Measured: one transformation including the serialisation of the text result; not measured:
  * generating and parsing the document and compiling the stylesheet.
@@ -93,8 +97,25 @@ public final class RecursionWorkload implements IWorkload
    * One case: the instructions of the recursive branch and whether the parameters are replaced.
    */
   @Immutable
-  private record RecursionCase (@NonNull String sID, @NonNull String sBody, boolean bReplaced)
-  {}
+  private record RecursionCase (@NonNull String sID, @NonNull String sBody, boolean bReplaced, @NonNull String sFunctions)
+  {
+    RecursionCase (@NonNull final String sID, @NonNull final String sBody, final boolean bReplaced)
+    {
+      this (sID, sBody, bReplaced, "");
+    }
+  }
+
+  /** The recursion over an index of the case <code>index</code>. */
+  private static final String INDEX_FUNCTION = "<xsl:function name=\"f:index\" as=\"xs:string?\">" +
+                                               "<xsl:param name=\"src\" as=\"xs:string\"/>" +
+                                               "<xsl:param name=\"params\" as=\"element(p)*\"/>" +
+                                               "<xsl:param name=\"index\" as=\"xs:integer\"/>" +
+                                               "<xsl:choose>" +
+                                               "<xsl:when test=\"$index gt count($params)\"><xsl:value-of select=\"$src\"/></xsl:when>" +
+                                               "<xsl:otherwise><xsl:value-of select=\"f:index(if (concat('$', $params[$index]/@name) = $src)" +
+                                               " then string($params[$index]/@value) else $src, $params, $index + 1)\"/></xsl:otherwise>" +
+                                               "</xsl:choose>" +
+                                               "</xsl:function>";
 
   private static final List <RecursionCase> CASES = List.of (new RecursionCase ("function",
                                                                                 SORTED +
@@ -114,7 +135,11 @@ public final class RecursionWorkload implements IWorkload
                                                              new RecursionCase ("tail", _getRecursion ("tail($params)"), false),
                                                              new RecursionCase ("subsequence",
                                                                                 _getRecursion ("subsequence($params, 2)"),
-                                                                                false));
+                                                                                false),
+                                                             new RecursionCase ("index",
+                                                                                "<xsl:value-of select=\"f:index($src, $params, 1)\"/>",
+                                                                                true,
+                                                                                INDEX_FUNCTION));
 
   private final RecursionCase m_aCase;
   private final int m_nSize;
@@ -154,6 +179,7 @@ public final class RecursionWorkload implements IWorkload
                          "</xsl:otherwise>" +
                          "</xsl:choose>" +
                          "</xsl:function>" +
+                         aCase.sFunctions () +
                          "<xsl:template match=\"/\">" +
                          "<xsl:for-each select=\"root/p[position() &lt;= " +
                          OUTER +

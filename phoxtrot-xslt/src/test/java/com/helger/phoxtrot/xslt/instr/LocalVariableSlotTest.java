@@ -17,6 +17,7 @@
 package com.helger.phoxtrot.xslt.instr;
 
 import static com.helger.phoxtrot.xslt.XsltTestHelper.END;
+import static com.helger.phoxtrot.xslt.XsltTestHelper.errorCode;
 import static com.helger.phoxtrot.xslt.XsltTestHelper.transform;
 import static com.helger.phoxtrot.xslt.XsltTestHelper.text;
 import static org.junit.Assert.assertEquals;
@@ -159,6 +160,76 @@ public final class LocalVariableSlotTest
                         "</xsl:for-each>" +
                         TE,
                         "<r><p n='a' m='b'/><p n='b' m='c'/><p n='c' m='a'/></r>"));
+  }
+
+  @Test
+  public void testLazilyPassedTemplateParameter ()
+  {
+    final String sUse = "<xsl:template name='use'><xsl:param name='p'/><xsl:param name='c' select='false()'/>" +
+                        "<xsl:if test='$c'><xsl:value-of select='$p'/></xsl:if>|</xsl:template>";
+    // A variable that is only passed on is evaluated when the template reads it
+    assertEquals ("|",
+                  text (sUse +
+                        IT +
+                        "<xsl:variable name='v' select='error()'/>" +
+                        "<xsl:call-template name='use'><xsl:with-param name='p' select='$v'/></xsl:call-template>" +
+                        TE,
+                        null));
+    assertEquals ("FOER0000",
+                  errorCode (SHEET_F +
+                             "<xsl:output method='text'/>" +
+                             sUse +
+                             IT +
+                             "<xsl:variable name='v' select='error()'/>" +
+                             "<xsl:call-template name='use'><xsl:with-param name='p' select='$v'/>" +
+                             "<xsl:with-param name='c' select='true()'/></xsl:call-template>" +
+                             TE +
+                             END,
+                             null));
+    // The value of each iteration, also for a template that reads it after the loop through a
+    // function item, and for several templates of one xsl:apply-templates
+    assertEquals ("10 20 30",
+                  text ("<xsl:template name='mk'><xsl:param name='p'/><xsl:sequence select='function () { $p }'/></xsl:template>" +
+                        IT +
+                        "<xsl:variable name='fs' as='function(*)*'>" +
+                        "<xsl:variable name='z' select='0'/>" +
+                        "<xsl:for-each select='1 to 3'>" +
+                        "<xsl:variable name='a' select='. * 10 + $z'/>" +
+                        "<xsl:call-template name='mk'><xsl:with-param name='p' select='$a'/></xsl:call-template>" +
+                        "</xsl:for-each>" +
+                        "</xsl:variable>" +
+                        "<xsl:value-of select='$fs ! .()'/>" +
+                        TE,
+                        null));
+    assertEquals ("a:1 b:1 |a:2 b:2 |",
+                  text ("<xsl:template match='*'><xsl:param name='p'/><xsl:value-of select='name()'/>:<xsl:value-of select='$p'/>" +
+                        "<xsl:text> </xsl:text></xsl:template>" +
+                        "<xsl:template match='/'><xsl:for-each select='1 to 2'><xsl:variable name='n' select='.'/>" +
+                        "<xsl:apply-templates select='$doc/r/*'><xsl:with-param name='p' select='$n'/></xsl:apply-templates>|" +
+                        "</xsl:for-each></xsl:template>" +
+                        "<xsl:variable name='doc' select='/'/>",
+                        "<r><a/><b/></r>"));
+    // The declared type is checked when the template reads the parameter
+    assertEquals ("XTTE0590",
+                  errorCode (SHEET_F +
+                             "<xsl:template name='t'><xsl:param name='p' as='xs:integer'/><xsl:value-of select='$p'/></xsl:template>" +
+                             IT +
+                             "<xsl:variable name='v' select=\"'a'\"/>" +
+                             "<xsl:call-template name='t'><xsl:with-param name='p' select='$v'/></xsl:call-template>" +
+                             TE +
+                             END,
+                             null));
+    // The error of the variable is caught by an xsl:try around the call, not by one in the template
+    assertEquals ("outer:FOER0000",
+                  text ("<xsl:template name='t'><xsl:param name='p'/>" +
+                        "<xsl:try><xsl:value-of select='$p'/><xsl:catch>caught</xsl:catch></xsl:try></xsl:template>" +
+                        IT +
+                        "<xsl:try><xsl:variable name='v' select='error()'/>" +
+                        "<xsl:call-template name='t'><xsl:with-param name='p' select='$v'/></xsl:call-template>" +
+                        "<xsl:catch>outer:<xsl:value-of select='local-name-from-QName($err:code)'" +
+                        " xmlns:err='http://www.w3.org/2005/xqt-errors'/></xsl:catch></xsl:try>" +
+                        TE,
+                        null));
   }
 
   @Test

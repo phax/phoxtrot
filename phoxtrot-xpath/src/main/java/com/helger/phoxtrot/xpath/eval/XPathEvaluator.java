@@ -21,7 +21,6 @@ import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -39,6 +38,7 @@ import com.helger.annotation.concurrent.ThreadSafe;
 import com.helger.annotation.style.PresentForCodeCoverage;
 import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.ICommonsList;
+import com.helger.collection.commons.ICommonsSet;
 import com.helger.phoxtrot.xdm.ENodeKind;
 import com.helger.phoxtrot.xdm.IXdmItem;
 import com.helger.phoxtrot.xdm.IXdmNode;
@@ -1924,25 +1924,17 @@ public final class XPathEvaluator
   }
 
   /**
-   * @return The variables an expression references that are bound by slot (host or expression
-   *         frame), for the tokens of {@link CallMemo}; <code>null</code> for none.
+   * @return The variables an expression references, each with its slot if it is bound by slot
+   *         (host or expression frame), for the tokens of {@link CallMemo}.
    */
-  @Nullable
-  private static Map <XdmQName, VariableSlot> _getMemoFrameVariables (@NonNull final ExprCompiler aC,
-                                                                     @NonNull final IExpr aExpr)
+  private static CallMemo.@NonNull Variables _getMemoVariables (@NonNull final ExprCompiler aC, @NonNull final IExpr aExpr)
   {
-    Map <XdmQName, VariableSlot> ret = null;
-    for (final XdmQName aName : ExprWalker.getAllVariableReferences (aExpr))
-    {
-      final VariableSlot aSlot = aC.getTokenSlot (aName);
-      if (aSlot != null)
-      {
-        if (ret == null)
-          ret = new HashMap <> ();
-        ret.put (aName, aSlot);
-      }
-    }
-    return ret;
+    final ICommonsSet <XdmQName> aNames = ExprWalker.getAllVariableReferences (aExpr);
+    final XdmQName [] aNameArray = aNames.toArray (new XdmQName [aNames.size ()]);
+    final VariableSlot [] aSlots = new VariableSlot [aNameArray.length];
+    for (int i = 0; i < aNameArray.length; ++i)
+      aSlots[i] = aC.getTokenSlot (aNameArray[i]);
+    return CallMemo.Variables.of (aNameArray, aSlots);
   }
 
   /** A primary expression followed by predicates (XPath 3.1 section 3.2.1). */
@@ -1957,8 +1949,8 @@ public final class XPathEvaluator
     private final MemoPlanHolder m_aMemoPlan = new MemoPlanHolder ();
     private final Function <FunctionLibrary, Object> m_aPlanCreator;
     private final Function <DynamicContext, XdmSequence> m_aDirect;
-    // The variables of the filter bound by slot, for the tokens of the memo; null for none
-    private final Map <XdmQName, VariableSlot> m_aFrameVariables;
+    // The variables of the filter with their slots, for the tokens of the memo
+    private final CallMemo.Variables m_aMemoVariables;
 
     FilterNode (@NonNull final ExprCompiler aC, final IExpr.@NonNull FilterExpr aExpr)
     {
@@ -1968,7 +1960,7 @@ public final class XPathEvaluator
       m_aPredicates = aC.compileAll (aExpr.predicates ());
       m_aPlanCreator = CallMemo.createPlanCreator (aExpr);
       m_aDirect = this::_evalDirect;
-      m_aFrameVariables = _getMemoFrameVariables (aC, aExpr);
+      m_aMemoVariables = _getMemoVariables (aC, aExpr);
     }
 
     /** The filter without the memo: the predicates applied to the primary expression. */
@@ -1990,7 +1982,7 @@ public final class XPathEvaluator
       final CallMemo.Plan aPlan = CallMemo.getApplicablePlan (m_aMemoPlan, m_aPlanCreator, aCtx);
       if (aPlan == null)
         return _evalDirect (aCtx);
-      return CallMemo.evaluate (aPlan, m_aFilter, m_aFrameVariables, aCtx, m_aDirect);
+      return CallMemo.evaluate (aPlan, m_aFilter, m_aMemoVariables, aCtx, m_aDirect);
     }
 
     /**
@@ -2284,9 +2276,9 @@ public final class XPathEvaluator
     // Kept, so that the memo creates no function objects per evaluation
     private final Function <FunctionLibrary, Object> m_aPlanCreator;
     private final Function <DynamicContext, XdmSequence> m_aDirect;
-    // The variables of the call bound by slot (host or expression frame), for the tokens of the
-    // memo; null for none
-    private final Map <XdmQName, VariableSlot> m_aFrameVariables;
+    // The variables of the call with their slots (host or expression frame), for the tokens of
+    // the memo
+    private final CallMemo.Variables m_aMemoVariables;
 
     FunctionCallNode (@NonNull final ExprCompiler aC, final IExpr.@NonNull FunctionCallExpr aCall)
     {
@@ -2295,7 +2287,7 @@ public final class XPathEvaluator
       m_aArgs = aC.compileAll (aCall.args ());
       m_aPlanCreator = CallMemo.createPlanCreator (aCall);
       m_aDirect = this::_evalDirect;
-      m_aFrameVariables = _getMemoFrameVariables (aC, aCall);
+      m_aMemoVariables = _getMemoVariables (aC, aCall);
     }
 
     /**
@@ -2353,7 +2345,7 @@ public final class XPathEvaluator
       final CallMemo.Plan aPlan = CallMemo.getApplicablePlan (m_aCall, m_aPlanCreator, aCtx);
       if (aPlan == null)
         return _evalDirect (aCtx);
-      return CallMemo.evaluate (aPlan, m_aCall, m_aFrameVariables, aCtx, m_aDirect);
+      return CallMemo.evaluate (aPlan, m_aCall, m_aMemoVariables, aCtx, m_aDirect);
     }
   }
 

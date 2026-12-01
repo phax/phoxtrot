@@ -96,7 +96,10 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   `XsltTransformRequest.setThreading`; JAXP: factory attribute `ATTR_THREADING`, `PhoxtrotTransformer.setThreading`),
   through `LargeStackRunner` (both in `phoxtrot-xpath`, package `com.helger.phoxtrot.xpath`, so plain XPath callers
   use them too): by default a new thread with a 2 GB stack per call,
-  or a shared pool of such threads, or the calling thread (its stack then limits the nesting). A call on one of the
+  or a shared pool of such threads (`LargeStackRunner.PoolHolder`, its own hand-off without an executor: an idle
+  thread and a waiting caller spin for `POOL_SPIN_NANOS` before they park, because parking and waking cost as much
+  as a tiny transformation; idle threads are taken most recent first and end after `POOL_KEEP_ALIVE_SECONDS`), or the
+  calling thread (its stack then limits the nesting). A call on one of the
   worker threads (nested `fn:transform`) runs in place; a stack overflow is XPDY0130 in every mode. Plain XPath has
   a run-wide step limit (`DynamicContext.setMaxSteps`, unlimited by default), counted in `checkInterrupt` and
   `enterCall`; XSLT keeps its own (`ExecutionBudget`, `XsltTransformRequest.setMaxSteps`) and leaves this one
@@ -322,7 +325,10 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   the predicates of a filter (and the steps after a start expression) read the focus of their items, so
   `count($all[@name])` and `$all[@name = $last]` in an XSLT loop are kept once while their variables keep their
   bindings. Errors are not kept. The plan is kept per function library state in a `MemoPlanHolder` (of the
-  `FunctionCallSite`, `getMemoPlan`, like the resolution, or of the `FilterNode`). Add a function to the lists of
+  `FunctionCallSite`, `getMemoPlan`, like the resolution, or of the `FilterNode`); the variables and their slots are
+  resolved when the node is compiled (`CallMemo.Variables`, no lookup by name per evaluation). After
+  `CallMemo.MAX_MISSES` evaluations in a row that miss (a hit ends the row), an expression is evaluated without the
+  memo for the rest of the run (`isMemoStopped`). Add a function to the lists of
   `ExprWalker` only if it reads nothing that changes within a run. A test that counts steps or evaluations of a
   filter over unchanged variables must make it ineligible (`position()` in a predicate).
 - Candidate predicates: an `and` of `=`/`eq` comparisons of something read from the candidate (`name()`,
@@ -411,6 +417,13 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   of its variables takes `VariableFrame.getSnapshot ()` (`InlineFunctionItem`); a lazy value is evaluated with the
   frame it is read from (`VariableFrame.AbstractLazyValue.compute (holder)`); `CallMemo` takes the tokens of frame
   variables from their slots. `LocalVariableSlotTest` covers shadowing, loops, escaping closures and the memo.
+  Template parameters: a non-tunnel `xsl:with-param` of a template invocation whose `select` is only a reference to a
+  local variable that is still a lazy value (`VariableDef.getSelectFrameSlot`) is passed lazily
+  (`ParamValue.evaluateForTemplate`, `ParamValue.LazySource`): it is evaluated in the caller's context with a snapshot
+  of the caller's frame taken at the call (an inline function in the template may keep it after the caller rebinds
+  the slot in place), once for all templates of the invocation, and the template binds it as a lazy value
+  (`Engine.LazyParamValue`, converted to the declared type when read). Errors carry the xsl:try scope of the call
+  (`LazyVariableException`). `ParamValue.value ()` evaluates a lazy parameter, so other readers need no change.
 - XPath-local variables by slot (closure compilation C3): `XPathEvaluator.ExprCompiler` gives every `for`, `let`,
   quantifier and inline function parameter binding its own slot (`bindLocal`); the nodes write the slot of the frame
   of the expression (`DynamicContext.getLocalFrame`) in place and the references read it (`LocalVarRefNode`). The

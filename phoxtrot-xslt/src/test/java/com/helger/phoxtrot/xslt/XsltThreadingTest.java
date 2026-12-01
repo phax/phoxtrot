@@ -23,10 +23,14 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.Test;
 
@@ -181,6 +185,93 @@ public final class XsltThreadingTest
                                                    .principalSerialized ()));
       for (final Future <String> aResult : aResults)
         assertTrue (aResult.get ().endsWith (">3</r>"));
+    }
+    finally
+    {
+      aCallers.shutdown ();
+    }
+  }
+
+  @Test
+  public void testPoolInterruptedWhileWaiting () throws Exception
+  {
+    // A caller interrupted while it waits gets FOER0000 with the flag set; the run goes on
+    final CountDownLatch aStarted = new CountDownLatch (1);
+    final CountDownLatch aRelease = new CountDownLatch (1);
+    final CountDownLatch aFinished = new CountDownLatch (1);
+    final Thread aCaller = Thread.currentThread ();
+    final Thread aInterrupter = new Thread ( () -> {
+      try
+      {
+        aStarted.await ();
+        // Past the spinning of the caller, so that it is parked
+        Thread.sleep (20);
+        aCaller.interrupt ();
+      }
+      catch (final InterruptedException ex)
+      {
+        Thread.currentThread ().interrupt ();
+      }
+    });
+    aInterrupter.start ();
+    try
+    {
+      LargeStackRunner.run ( () -> {
+        aStarted.countDown ();
+        try
+        {
+          aRelease.await ();
+        }
+        catch (final InterruptedException ex)
+        {
+          Thread.currentThread ().interrupt ();
+        }
+        aFinished.countDown ();
+        return "x";
+      }, "phoxtrot-test", EThreading.THREAD_POOL);
+      fail ();
+    }
+    catch (final XPathException ex)
+    {
+      assertEquals ("FOER0000", ex.getCode ());
+    }
+    assertTrue (Thread.interrupted ());
+    aInterrupter.join ();
+    aRelease.countDown ();
+    assertTrue (aFinished.await (10, TimeUnit.SECONDS));
+  }
+
+  @Test
+  public void testPoolReusesIdleThreads () throws Exception
+  {
+    // Consecutive runs of one caller take the idle thread of the run before
+    final Set <Thread> aThreads = new HashSet <> ();
+    for (int i = 0; i < 200; ++i)
+      aThreads.add (LargeStackRunner.run (Thread::currentThread, "phoxtrot-test", EThreading.THREAD_POOL));
+    assertTrue (aThreads.toString (), aThreads.size () <= 4);
+
+    // Runs longer than the spinning of the idle threads and their callers, concurrently
+    final ExecutorService aCallers = Executors.newFixedThreadPool (8);
+    try
+    {
+      final List <Future <Integer>> aResults = new ArrayList <> ();
+      for (int i = 0; i < 200; ++i)
+      {
+        final int n = i;
+        aResults.add (aCallers.submit ( () -> LargeStackRunner.run ( () -> {
+          try
+          {
+            Thread.sleep (n % 3);
+          }
+          catch (final InterruptedException ex)
+          {
+            Thread.currentThread ().interrupt ();
+          }
+          return Integer.valueOf (n);
+        }, "phoxtrot-test", EThreading.THREAD_POOL)));
+      }
+      for (int i = 0; i < 200; ++i)
+        assertEquals (i, aResults.get (i).get ().intValue ());
     }
     finally
     {

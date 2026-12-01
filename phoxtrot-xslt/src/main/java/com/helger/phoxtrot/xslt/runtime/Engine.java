@@ -53,6 +53,7 @@ import com.helger.phoxtrot.xpath.context.DynamicContext;
 import com.helger.phoxtrot.xpath.context.IResourceResolver;
 import com.helger.phoxtrot.xpath.context.ResourceUri;
 import com.helger.phoxtrot.xpath.context.StaticContext;
+import com.helger.phoxtrot.xpath.context.VariableFrame;
 import com.helger.phoxtrot.xpath.context.VariableFrameLayout;
 import com.helger.phoxtrot.xpath.eval.NodeSorter;
 import com.helger.phoxtrot.xpath.eval.SequenceTypeMatcher;
@@ -822,6 +823,51 @@ public final class Engine
   }
 
   /**
+   * The value of a template parameter that was passed lazily (see
+   * {@link ParamValue#evaluateForTemplate(java.util.List, XsltContext)}): the supplied value,
+   * converted to the declared type of the parameter, computed when the body first reads it. A
+   * conversion error is located at the parameter and carries the xsl:try scope of the call, so that
+   * an xsl:try in the body does not catch it.
+   */
+  @NotThreadSafe
+  private static final class LazyParamValue extends VariableFrame.AbstractLazyValue
+  {
+    private final VariableDef m_aParam;
+    private final ParamValue.LazySource m_aSource;
+    // The context of the body at the binding; set right after binding, released after the
+    // evaluation
+    private XsltContext m_aCtx;
+
+    LazyParamValue (@NonNull final VariableDef aParam, final ParamValue.@NonNull LazySource aSource)
+    {
+      m_aParam = aParam;
+      m_aSource = aSource;
+    }
+
+    @Override
+    @NonNull
+    protected XdmSequence compute (@NonNull final VariableFrame aHolder)
+    {
+      final XdmSequence aSupplied = m_aSource.get ();
+      final XsltContext aCtx = m_aCtx.withFrame (aHolder);
+      try
+      {
+        return m_aParam.convert (aSupplied, aCtx);
+      }
+      catch (final XPathException ex)
+      {
+        throw LazyVariableException.of (ex, m_aParam.getElement (), aCtx.get (TryScope.KEY));
+      }
+    }
+
+    @Override
+    protected void onComputed ()
+    {
+      m_aCtx = null;
+    }
+  }
+
+  /**
    * Bind the parameters of a template and run its body. The supplied tunnel parameters are added to
    * the tunnel parameters of the state. A declared xsl:context-item is checked first:
    * use="required" without a context item raises XTTE3090, use="absent" removes the focus, and a
@@ -888,15 +934,26 @@ public final class Engine
     for (final VariableDef aParam : aTemplate.params ())
     {
       XdmSequence aValue = null;
+      ParamValue.LazySource aLazy = null;
       if (aParam.isTunnel ())
         aValue = aState.getTunnelParam (aParam.getName ());
       else
         for (final ParamValue aSupplied : aParams)
           if (!aSupplied.tunnel () && aSupplied.name ().equals (aParam.getName ()))
           {
-            aValue = aSupplied.value ();
+            aLazy = aSupplied.lazy ();
+            if (aLazy == null)
+              aValue = aSupplied.value ();
             break;
           }
+      if (aLazy != null)
+      {
+        // Optimisation: a parameter passed lazily is evaluated and converted when the body reads it
+        final LazyParamValue aLazyValue = new LazyParamValue (aParam, aLazy);
+        aCtx = aCtx.withLazySlotValue (aParam.getSlotOrThrow (), aLazyValue);
+        aLazyValue.m_aCtx = aCtx;
+        continue;
+      }
       try
       {
         if (aValue == null)

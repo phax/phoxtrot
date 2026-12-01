@@ -2013,3 +2013,71 @@ Tests: N, O, P and L as regression benchmarks (N within a factor of 2 of O); a p
 non-integer, negative or `NaN` bound, an empty sequence and a bound from a variable (same result as now); ph-schematron
 `BenchmarkSaxonVsPhoxtrot -p scenario=biicore-t01` (engines `schxslt` and `schxslt2`) and
 `SVRLPhoxtrotVsSaxonComparisonTest`.
+
+### S59 - Remaining moderate gaps: eager template parameters, thread hand-off per transformation, memo bookkeeping
+
+Status: done (2026-12-01), items 1 to 3; item 4 only partly. Item 1: a non-tunnel `xsl:with-param` of a template
+invocation whose `select` is only a reference to a local variable that is not evaluated yet is passed lazily
+(`ParamValue.evaluateForTemplate`): evaluated in the caller's context with a snapshot of the caller's frame when the
+template reads it, converted to the declared type then; errors carry the xsl:try scope of the call. An unread
+parameter raises nothing (tested, also for a failing value and a type error). Other `xsl:with-param` values stay
+eager. New `filter` cases, JDK 21, ms, before/after: T `param-unread` 57/2.7, U `param-read` 63/64, V
+`variable-unread` 1.2/1.2 (T is about 2.3 times V, which calls no template at all). Item 2: the pool of
+`THREAD_POOL` is an own hand-off (no `ThreadPoolExecutor`): idle threads and waiting callers spin 50 us before they
+park. `SmallTransformBenchmark` (JMH, us/op): single caller pool 14.8 -> 11.0 (calling thread 9.5), 8 callers 39.4 ->
+28.6 (calling thread 19). Spinning only in the caller made it worse (18.8), the worker side was the cost. Item 3: the
+variables of a memoised expression and their slots are resolved when the node is compiled (`CallMemo.Variables`),
+and an expression stops being memoised for the run after 32 misses in a row. New `recursion` case `index` (the shape
+of `iae:multi-macro-expand`): 5.07 -> 4.5 ms. Item 4: the default collation was already the shared codepoint
+constant for stylesheets without `default-collation` (an identity check); a codepoint URI that is set explicitly is
+now kept as that constant too. Resolving the collation at compile time would need the implementations of all string
+functions to take it as an argument and was not done. Not run: the ph-schematron checks.
+
+Measured on 0.5.1-SNAPSHOT after S58 (`de4b88c`), same setup as S57. After S57 and S58 the large gaps are gone (BII
+T01 compile with SchXslt 2.0 / SchXslt2 1.06 / 0.97 of Saxon's time). Left are moderate ones: compile with the SchXslt
+1 XSLT 1.0 stylesheets 1,651 against 1,238 ms (1.33), compile with ISO Schematron 116 against 89 ms (1.28), and the
+validation of tiny documents (`valid03`, all pipelines) about 1.4 times Saxon's time.
+
+1. **A template parameter is evaluated even if the template never reads it.** In `xslt/1.0/expand.xsl` (see S57)
+   `$replacement` (the key filter) is passed with `xsl:with-param` to `schxslt:replace-single-param`, which reads it
+   only when `contains($source, $param)` is true, i.e. for the few parameters that occur in the attribute. Saxon
+   evaluates the variable lazily and so almost never runs the filter: its JFR profile of `expand.xsl` shows 72 % in
+   `normalize-space` and almost nothing in the key filter, while phoxtrot spends about 45 % in the candidate predicate
+   of S57 (`_findAttribute` -> `NodeTestMatcher.matches` 15 %, `_containsString` 11 %, `_isCandidatePredicateTrue`
+   10 %, `_isUntyped` 6 %, `_testCandidateNode` 4 %). Isolated (input of S57, 40 x 457 iterations, version 1.0, ms):
+
+   | Case | Saxon | phoxtrot |
+   | ---- | ----: | -------: |
+   | T `<xsl:variable name="replacement" select="key(...)[@name = $s]/@value"/>` passed with `xsl:with-param`, the template reads it only under a condition that is never true | 6 | 71 |
+   | U as T, condition always true | 139 | 73 |
+   | V as T, but read under the condition in the same template (no `xsl:call-template`) | 2 | 2 |
+
+   An unused local variable is already lazy (V); a variable or `select` passed as a template parameter is not.
+   Proposal: pass the value of `xsl:with-param` (and of a variable that is only passed on) as a closure that is
+   evaluated on the first read, as for local variables (a dynamic error then only when read; Saxon's behaviour for
+   an unread failing parameter was not checked). The `normalize-space` part is not a problem (phoxtrot is 3 times
+   faster than Saxon on it).
+2. **Thread hand-off per transformation.** ph-schematron runs phoxtrot with `EThreading.THREAD_POOL`. Time per
+   validation of `valid03` with the SchXslt 1 XSLT 1.0 pipeline (JDK 25, 3 x 50,000 runs after 30,000 warm-up runs):
+   Saxon 17.3 us, phoxtrot `CALLING_THREAD` 16.2 us, `THREAD_POOL` 24.6 us, `NEW_THREAD` 54.2 us. So the whole
+   difference for tiny documents is the hand-off to the pool thread and back (about 8 us; the caller parks while the
+   pool thread works). Proposal: make the wait cheaper for short runs, e.g. a short spin (`Thread.onSpinWait`) before
+   parking in `LargeStackRunner._runOnPool`, and/or hand the task to an idle pool thread without the
+   `ThreadPoolExecutor` queue; measure against `CALLING_THREAD` as the lower bound.
+3. **Memo bookkeeping in recursions that never hit.** ISO Schematron compile of BII T01 (JFR, phoxtrot): 9.8 % of the
+   samples are in the bookkeeping of `CallMemo` (`CallMemo._getToken` -> `HashMap.get` 8 %, `CallMemo.evaluate`
+   2 %): per evaluation of a memoised call or filter, each variable is looked up by `XdmQName` in the frame variable
+   map. The hot spot is ph-schematron's `iae:multi-macro-expand` (a recursion with `count($params)`,
+   `$params[$index]/@name` and `$params[$index]/@value` per level, `$index` new on every level, so the entries
+   containing `$index` always miss). Isolated (457 parameters, 40 texts, version 2.0, ms): the function 13 / 19
+   (Saxon / phoxtrot), only the recursion with `count($params)` 1 / 4, plus the two `$params[$index]` lookups 6 / 9.
+   Proposal: resolve the variables of a plan to their slots once (an array next to `m_aVariables`, no map lookup per
+   evaluation), and stop memoising a site after a number of consecutive misses.
+4. **Collation lookup per call.** `FnString._contains` -> `FnString._collation` is 2.5 % of the same profile (one
+   `contains` per recursion level of `iae:replace-substring`). Proposal: resolve the default collation of a call
+   without a collation argument at compile time.
+
+Tests: T, U, V as regression benchmarks (T within a factor of 2 of V) and a test that an unread parameter whose
+evaluation fails raises nothing; the `valid03` time per validation on `THREAD_POOL` against `CALLING_THREAD`;
+ph-schematron `BenchmarkSaxonVsPhoxtrot -p scenario=biicore-t01` (engines `schxslt-xslt1` and `iso-schematron`),
+`-p scenario=valid03`, and `SVRLPhoxtrotVsSaxonComparisonTest`.

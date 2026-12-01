@@ -22,6 +22,7 @@ import org.jspecify.annotations.Nullable;
 import com.helger.annotation.concurrent.Immutable;
 import com.helger.phoxtrot.xdm.IXdmNode;
 import com.helger.phoxtrot.xdm.XdmQName;
+import com.helger.phoxtrot.xpath.ast.IExpr;
 import com.helger.phoxtrot.xpath.ast.SeqType;
 import com.helger.phoxtrot.xpath.context.VariableSlot;
 import com.helger.phoxtrot.xpath.eval.SequenceTypeMatcher;
@@ -111,6 +112,9 @@ public final class VariableDef
   // The slot of a parameter bound by slot; set once while compiling, null for
   // a definition that is not bound by slot
   private VariableSlot m_aSlot;
+  // The slot of the variable if the value is only a reference to a variable bound by slot
+  // (select="$v" without content), otherwise null
+  private final VariableSlot m_aSelectFrameSlot;
 
   /**
    * Create a variable or parameter definition.
@@ -149,6 +153,11 @@ public final class VariableDef
     m_aAs = aAs;
     m_bTunnel = bTunnel;
     m_bRequired = bRequired;
+    m_aSelectFrameSlot = aSelect != null &&
+                         (aBody == null || aBody.isEmpty ()) &&
+                         aSelect.getExpression () instanceof final IExpr.VarRefExpr aRef ? aSelect.getStaticContext ()
+                                                                                                  .getFrameVariable (aRef.name ())
+                                                                                         : null;
   }
 
   /**
@@ -243,6 +252,17 @@ public final class VariableDef
     if (m_aSlot == null)
       throw new IllegalStateException ("The parameter $" + m_aName.getEQName () + " has no slot");
     return m_aSlot;
+  }
+
+  /**
+   * @return The slot of the variable whose value this definition takes, if its value is only a
+   *         reference to a variable bound by slot (<code>select="$v"</code> without content);
+   *         otherwise <code>null</code>.
+   */
+  @Nullable
+  public VariableSlot getSelectFrameSlot ()
+  {
+    return m_aSelectFrameSlot;
   }
 
   /**

@@ -315,7 +315,7 @@ public final class ControlInstructions
       XdmSequence aItems = aSelect.evaluate (aRtCtx);
       if (aSorts.isNotEmpty ())
         aItems = SortKeyDef.sort (aSorts, aItems, aRtCtx);
-      final ICommonsList <ParamValue> aValues = ParamValue.evaluate (aParams, aRtCtx);
+      final ICommonsList <ParamValue> aValues = ParamValue.evaluateForTemplate (aParams, aRtCtx);
       aRtCtx.getEngine ().applyTemplates (aInvokeCtx, aItems, aMode != null ? aMode : getCurrentMode (aRtCtx), aValues, aRtOut);
     });
   }
@@ -348,7 +348,7 @@ public final class ControlInstructions
       final Template aTemplate = aEngine.getStylesheet ().getNamedTemplate (aName);
       if (aTemplate == null)
         throw new XPathException ("XTSE0650", "No template named " + aName.getEQName ());
-      final ICommonsList <ParamValue> aValues = ParamValue.evaluate (aParams, aRtCtx);
+      final ICommonsList <ParamValue> aValues = ParamValue.evaluateForTemplate (aParams, aRtCtx);
       aEngine.callTemplate (aGroupScope != null ? aGroupScope.apply (aRtCtx) : aRtCtx, aTemplate, aValues, aRtOut);
     });
   }
@@ -369,7 +369,7 @@ public final class ControlInstructions
     final ICommonsList <VariableDef> aParams = aCtx.compileWithParams (aEl);
     final StreamedGroupScope aGroupScope = StreamedGroupScope.create (aCtx, aEl);
     return new CompiledInstruction (aEl, (aRtCtx, aRtOut) -> {
-      final ICommonsList <ParamValue> aValues = ParamValue.evaluate (aParams, aRtCtx);
+      final ICommonsList <ParamValue> aValues = ParamValue.evaluateForTemplate (aParams, aRtCtx);
       aRtCtx.getEngine ().applyNextMatch (aGroupScope != null ? aGroupScope.apply (aRtCtx) : aRtCtx, bImports, aValues, aRtOut);
     });
   }

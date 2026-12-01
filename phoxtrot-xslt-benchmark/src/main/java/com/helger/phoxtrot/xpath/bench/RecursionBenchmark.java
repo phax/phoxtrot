@@ -44,7 +44,7 @@ import org.openjdk.jmh.annotations.Warmup;
 @Fork (value = 1, jvmArgsAppend = { "-Xmx3g", "-Xss8m" })
 public class RecursionBenchmark
 {
-  @Param ({ "function", "sort", "replace", "position", "tail", "subsequence" })
+  @Param ({ "function", "sort", "replace", "position", "tail", "subsequence", "index" })
   public String m_sCase;
 
   /** The number of elements of the parameter list. */

@@ -663,7 +663,10 @@ public final class StaticContext
   {
     // Any change of a run-time field ends the run-time equivalence with other contexts
     m_aRunTimeIdentity = null;
-    m_sDefaultCollation = ValueEnforcer.notEmpty (sCollationUri, "CollationUri");
+    ValueEnforcer.notEmpty (sCollationUri, "CollationUri");
+    // Optimisation: the codepoint collation is kept as the shared constant, so that the functions
+    // that check for it per call find it by identity instead of comparing the characters
+    m_sDefaultCollation = CollationRegistry.CODEPOINT_URI.equals (sCollationUri) ? CollationRegistry.CODEPOINT_URI : sCollationUri;
     m_aResolvedDefaultCollation = null;
     return this;
   }

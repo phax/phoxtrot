@@ -23,7 +23,7 @@ import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
 import com.helger.annotation.concurrent.Immutable;
-import com.helger.collection.commons.ICommonsSet;
+import com.helger.annotation.style.VisibleForTesting;
 import com.helger.phoxtrot.xdm.IXdmItem;
 import com.helger.phoxtrot.xdm.XdmQName;
 import com.helger.phoxtrot.xpath.ast.ExprWalker;
@@ -78,25 +78,68 @@ final class CallMemo
   {
     private final boolean m_bEligible;
     private final boolean m_bUsesFocus;
-    private final XdmQName [] m_aVariables;
 
-    private Plan (final boolean bEligible, final boolean bUsesFocus, @NonNull final XdmQName [] aVariables)
+    private Plan (final boolean bEligible, final boolean bUsesFocus)
     {
       m_bEligible = bEligible;
       m_bUsesFocus = bUsesFocus;
-      m_aVariables = aVariables;
     }
   }
 
-  /** The last value of a call, with what it was computed for. */
+  /**
+   * The variables a call or filter references, resolved once when it is compiled: the name of each
+   * and its slot if it is bound by slot (<code>null</code> otherwise), so that the tokens are read
+   * without a lookup by name.
+   */
   @Immutable
-  private record Entry (@NonNull StaticContext staticContext, @Nullable IXdmItem item, @NonNull Object [] tokens, @NonNull XdmSequence value)
+  static final class Variables
+  {
+    private final XdmQName [] m_aNames;
+    private final VariableSlot [] m_aSlots;
+
+    private Variables (@NonNull final XdmQName [] aNames, @NonNull final VariableSlot [] aSlots)
+    {
+      m_aNames = aNames;
+      m_aSlots = aSlots;
+    }
+
+    /**
+     * @param aNames
+     *        The names of the variables. Not copied.
+     * @param aSlots
+     *        The slot of each variable, <code>null</code> for one bound by name. Not copied.
+     * @return The variables.
+     */
+    @NonNull
+    static Variables of (@NonNull final XdmQName [] aNames, @NonNull final VariableSlot [] aSlots)
+    {
+      return new Variables (aNames, aSlots);
+    }
+  }
+
+  /**
+   * The last value of a call, with what it was computed for and the number of evaluations in a row
+   * that did not find the value kept before it.
+   */
+  @Immutable
+  private record Entry (@NonNull StaticContext staticContext,
+                        @Nullable IXdmItem item,
+                        @NonNull Object [] tokens,
+                        @NonNull XdmSequence value,
+                        int misses)
   {}
 
-  private static final XdmQName [] NO_VARIABLES = new XdmQName [0];
   private static final Object [] NO_TOKENS = new Object [0];
   /** The plan of a call that is never memoised. */
-  private static final Plan NO_PLAN = new Plan (false, false, NO_VARIABLES);
+  private static final Plan NO_PLAN = new Plan (false, false);
+  /**
+   * The evaluations in a row that do not find the kept value after which an expression is no longer
+   * memoised in the run: its variables change on every evaluation (a recursion over an index), and
+   * the bookkeeping costs more than it saves.
+   */
+  static final int MAX_MISSES = 32;
+  /** The memo entry of an expression that is no longer memoised in the run. */
+  private static final Object NOT_MEMOISED = new Object ();
 
   private CallMemo ()
   {}
@@ -125,8 +168,7 @@ final class CallMemo
   private static Plan _createEligiblePlan (@NonNull final IExpr aExpr, @NonNull final FunctionLibrary aLibrary)
   {
     final boolean bUsesFocus = !ExprWalker.isOuterFocusIndependent (aExpr, x -> _isBuiltIn (x, aLibrary));
-    final ICommonsSet <XdmQName> aVariables = ExprWalker.getAllVariableReferences (aExpr);
-    return new Plan (true, bUsesFocus, aVariables.toArray (new XdmQName [aVariables.size ()]));
+    return new Plan (true, bUsesFocus);
   }
 
   @NonNull
@@ -245,10 +287,9 @@ final class CallMemo
    */
   @NonNull
   private static Object _getToken (@NonNull final XdmQName aName,
-                                   @Nullable final Map <XdmQName, VariableSlot> aFrameVariables,
+                                   @Nullable final VariableSlot aSlot,
                                    @NonNull final DynamicContext aCtx)
   {
-    final VariableSlot aSlot = aFrameVariables == null ? null : aFrameVariables.get (aName);
     if (aSlot != null)
     {
       // A slot of the host frame or of the frame of the expression's own variables
@@ -266,16 +307,31 @@ final class CallMemo
   }
 
   /**
+   * @param aCtx
+   *        A dynamic context of the run.
+   * @param aExpr
+   *        A call or filter expression.
+   * @return <code>true</code> if the expression is no longer memoised in the run, after
+   *         {@link #MAX_MISSES} evaluations in a row did not find the kept value.
+   */
+  @VisibleForTesting
+  static boolean isMemoStopped (@NonNull final DynamicContext aCtx, @NonNull final IExpr aExpr)
+  {
+    return aCtx.getRunMemo ().get (aExpr) == NOT_MEMOISED;
+  }
+
+  /**
    * Evaluate a call or filter with the memo: the kept value if it was computed for the same static
    * context, variable bindings and (if it reads the focus) context item, otherwise the evaluation,
-   * which is then kept.
+   * which is then kept. After {@link #MAX_MISSES} evaluations in a row that do not find the kept
+   * value, the expression is evaluated without the memo for the rest of the run.
    *
    * @param aPlan
    *        The plan from one of the <code>getApplicablePlan</code> methods.
    * @param aExpr
    *        The call or filter expression, the key of the memo (by identity).
-   * @param aFrameVariables
-   *        The variables of the expression that are bound by slot, <code>null</code> for none.
+   * @param aVariables
+   *        The variables of the expression with their slots.
    * @param aCtx
    *        The dynamic context.
    * @param aEval
@@ -286,33 +342,50 @@ final class CallMemo
   @NonNull
   static XdmSequence evaluate (@NonNull final Plan aPlan,
                                @NonNull final IExpr aExpr,
-                               @Nullable final Map <XdmQName, VariableSlot> aFrameVariables,
+                               @NonNull final Variables aVariables,
                                @NonNull final DynamicContext aCtx,
                                @NonNull final Function <DynamicContext, XdmSequence> aEval)
   {
-    final XdmQName [] aVariables = aPlan.m_aVariables;
+    final Map <Object, Object> aMemo = aCtx.getRunMemo ();
+    final Object aKept = aMemo.get (aExpr);
+    // Optimisation: an expression that keeps missing is evaluated without the bookkeeping
+    if (aKept == NOT_MEMOISED)
+      return aEval.apply (aCtx);
+    final XdmQName [] aNames = aVariables.m_aNames;
+    final VariableSlot [] aSlots = aVariables.m_aSlots;
     final StaticContext aStatic = aCtx.getStaticContext ();
     final IXdmItem aItem = aPlan.m_bUsesFocus ? aCtx.getContextItem () : null;
-    final Map <Object, Object> aMemo = aCtx.getRunMemo ();
-    if (aMemo.get (aExpr) instanceof final Entry aEntry && aEntry.staticContext () == aStatic && aEntry.item () == aItem)
+    final Entry aEntry = aKept instanceof final Entry aE ? aE : null;
+    if (aEntry != null && aEntry.staticContext () == aStatic && aEntry.item () == aItem)
     {
       // Optimisation: the tokens are compared as they are looked up, so a hit allocates nothing
       boolean bSame = true;
-      for (int i = 0; i < aVariables.length; ++i)
-        if (aEntry.tokens ()[i] != _getToken (aVariables[i], aFrameVariables, aCtx))
+      for (int i = 0; i < aNames.length; ++i)
+        if (aEntry.tokens ()[i] != _getToken (aNames[i], aSlots[i], aCtx))
         {
           bSame = false;
           break;
         }
       if (bSame)
+      {
+        // A hit ends a row of misses
+        if (aEntry.misses () > 0)
+          aMemo.put (aExpr, new Entry (aStatic, aItem, aEntry.tokens (), aEntry.value (), 0));
         return aEntry.value ();
+      }
+    }
+    final int nMisses = aEntry == null ? 0 : aEntry.misses () + 1;
+    if (nMisses >= MAX_MISSES)
+    {
+      aMemo.put (aExpr, NOT_MEMOISED);
+      return aEval.apply (aCtx);
     }
     // Optimisation: an expression without variables shares one empty token array
-    final Object [] aTokens = aVariables.length == 0 ? NO_TOKENS : new Object [aVariables.length];
-    for (int i = 0; i < aVariables.length; ++i)
-      aTokens[i] = _getToken (aVariables[i], aFrameVariables, aCtx);
+    final Object [] aTokens = aNames.length == 0 ? NO_TOKENS : new Object [aNames.length];
+    for (int i = 0; i < aNames.length; ++i)
+      aTokens[i] = _getToken (aNames[i], aSlots[i], aCtx);
     final XdmSequence ret = aEval.apply (aCtx);
-    aMemo.put (aExpr, new Entry (aStatic, aItem, aTokens, ret));
+    aMemo.put (aExpr, new Entry (aStatic, aItem, aTokens, ret, nMisses));
     return ret;
   }
 }
