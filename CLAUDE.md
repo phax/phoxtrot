@@ -28,7 +28,7 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   `--result-documents DIR` (`setSecondaryResultsAllowed`), its results written by the CLI and confined to `DIR`;
   `xsi:schemaLocation` hints are never followed. Tests run the client in-process (`CliRunner`) and use the files of
   `examples/basic`, whose scripts must keep matching the commands. Docker: `phoxtrot-cli/Dockerfile` (Temurin 25 JRE,
-  `-XX:-UseBASE64Intrinsics` as in xmlperm), `docker/build.sh [version]` (released versions only, default is a constant in the script - bump it on release; the Dockerfile
+  `-XX:-UseBASE64Intrinsics` as in xmlperm), `docker/build-all.sh [version]` (released versions only, default is a constant in the script - bump it on release; the Dockerfile
   always downloads the shaded JAR from the GitHub release, never from `target/`), image `phelger/phoxtrot`; The image build has a training run for the JDK 25 AOT cache (`-XX:AOTCacheOutput`, used via `-XX:AOTCache` in the `ENTRYPOINT`; its JVM options must stay identical to those of the `ENTRYPOINT`), with `examples/basic/invoice-to-html.xsl`, `functions.xsl` and `invoice.xml` downloaded from the release tag on GitHub - moving or renaming them breaks the image build. README "Command line client" documents every option.
 - Version and build time: `PhoxtrotVersion.BUILD_VERSION`/`BUILD_TIMESTAMP` (`phoxtrot-xdm`), read from
   `phoxtrot-version.properties`, which Maven filters (`phoxtrot-xdm/pom.xml` filters only `*.properties` resources).
