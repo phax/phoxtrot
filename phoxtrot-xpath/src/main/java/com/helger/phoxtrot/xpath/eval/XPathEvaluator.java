@@ -240,6 +240,20 @@ public final class XPathEvaluator
   }
 
   /**
+   * {@link ExprWalker#isFocusIndependent(IExpr, java.util.function.Predicate, java.util.function.Predicate)}
+   * with the calls resolved in the function library of the static context: a listed built-in
+   * function must resolve to the implementation of the shared default library, and the call of a
+   * pure host function (a pure stylesheet function, see
+   * {@link com.helger.phoxtrot.xpath.fn.IXPathFunction#isDeterministic()}) is accepted as well.
+   */
+  private static boolean _isFocusIndependentExpr (@NonNull final IExpr aExpr, @NonNull final DynamicContext aCtx)
+  {
+    return ExprWalker.isFocusIndependent (aExpr,
+                                          aCall -> _isDefaultImplementation (aCall, aCtx),
+                                          aCall -> CallMemo.isPureHostCall (aCall, aCtx.getStaticContext ().getFunctionLibrary ()));
+  }
+
+  /**
    * Is a predicate's value the same for every candidate, so that one evaluation decides for all
    * of them? See {@link ExprWalker#isFocusIndependent(IExpr, java.util.function.Predicate)};
    * every static function call in it must also resolve, in the function library of the static
@@ -253,7 +267,7 @@ public final class XPathEvaluator
     final IExpr aExpr = aPredicate.getExpression ();
     if (aExpr instanceof IExpr.LiteralExpr || aExpr instanceof IExpr.PathExpr || aExpr instanceof IExpr.ContextItemExpr)
       return false;
-    return ExprWalker.isFocusIndependent (aExpr, aCall -> _isDefaultImplementation (aCall, aCtx));
+    return _isFocusIndependentExpr (aExpr, aCtx);
   }
 
   /**
@@ -448,7 +462,7 @@ public final class XPathEvaluator
         aCall.args ().isEmpty () &&
         _getImplementation (aCall, aCtx) == FnContext.XSLT_CURRENT)
       return true;
-    return ExprWalker.isFocusIndependent (aExpr, aCall -> _isDefaultImplementation (aCall, aCtx));
+    return _isFocusIndependentExpr (aExpr, aCtx);
   }
 
   /**
@@ -856,7 +870,7 @@ public final class XPathEvaluator
     if (!bRange && (!_isOrderingOp (eOp) || aBound instanceof RangeNode))
       return null;
     if (!_isDefaultImplementation (aComparison.m_aPositionCall, aCtx) ||
-        !ExprWalker.isFocusIndependent (aBound.getExpression (), aCall -> _isDefaultImplementation (aCall, aCtx)))
+        !_isFocusIndependentExpr (aBound.getExpression (), aCtx))
       return null;
     final int nSize = aSeq.size ();
     aCtx.checkInterrupt ();

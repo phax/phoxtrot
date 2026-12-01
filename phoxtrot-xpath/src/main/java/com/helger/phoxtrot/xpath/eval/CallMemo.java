@@ -155,6 +155,17 @@ final class CallMemo
   }
 
   /**
+   * @return <code>true</code> if a static call resolves to a pure host function (see
+   *         {@link com.helger.phoxtrot.xpath.fn.IXPathFunction#isDeterministic()}), such as a pure
+   *         stylesheet function.
+   */
+  static boolean isPureHostCall (final IExpr.@NonNull FunctionCallExpr aCall, @NonNull final FunctionLibrary aLibrary)
+  {
+    final FunctionDef aDef = aCall.site ().getFunction (aLibrary, aCall.name (), aCall.args ().size ());
+    return aDef != null && aDef.getImpl ().isDeterministic ();
+  }
+
+  /**
    * @return <code>true</code> for a literal or a sequence of literals (also nested), whose value
    *         the evaluator keeps.
    */
@@ -186,17 +197,20 @@ final class CallMemo
   @NonNull
   private static Plan _createEligiblePlan (@NonNull final IExpr aExpr, @NonNull final FunctionLibrary aLibrary)
   {
-    final boolean bUsesFocus = !ExprWalker.isOuterFocusIndependent (aExpr, x -> _isBuiltIn (x, aLibrary));
+    final boolean bUsesFocus = !ExprWalker.isOuterFocusIndependent (aExpr,
+                                                                    x -> _isBuiltIn (x, aLibrary),
+                                                                    x -> isPureHostCall (x, aLibrary));
     return new Plan (true, bUsesFocus);
   }
 
   @NonNull
   private static Plan _createPlan (final IExpr.@NonNull FunctionCallExpr aCall, @NonNull final FunctionLibrary aLibrary)
   {
-    if (aCall.args ().isEmpty () ||
-        !_hasWork (aCall) ||
+    // The call of a pure host function is work of its own, also with literal arguments only
+    final boolean bPureHost = isPureHostCall (aCall, aLibrary);
+    if ((!bPureHost && (aCall.args ().isEmpty () || !_hasWork (aCall))) ||
         aCall.site ().hasPlaceholder (aCall.args ()) ||
-        !ExprWalker.isDeterminedByContextItem (aCall, x -> _isBuiltIn (x, aLibrary)))
+        !ExprWalker.isDeterminedByContextItem (aCall, x -> _isBuiltIn (x, aLibrary), x -> isPureHostCall (x, aLibrary)))
       return NO_PLAN;
     return _createEligiblePlan (aCall, aLibrary);
   }
@@ -212,7 +226,8 @@ final class CallMemo
         bWork = true;
         break;
       }
-    if (!bWork || !ExprWalker.isDeterminedByContextItem (aFilter, x -> _isBuiltIn (x, aLibrary)))
+    if (!bWork ||
+        !ExprWalker.isDeterminedByContextItem (aFilter, x -> _isBuiltIn (x, aLibrary), x -> isPureHostCall (x, aLibrary)))
       return NO_PLAN;
     return _createEligiblePlan (aFilter, aLibrary);
   }

@@ -62,6 +62,9 @@ public final class ExprWalker
 
   // Functions of the fn namespace that read neither the focus nor anything
   // that changes between two calls of one run, with any number of arguments
+  /** Accepts no call as a pure host function call. */
+  private static final Predicate <IExpr.FunctionCallExpr> NO_PURE_CALLS = x -> false;
+
   private static final ICommonsSet <String> FOCUS_FREE_FUNCTIONS = new CommonsHashSet <> ("true",
                                                                                           "false",
                                                                                           "not",
@@ -485,6 +488,7 @@ public final class ExprWalker
    */
   private static boolean _isFocusIndependent (@NonNull final IExpr aExpr,
                                               @NonNull final Predicate <IExpr.FunctionCallExpr> aCallFilter,
+                                              @NonNull final Predicate <IExpr.FunctionCallExpr> aPureCallFilter,
                                               final boolean bInnerFocus)
   {
     final ArrayDeque <IExpr> aStack = new ArrayDeque <> ();
@@ -516,7 +520,8 @@ public final class ExprWalker
         }
         case final IExpr.FunctionCallExpr e ->
         {
-          if (!_isFocusFreeFunction (e.name (), e.args ().size ()) || !aCallFilter.test (e))
+          // A pure host function (a stylesheet function) has no focus of its own
+          if (!aPureCallFilter.test (e) && (!_isFocusFreeFunction (e.name (), e.args ().size ()) || !aCallFilter.test (e)))
             return false;
           aStack.addAll (e.args ());
         }
@@ -528,10 +533,10 @@ public final class ExprWalker
             if (bInnerFocus)
             {
               // The steps have the focus of the nodes of the start expression
-              if (aStep.postfix () != null && !isDeterminedByContextItem (aStep.postfix (), aCallFilter))
+              if (aStep.postfix () != null && !isDeterminedByContextItem (aStep.postfix (), aCallFilter, aPureCallFilter))
                 return false;
               for (final IExpr aPredicate : aStep.predicates ())
-                if (!isDeterminedByContextItem (aPredicate, aCallFilter))
+                if (!isDeterminedByContextItem (aPredicate, aCallFilter, aPureCallFilter))
                   return false;
             }
             else
@@ -545,7 +550,7 @@ public final class ExprWalker
           {
             // The predicates have the focus of the items of the primary expression
             for (final IExpr aPredicate : e.predicates ())
-              if (!isDeterminedByContextItem (aPredicate, aCallFilter))
+              if (!isDeterminedByContextItem (aPredicate, aCallFilter, aPureCallFilter))
                 return false;
             aStack.push (e.primary ());
           }
@@ -588,7 +593,29 @@ public final class ExprWalker
   public static boolean isFocusIndependent (@NonNull final IExpr aExpr,
                                             @NonNull final Predicate <IExpr.FunctionCallExpr> aCallFilter)
   {
-    return _isFocusIndependent (aExpr, aCallFilter, false);
+    return _isFocusIndependent (aExpr, aCallFilter, NO_PURE_CALLS, false);
+  }
+
+  /**
+   * {@link #isFocusIndependent(IExpr, Predicate)} that also accepts the static calls of pure host
+   * functions (deterministic within a run, no focus of their own, no side effects, no new nodes,
+   * such as a pure stylesheet function), whatever their name; their arguments are checked as any
+   * other subexpression.
+   *
+   * @param aExpr
+   *        The expression.
+   * @param aCallFilter
+   *        Tests each static call of a listed built-in function.
+   * @param aPureCallFilter
+   *        Accepts the static calls of pure host functions.
+   * @return <code>true</code> if the expression is provably focus-free and deterministic within a
+   *         run.
+   */
+  public static boolean isFocusIndependent (@NonNull final IExpr aExpr,
+                                            @NonNull final Predicate <IExpr.FunctionCallExpr> aCallFilter,
+                                            @NonNull final Predicate <IExpr.FunctionCallExpr> aPureCallFilter)
+  {
+    return _isFocusIndependent (aExpr, aCallFilter, aPureCallFilter, false);
   }
 
   /**
@@ -617,7 +644,27 @@ public final class ExprWalker
   public static boolean isOuterFocusIndependent (@NonNull final IExpr aExpr,
                                                  @NonNull final Predicate <IExpr.FunctionCallExpr> aCallFilter)
   {
-    return _isFocusIndependent (aExpr, aCallFilter, true);
+    return _isFocusIndependent (aExpr, aCallFilter, NO_PURE_CALLS, true);
+  }
+
+  /**
+   * {@link #isOuterFocusIndependent(IExpr, Predicate)} that also accepts the static calls of pure
+   * host functions, as {@link #isFocusIndependent(IExpr, Predicate, Predicate)} does.
+   *
+   * @param aExpr
+   *        The expression.
+   * @param aCallFilter
+   *        Tests each static call of a listed built-in function.
+   * @param aPureCallFilter
+   *        Accepts the static calls of pure host functions.
+   * @return <code>true</code> if the value of the expression is provably independent of its focus
+   *         and deterministic within a run.
+   */
+  public static boolean isOuterFocusIndependent (@NonNull final IExpr aExpr,
+                                                 @NonNull final Predicate <IExpr.FunctionCallExpr> aCallFilter,
+                                                 @NonNull final Predicate <IExpr.FunctionCallExpr> aPureCallFilter)
+  {
+    return _isFocusIndependent (aExpr, aCallFilter, aPureCallFilter, true);
   }
 
   /**
@@ -644,6 +691,26 @@ public final class ExprWalker
    */
   public static boolean isDeterminedByContextItem (@NonNull final IExpr aExpr,
                                                    @NonNull final Predicate <IExpr.FunctionCallExpr> aCallFilter)
+  {
+    return isDeterminedByContextItem (aExpr, aCallFilter, NO_PURE_CALLS);
+  }
+
+  /**
+   * {@link #isDeterminedByContextItem(IExpr, Predicate)} that also accepts the static calls of
+   * pure host functions, as {@link #isFocusIndependent(IExpr, Predicate, Predicate)} does.
+   *
+   * @param aExpr
+   *        The expression.
+   * @param aCallFilter
+   *        Tests each static call of a listed built-in function.
+   * @param aPureCallFilter
+   *        Accepts the static calls of pure host functions.
+   * @return <code>true</code> if the expression is provably determined by the context item and its
+   *         variables.
+   */
+  public static boolean isDeterminedByContextItem (@NonNull final IExpr aExpr,
+                                                   @NonNull final Predicate <IExpr.FunctionCallExpr> aCallFilter,
+                                                   @NonNull final Predicate <IExpr.FunctionCallExpr> aPureCallFilter)
   {
     final ArrayDeque <IExpr> aStack = new ArrayDeque <> ();
     aStack.push (aExpr);
@@ -679,7 +746,7 @@ public final class ExprWalker
                                  (nArity == 0 &&
                                   XdmConstants.NS_FN.equals (e.name ().namespaceUri ()) &&
                                   FOCUS_FREE_WITH_ARGUMENT.contains (e.name ().localName ()));
-          if (!bKnown || !aCallFilter.test (e))
+          if (!aPureCallFilter.test (e) && (!bKnown || !aCallFilter.test (e)))
             return false;
           aStack.addAll (e.args ());
         }

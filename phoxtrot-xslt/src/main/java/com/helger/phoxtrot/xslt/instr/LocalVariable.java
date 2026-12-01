@@ -22,6 +22,7 @@ import org.jspecify.annotations.Nullable;
 import com.helger.annotation.concurrent.Immutable;
 import com.helger.annotation.concurrent.NotThreadSafe;
 import com.helger.phoxtrot.xpath.XPathException;
+import com.helger.phoxtrot.xpath.ast.IExpr;
 import com.helger.phoxtrot.xpath.context.VariableFrame;
 import com.helger.phoxtrot.xpath.context.VariableSlot;
 import com.helger.phoxtrot.xpath.value.XdmSequence;
@@ -85,6 +86,9 @@ public final class LocalVariable implements IBindingInstruction
 
   private final VariableDef m_aDef;
   private final VariableSlot m_aSlot;
+  // The value of a variable whose select is a literal (no "as", no content), the same object for
+  // every binding; null otherwise
+  private final XdmSequence m_aConstant;
 
   /**
    * Create a local variable instruction.
@@ -98,6 +102,10 @@ public final class LocalVariable implements IBindingInstruction
   {
     m_aDef = aDef;
     m_aSlot = aSlot;
+    m_aConstant = aDef.getSelect () != null &&
+                  aDef.getAs () == null &&
+                  (aDef.getBody () == null || aDef.getBody ().isEmpty ()) &&
+                  aDef.getSelect ().getExpression () instanceof final IExpr.LiteralExpr aLiteral ? aLiteral.sequence () : null;
   }
 
   /**
@@ -129,6 +137,11 @@ public final class LocalVariable implements IBindingInstruction
   @NonNull
   public XsltContext bind (@NonNull final XsltContext aCtx)
   {
+    // Optimisation: a variable bound to a literal gets the value of the literal itself, which
+    // needs no evaluation and is the same object for every binding, so the memo of calls that
+    // use it (f:ns($severity)) finds it again
+    if (m_aConstant != null)
+      return aCtx.withSlotValue (m_aSlot, m_aConstant);
     final LazyValue aValue = new LazyValue (this);
     final XsltContext ret = aCtx.withLazySlotValue (m_aSlot, aValue);
     aValue.m_aCtx = ret;

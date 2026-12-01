@@ -328,7 +328,15 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   `FunctionCallSite`, `getMemoPlan`, like the resolution, or of the `FilterNode`); the variables and their slots are
   resolved when the node is compiled (`CallMemo.Variables`, no lookup by name per evaluation). After
   `CallMemo.MAX_MISSES` evaluations in a row that miss (a hit ends the row), an expression is evaluated without the
-  memo for the rest of the run (`isMemoStopped`). Add a function to the lists of
+  memo for the rest of the run (`isMemoStopped`). A static call of a pure host function
+  (`IXPathFunction.isDeterministic`, `CallMemo.isPureHostCall`) is kept too, also with literal arguments only (no
+  variables, so a hit on every evaluation after the first), and counts as reading no focus (the `aPureCallFilter` of
+  the `ExprWalker` checks); so does a focus-independent predicate with such a call. Stylesheet functions are pure if
+  `compile.FunctionPurity` says so (decided once at the end of compilation over the body structure, the expressions
+  collected while the body is compiled (`StylesheetCompiler.noteCompiledExpression`) and the calls in them; fails
+  closed: only `xsl:sequence`, `xsl:variable` with `select`, `xsl:choose`/`when`/`otherwise`, `xsl:if`, listed
+  built-ins or other pure functions, no recursion). Kept calls are not traced and count no steps, as with
+  `cache="yes"`. Add a function to the lists of
   `ExprWalker` only if it reads nothing that changes within a run. A test that counts steps or evaluations of a
   filter over unchanged variables must make it ineligible (`position()` in a predicate).
 - Candidate predicates: an `and` of `=`/`eq` comparisons of something read from the candidate (`name()`,
@@ -369,6 +377,9 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   streamed one walk the axis. For the early exit (`exists`, `empty`, predicates) a preceding or following step without
   predicates and without the index stops at the first node of the axis that passes its test
   (`AxisNavigator.existsOnPrecedingOrFollowing`, `XPathEvaluator._selectsFromNode`).
+- `xsl:map` evaluates its content into a `MapExtension.MapContentOutput`: an `xsl:map-entry` puts its entry into the
+  one builder directly (no map per entry), any other map is merged, anything else is XTTE3375, a duplicate key
+  XTDE3365, raised when the item arrives.
 - `XsltState.forFunctionCall` keeps the state of a stylesheet function body in the calling state (a volatile field,
   computed once): the calls of a loop share it instead of filtering the slots per call.
 - A single-node named child or descendant step whose result is a complete list of the name index
@@ -427,6 +438,8 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   of its variables takes `VariableFrame.getSnapshot ()` (`InlineFunctionItem`); a lazy value is evaluated with the
   frame it is read from (`VariableFrame.AbstractLazyValue.compute (holder)`); `CallMemo` takes the tokens of frame
   variables from their slots. `LocalVariableSlotTest` covers shadowing, loops, escaping closures and the memo.
+  A local `xsl:variable` whose `select` is a literal (no `as`, no content) is bound to the literal's own sequence
+  (`LocalVariable.m_aConstant`), the same object for every binding, so the memo of calls that use it hits.
   Template parameters: a non-tunnel `xsl:with-param` of a template invocation whose `select` is only a reference to a
   local variable that is still a lazy value (`VariableDef.getSelectFrameSlot`) is passed lazily
   (`ParamValue.evaluateForTemplate`, `ParamValue.LazySource`): it is evaluated in the caller's context with a snapshot

@@ -337,7 +337,9 @@ public final class CompileContext
       final StreamabilityIndex aIndex = m_aCompiler.getStreamabilityIndex ();
       if (aIndex != null)
         aIndex.addExpression (aEl, sExpr, aExpr);
-      return new XPathExpr (sExpr, aExpr, aSC, aEl);
+      final XPathExpr ret = new XPathExpr (sExpr, aExpr, aSC, aEl);
+      m_aCompiler.noteCompiledExpression (ret);
+      return ret;
     }
     catch (final XPathException ex)
     {

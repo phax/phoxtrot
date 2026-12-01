@@ -250,6 +250,8 @@ public final class StylesheetCompiler
   private final ICommonsSet <XdmQName> m_aLocalAttributeSets = new CommonsHashSet <> ();
   private int m_nOriginalCounter;
   private final StreamabilityIndex m_aStreamabilityIndex;
+  // The expressions of the stylesheet function body being compiled, null otherwise
+  private ICommonsList <XPathExpr> m_aFunctionExpressions;
 
   /**
    * Create a compiler for one compilation. The streamability index is only
@@ -360,6 +362,19 @@ public final class StylesheetCompiler
   public StreamabilityIndex getStreamabilityIndex ()
   {
     return m_aStreamabilityIndex;
+  }
+
+  /**
+   * Note an expression compiled by a {@link CompileContext}: while the body of a stylesheet
+   * function is compiled, its expressions are collected for {@link FunctionPurity}.
+   *
+   * @param aExpr
+   *        The compiled expression.
+   */
+  void noteCompiledExpression (@NonNull final XPathExpr aExpr)
+  {
+    if (m_aFunctionExpressions != null)
+      m_aFunctionExpressions.add (aExpr);
   }
 
   /**
@@ -1974,7 +1989,18 @@ public final class StylesheetCompiler
           aCtx = aCtx.withVariable (aParam.getName ());
           aParam.setSlot (aCtx.getVariableSlotOrThrow (aParam.getName ()));
         }
-        aFunc.setBody (aCtx.compileContent (aEl));
+        // The expressions of the body are collected for the decision whether the function is pure
+        final ICommonsList <XPathExpr> aExprs = new CommonsArrayList <> ();
+        m_aFunctionExpressions = aExprs;
+        try
+        {
+          aFunc.setBody (aCtx.compileContent (aEl));
+        }
+        finally
+        {
+          m_aFunctionExpressions = null;
+        }
+        aFunc.setBodyExpressions (FunctionPurity.isPureStructure (aEl) ? aExprs : null);
         m_aStylesheet.functions ().add (aFunc);
       }
       case "key" -> _compileKey (aEl);
@@ -2482,6 +2508,8 @@ public final class StylesheetCompiler
     // principal result can be drained
     m_aStylesheet.setHasResultDocument (_hasResultDocument (m_aStylesheet.modules ()));
     _freezeFunctionLibraries ();
+    // With all functions known: which are pure, so that the evaluator may keep their calls
+    FunctionPurity.decide (m_aStylesheet.functions ());
     // For host expressions (XsltExecutable.createStaticContext): the scope of
     // the principal stylesheet element
     final XslElement aRoot = aPrincipal.getRoot ();

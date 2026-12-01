@@ -42,6 +42,7 @@ import com.helger.phoxtrot.xslt.IXsltTraceListener;
 import com.helger.phoxtrot.xslt.XsltException;
 import com.helger.phoxtrot.xslt.XsltException.FunctionFrame;
 import com.helger.phoxtrot.xslt.XsltTraceFunction;
+import com.helger.phoxtrot.xslt.compile.XPathExpr;
 import com.helger.phoxtrot.xslt.instr.SequenceConstructor;
 import com.helger.phoxtrot.xslt.runtime.SequenceOutput;
 import com.helger.phoxtrot.xslt.runtime.XsltContext;
@@ -63,6 +64,10 @@ public final class UserFunction implements IXPathFunction
   private final ICommonsList <VariableDef> m_aParams;
   private final SeqType m_aAs;
   private final String m_sVisibility;
+  // Set while compiling: the expressions of the body (null if it is not of the pure kind) and
+  // whether the function is pure
+  private List <XPathExpr> m_aBodyExpressions;
+  private boolean m_bDeterministic;
   private SequenceConstructor m_aBody = SequenceConstructor.EMPTY;
   private boolean m_bMemoize;
 
@@ -169,6 +174,54 @@ public final class UserFunction implements IXPathFunction
   public void setBody (@NonNull final SequenceConstructor aBody)
   {
     m_aBody = aBody;
+  }
+
+  /**
+   * Set the expressions of the body, as collected while it was compiled, for the decision whether
+   * the function is pure ({@link com.helger.phoxtrot.xslt.compile.FunctionPurity}). Only while
+   * compiling.
+   *
+   * @param aExprs
+   *        The expressions, or <code>null</code> if the body contains anything but the instructions
+   *        of a pure function.
+   */
+  public void setBodyExpressions (@Nullable final List <XPathExpr> aExprs)
+  {
+    m_aBodyExpressions = aExprs;
+  }
+
+  /**
+   * @return The expressions of the body, or <code>null</code> if the body contains anything but
+   *         the instructions of a pure function (see
+   *         {@link com.helger.phoxtrot.xslt.compile.FunctionPurity}).
+   */
+  @Nullable
+  public List <XPathExpr> getBodyExpressions ()
+  {
+    return m_aBodyExpressions;
+  }
+
+  /**
+   * Set whether the function is pure. Only while compiling, once all functions are known.
+   *
+   * @param bDeterministic
+   *        <code>true</code> if it is pure.
+   */
+  public void setDeterministic (final boolean bDeterministic)
+  {
+    m_bDeterministic = bDeterministic;
+  }
+
+  /**
+   * A pure stylesheet function (as decided by
+   * {@link com.helger.phoxtrot.xslt.compile.FunctionPurity}): its calls may be kept per
+   * transformation by the evaluator. Kept calls are not reported to a trace listener and count no
+   * steps, as with <code>cache="yes"</code>.
+   */
+  @Override
+  public boolean isDeterministic ()
+  {
+    return m_bDeterministic;
   }
 
   /**

@@ -1,0 +1,190 @@
+/*
+ * Copyright (C) 2026 Philip Helger (www.helger.com)
+ * philip[at]helger[dot]com
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *         http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.helger.phoxtrot.xslt.compile;
+
+import static org.junit.Assert.assertEquals;
+
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
+
+import org.jspecify.annotations.NonNull;
+import org.junit.Test;
+
+import com.helger.phoxtrot.xpath.context.DynamicContext;
+import com.helger.phoxtrot.xpath.fn.FunctionLibrary;
+import com.helger.phoxtrot.xpath.fn.IXPathFunction;
+import com.helger.phoxtrot.xpath.value.XdmSequence;
+import com.helger.phoxtrot.xslt.XsltCompileOptions;
+import com.helger.phoxtrot.xslt.XsltCompiler;
+import com.helger.phoxtrot.xslt.XsltExecutable;
+import com.helger.phoxtrot.xslt.XsltTransformRequest;
+import com.helger.phoxtrot.xslt.XsltTransformResult;
+
+/**
+ * Pure stylesheet functions ({@link FunctionPurity}): their calls are kept per transformation by the
+ * evaluator, calls of other functions are made every time. Extension functions that count their
+ * calls show which calls are made: one that declares itself pure
+ * ({@link IXPathFunction#isDeterministic()}) and one that does not.
+ *
+ * @author Philip Helger
+ */
+public final class FunctionPurityTest
+{
+  private static final String NS = "urn:phoxtrot:test:purity";
+  private static final String HEAD = "<xsl:stylesheet version='3.0' xmlns:xsl='http://www.w3.org/1999/XSL/Transform'" +
+                                     " xmlns:xs='http://www.w3.org/2001/XMLSchema' xmlns:f='urn:f' xmlns:p='" +
+                                     NS +
+                                     "'><xsl:output method='text'/>";
+  private static final String IT = "<xsl:template name='xsl:initial-template'>";
+  private static final String END = "</xsl:template></xsl:stylesheet>";
+
+  /** A counting identity function that declares itself pure or not. */
+  private static final class CountingFunction implements IXPathFunction
+  {
+    private final AtomicInteger m_aCalls = new AtomicInteger ();
+    private final boolean m_bDeterministic;
+
+    CountingFunction (final boolean bDeterministic)
+    {
+      m_bDeterministic = bDeterministic;
+    }
+
+    @NonNull
+    public XdmSequence call (@NonNull final DynamicContext aCtx, @NonNull final List <XdmSequence> aArgs)
+    {
+      m_aCalls.incrementAndGet ();
+      return aArgs.get (0);
+    }
+
+    @Override
+    public boolean isDeterministic ()
+    {
+      return m_bDeterministic;
+    }
+  }
+
+  @NonNull
+  private static XsltTransformResult _run (@NonNull final String sBody,
+                                           @NonNull final CountingFunction aPure,
+                                           @NonNull final CountingFunction aImpure)
+  {
+    final Consumer <FunctionLibrary> aContributor = aLib -> {
+      aLib.register (NS, "pure", "(xs:string) as xs:string", aPure);
+      aLib.register (NS, "impure", "(xs:string) as xs:string", aImpure);
+    };
+    final XsltExecutable aExec = XsltCompiler.compile (HEAD + sBody + END, new XsltCompileOptions ().addFunctionContributor (aContributor));
+    return aExec.transform (new XsltTransformRequest ());
+  }
+
+  @Test
+  public void testCallsOfPureFunctionsAreKept ()
+  {
+    final String sFunctions = "<xsl:function name='f:pure' as='xs:string'><xsl:param name='s' as='xs:string'/>" +
+                              "<xsl:variable name='v' select='upper-case($s)'/>" +
+                              "<xsl:choose><xsl:when test=\"$v = 'A'\"><xsl:sequence select='p:pure($v)'/></xsl:when>" +
+                              "<xsl:otherwise><xsl:sequence select='p:pure(lower-case($v))'/></xsl:otherwise></xsl:choose>" +
+                              "</xsl:function>" +
+                              "<xsl:function name='f:impure' as='xs:string'><xsl:param name='s' as='xs:string'/>" +
+                              "<xsl:sequence select='p:impure($s)'/></xsl:function>";
+    // A pure function with a literal argument: called once per transformation; the same for a
+    // local variable bound to a literal and for the pure extension function itself
+    CountingFunction aPure = new CountingFunction (true);
+    CountingFunction aImpure = new CountingFunction (false);
+    assertEquals ("A A A b b b|", _run (sFunctions +
+                                       IT +
+                                       "<xsl:for-each select='1 to 3'><xsl:value-of select=\"f:pure('a')\"/><xsl:text> </xsl:text></xsl:for-each>" +
+                                       "<xsl:for-each select='1 to 3'><xsl:variable name='x' select=\"'b'\"/><xsl:value-of select='f:pure($x)'/>" +
+                                       "<xsl:if test='. lt 3'><xsl:text> </xsl:text></xsl:if></xsl:for-each>|",
+                                       aPure,
+                                       aImpure).principalSerialized ());
+    assertEquals (2, aPure.m_aCalls.get ());
+
+    // A function that calls an extension function that is not declared pure: every call is made
+    aPure = new CountingFunction (true);
+    aImpure = new CountingFunction (false);
+    assertEquals ("a a a", _run (sFunctions + IT + "<xsl:value-of select=\"(1 to 3) ! f:impure('a')\"/>", aPure, aImpure).principalSerialized ());
+    assertEquals (3, aImpure.m_aCalls.get ());
+
+    // An argument that changes: a call per value
+    aPure = new CountingFunction (true);
+    aImpure = new CountingFunction (false);
+    assertEquals ("A b b", _run (sFunctions + IT + "<xsl:value-of select=\"('a', 'b', 'b') ! f:pure(.)\"/>", aPure, aImpure).principalSerialized ());
+    assertEquals (3, aPure.m_aCalls.get ());
+  }
+
+  @Test
+  public void testFunctionsThatAreNotPure ()
+  {
+    final CountingFunction aPure = new CountingFunction (true);
+    final CountingFunction aImpure = new CountingFunction (false);
+    // A new node per call
+    assertEquals ("false",
+                  _run ("<xsl:function name='f:node'><e/></xsl:function>" + IT + "<xsl:value-of select='f:node() is f:node()'/>", aPure, aImpure)
+                                                                                                                                       .principalSerialized ());
+    // A message per call
+    final XsltTransformResult aResult = _run ("<xsl:function name='f:msg' as='xs:integer'><xsl:message>m</xsl:message><xsl:sequence select='1'/></xsl:function>" +
+                                              IT +
+                                              "<xsl:value-of select='sum((1 to 3) ! f:msg())'/>",
+                                              aPure,
+                                              aImpure);
+    assertEquals ("3", aResult.principalSerialized ());
+    assertEquals (3, aResult.messages ().size ());
+    // A recursive function keeps its result
+    assertEquals ("120 120",
+                  _run ("<xsl:function name='f:fact' as='xs:integer'><xsl:param name='n' as='xs:integer'/>" +
+                        "<xsl:sequence select='if ($n le 1) then 1 else $n * f:fact($n - 1)'/></xsl:function>" +
+                        IT +
+                        "<xsl:value-of select='f:fact(5), f:fact(5)'/>",
+                        aPure,
+                        aImpure).principalSerialized ());
+  }
+
+  @Test
+  public void testErrorsAreNotKept ()
+  {
+    final CountingFunction aPure = new CountingFunction (true);
+    final CountingFunction aImpure = new CountingFunction (false);
+    // A pure function that fails for its literal argument fails on every call
+    assertEquals ("E1 E2 E3 ",
+                  _run ("<xsl:function name='f:int' as='xs:integer'><xsl:param name='s' as='xs:string'/><xsl:sequence select='xs:integer($s)'/></xsl:function>" +
+                        IT +
+                        "<xsl:for-each select='1 to 3'><xsl:try><xsl:value-of select=\"f:int('x')\"/>" +
+                        "<xsl:catch>E<xsl:value-of select='.'/></xsl:catch></xsl:try><xsl:text> </xsl:text></xsl:for-each>",
+                        aPure,
+                        aImpure).principalSerialized ());
+    // Not evaluated where the loop does not run or the other operand decides
+    assertEquals ("0 false",
+                  _run ("<xsl:function name='f:int' as='xs:integer'><xsl:param name='s' as='xs:string'/><xsl:sequence select='xs:integer($s)'/></xsl:function>" +
+                        IT +
+                        "<xsl:value-of select=\"count(()[f:int('x') gt 0]), false() and f:int('x') gt 0\"/>",
+                        aPure,
+                        aImpure).principalSerialized ());
+  }
+
+  @Test
+  public void testPureStructure ()
+  {
+    final CountingFunction aPure = new CountingFunction (true);
+    final CountingFunction aImpure = new CountingFunction (false);
+    // A variable with content builds a temporary tree: not pure, every call is made
+    final String sTree = "<xsl:function name='f:tree' as='xs:string'><xsl:param name='s' as='xs:string'/>" +
+                         "<xsl:variable name='t'><xsl:value-of select='$s'/></xsl:variable><xsl:sequence select='p:pure(string($t))'/></xsl:function>";
+    assertEquals ("a a a", _run (sTree + IT + "<xsl:value-of select=\"(1 to 3) ! f:tree('a')\"/>", aPure, aImpure).principalSerialized ());
+    assertEquals (3, aPure.m_aCalls.get ());
+  }
+}

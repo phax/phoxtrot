@@ -356,6 +356,36 @@ public final class XsltInstructionsTest
   }
 
   @Test
+  public void testMapEntriesIntoOneMap ()
+  {
+    final String sNs = " xmlns:map='http://www.w3.org/2005/xpath-functions/map'";
+    // Entries, maps of other instructions and a map-entry outside of xsl:map
+    assertEquals ("a=1 b=2 c=3 d=4 1",
+                  text (IT +
+                        "<xsl:variable name='m' as='map(*)'" +
+                        sNs +
+                        "><xsl:map><xsl:map-entry key=\"'a'\" select='1'/><xsl:sequence select=\"map{'b':2, 'c':3}\"/>" +
+                        "<xsl:map-entry key=\"'d'\"><xsl:variable name='v' select='4'/><xsl:sequence select='$v'/></xsl:map-entry></xsl:map></xsl:variable>" +
+                        "<xsl:variable name='e' as='map(*)'><xsl:map-entry key=\"'e'\" select='5'/></xsl:variable>" +
+                        "<xsl:value-of select=\"sort(map:keys($m)) ! (. || '=' || $m(.)), map:size($e)\" separator=' '" +
+                        sNs +
+                        "/>" +
+                        TE,
+                        null));
+    assertEquals ("XTDE3365",
+                  errorCode (SHEET + IT + "<xsl:variable name='m' as='map(*)'><xsl:map><xsl:map-entry key=\"'a'\" select='1'/>" +
+                             "<xsl:sequence select=\"map{'a':2}\"/></xsl:map></xsl:variable><xsl:value-of select='count($m)'/>" + TE + END,
+                             null));
+    assertEquals ("XTTE3375",
+                  errorCode (SHEET + IT + "<xsl:variable name='m' as='map(*)'><xsl:map><xsl:map-entry key=\"'a'\" select='1'/>" +
+                             "<xsl:sequence select='1'/></xsl:map></xsl:variable><xsl:value-of select='count($m)'/>" + TE + END,
+                             null));
+    assertEquals ("XTTE3375",
+                  errorCode (SHEET + IT + "<xsl:variable name='m' as='map(*)'><xsl:map><x/></xsl:map></xsl:variable><xsl:value-of select='count($m)'/>" + TE + END,
+                             null));
+  }
+
+  @Test
   public void testBudgetAndCancellation ()
   {
     final String sSheet = SHEET + IT + "<xsl:for-each select='1 to 9000000'><x/></xsl:for-each>" + TE + END;

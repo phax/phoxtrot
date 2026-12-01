@@ -19,7 +19,9 @@ package com.helger.phoxtrot.xslt.ext.map;
 import org.jspecify.annotations.NonNull;
 
 import com.helger.annotation.concurrent.Immutable;
+import com.helger.annotation.concurrent.NotThreadSafe;
 import com.helger.phoxtrot.xdm.IXdmItem;
+import com.helger.phoxtrot.xdm.IXdmNode;
 import com.helger.phoxtrot.xpath.XPathException;
 import com.helger.phoxtrot.xpath.ops.Atomizer;
 import com.helger.phoxtrot.xpath.value.EAtomicType;
@@ -34,6 +36,7 @@ import com.helger.phoxtrot.xslt.compile.XsltExtensionRegistry;
 import com.helger.phoxtrot.xslt.instr.CompiledInstruction;
 import com.helger.phoxtrot.xslt.instr.IInstruction;
 import com.helger.phoxtrot.xslt.instr.SequenceConstructor;
+import com.helger.phoxtrot.xslt.runtime.IXsltOutput;
 import com.helger.phoxtrot.xslt.runtime.SequenceOutput;
 import com.helger.phoxtrot.xslt.runtime.XsltContext;
 import com.helger.phoxtrot.xslt.tree.AbstractXslNode;
@@ -98,6 +101,43 @@ public final class MapExtension implements IXsltExtension
   }
 
   /**
+   * The output of the content of xsl:map: the entries of every map appended to it are merged in
+   * order into one builder, like <code>map:merge($maps, map{"duplicates":"reject"})</code> (a key
+   * that is already present by the op:same-key rule raises XTDE3365), and an xsl:map-entry puts its
+   * entry into it directly. Any item other than a map is the type error XTTE3375.
+   */
+  @NotThreadSafe
+  private static final class MapContentOutput implements IXsltOutput
+  {
+    private final XdmMap.Builder m_aBuilder = new XdmMap.Builder ();
+
+    void putEntry (@NonNull final XdmAtomic aKey, @NonNull final XdmSequence aValue)
+    {
+      if (!m_aBuilder.putIfAbsent (aKey, aValue))
+        throw new XPathException ("XTDE3365", "xsl:map: duplicate key '" + aKey.getLexical () + "'");
+    }
+
+    public void append (@NonNull final IXdmItem aItem)
+    {
+      if (!(aItem instanceof final XdmMap aMap))
+        throw new XPathException ("XTTE3375", "The content of xsl:map must be a sequence of maps");
+      for (final XdmMap.Entry aEntry : aMap.entries ())
+        putEntry (aEntry.key (), aEntry.value ());
+    }
+
+    public void appendNew (@NonNull final IXdmNode aNode)
+    {
+      throw new XPathException ("XTTE3375", "The content of xsl:map must be a sequence of maps");
+    }
+
+    @NonNull
+    XdmMap build ()
+    {
+      return m_aBuilder.build ();
+    }
+  }
+
+  /**
    * Compile xsl:map (XSLT 3.0 section 21.3). At run time the content is
    * evaluated and every item must be a map, otherwise the type error XTTE3375
    * is raised. The entries of all maps are merged in order into one new map,
@@ -116,17 +156,11 @@ public final class MapExtension implements IXsltExtension
   {
     final SequenceConstructor aBody = aCtx.compileContent (aEl);
     return new CompiledInstruction (aEl, (aRtCtx, aRtOut) -> {
-      final XdmSequence aItems = _evaluateContent (aBody, aRtCtx);
-      final XdmMap.Builder aBuilder = new XdmMap.Builder ();
-      for (final IXdmItem aItem : aItems)
-      {
-        if (!(aItem instanceof final XdmMap aMap))
-          throw new XPathException ("XTTE3375", "The content of xsl:map must be a sequence of maps");
-        for (final XdmMap.Entry aEntry : aMap.entries ())
-          if (!aBuilder.putIfAbsent (aEntry.key (), aEntry.value ()))
-            throw new XPathException ("XTDE3365", "xsl:map: duplicate key '" + aEntry.key ().getLexical () + "'");
-      }
-      aRtOut.append (aBuilder.build ());
+      // Optimisation: the entries go straight into one builder, an xsl:map-entry child creates no
+      // map of its own
+      final MapContentOutput aOut = new MapContentOutput ();
+      aBody.execute (aRtCtx, aOut);
+      aRtOut.append (aOut.build ());
     });
   }
 
@@ -163,7 +197,10 @@ public final class MapExtension implements IXsltExtension
       XdmAtomic aKeyAtom = (XdmAtomic) aKeys.get (0);
       if (aKeyAtom.getType () == EAtomicType.UNTYPED_ATOMIC)
         aKeyAtom = XdmAtomic.string (aKeyAtom.getString ());
-      aRtOut.append (XdmMap.of (aKeyAtom, aValue));
+      if (aRtOut instanceof final MapContentOutput aMapOut)
+        aMapOut.putEntry (aKeyAtom, aValue);
+      else
+        aRtOut.append (XdmMap.of (aKeyAtom, aValue));
     });
   }
 

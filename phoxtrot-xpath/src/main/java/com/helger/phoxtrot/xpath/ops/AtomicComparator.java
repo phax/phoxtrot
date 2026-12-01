@@ -957,6 +957,10 @@ public final class AtomicComparator
   {
     if (!_isComparable (aLeft, aRight, false))
       return false;
+    // Optimisation for strings (fn:index-of, fn:distinct-values): String.equals instead of the
+    // code point order loop of the collation
+    if (_getClass (aLeft.getType ()) == ECmpClass.STRING)
+      return _stringsEqual (aLeft.getString (), aRight.getString (), aCollation);
     final int nCmp = _compareComparable (aLeft, aRight, aCollation, aCtx);
     if (nCmp == UNORDERED)
       return _isNaN (aLeft) && _isNaN (aRight);

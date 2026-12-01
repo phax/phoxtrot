@@ -2170,3 +2170,123 @@ error for some arguments and a non-deterministic body (`generate-id`, `current-d
 for item 2 the order of `preceding::*` in a path and in `reverse ()`; ph-schematron
 `BenchmarkSaxonVsPhoxtrot.validate -p scenario=biicore-t01` (all engines, `schxslt2` in particular) and
 `SVRLPhoxtrotVsSaxonComparisonTest`.
+
+Follow-up (2026-12-02, measured on the working tree with the partial implementation, JDK 25):
+
+- **Results.** Item 2 is confirmed (H1 37 -> 6 ms, H2 31 -> 3 ms; Saxon 11 and 5), and so is the analysis of item 3:
+  in a profile of the BII XSLT, real lookups (`FunctionCallSite.getFunction` -> `FunctionLibrary.getFunction`) are
+  0.3 % of the samples, and `XPathOperators.getFunctionDef` (2.4 %) is the cache check. Three built-in calls per
+  element are now level with Saxon (20 / 20 ms with 400 iterations). ph-schematron `BenchmarkSaxonVsPhoxtrot.validate`
+  with `schxslt2` on `biicore-t01` went from 1.51 to 1.34 (0.67 against 0.50 ms); everything else in that benchmark
+  is between 0.18 and 1.19.
+- **What Saxon does with these calls (correction of item 1).** Saxon neither inlines `schxslt:numeric-severity` nor
+  folds it. `net.sf.saxon.Transform -explain` of the BII XSLT keeps every call as `ufCall` with its literal argument,
+  in the tests and in the map entries. It only turns the `xsl:map` into one `map:merge ((map:entry (...), ...))`
+  expression and inlines the local `$severity` variables into the calls. In the micro case F1 Saxon *lifts* the
+  loop-invariant `f:ns('info') ge 0` out of the loop (`OPT : Lifted (f:ns(...) ge 0) above (let $doc := ...)`), so
+  F1/F3 measure that lifting, not the cost of a call. Inlining and folding are therefore not needed to reach Saxon
+  here. The real gap is the cost of each call and of building the map.
+- **Cost per call in the BII XSLT (us per transformation, Saxon / phoxtrot):** as created 395 / 585 (1.48);
+  without the 449 calls `numeric-severity('info')` 380 / 523; without the 449 calls in the map entries 374 / 523;
+  without both 353 / 457; without the map 325 / 379 (1.17). That makes 33 to 47 ns per call on Saxon and about
+  137 ns on phoxtrot, and 28 against 78 us for building the 449-entry map and doing the 449 `map:get` calls. The
+  severity code accounts for about 140 of the 190 us difference.
+- **Where phoxtrot spends it (JFR of the BII XSLT, pool thread, self time and callers):**
+  - `XPathOperators.convertArgument` -> `SequenceTypeMatcher.convert` -> `_convertNoCompat` (3.8 %): the
+    argument of `numeric-severity` is a string literal and the parameter is `as="xs:string"`, so no conversion is
+    needed. Proposal: when the static type of the argument already matches the parameter type (a literal, a
+    variable with the same declared type), skip the conversion at compile time.
+  - `AtomicComparator._compareStrings` -> `CollationRegistry$1.compare` -> `CompareHelper.compareByCodePoint`
+    (2.8 %): `index-of(('info', 'warning', 'error', 'fatal'), $severity)` compares with the code point collation
+    through `compare`. Proposal: an equality test (`index-of`, `=`, `eq`, `distinct-values`) with the code point
+    collation uses `String.equals`, not an ordering comparison.
+  - `UserFunction._invoke` (3.1 %) and `FunctionCallNode._evalDirect` (7.4 %, mostly under
+    `ComparisonNode.evaluate`, i.e. the `ge` tests): the call path itself.
+  - Building the map: `MapExtension._compileMapEntry` creates a one-entry `XdmMap.of` per `xsl:map-entry`
+    (`HashMap.put`), and `MapExtension._compileMap` copies each into the builder again (`HashMap.putIfAbsent`):
+    3.3 % for `HashMap.putVal` alone. Proposal: when all children of `xsl:map` are `xsl:map-entry`, put the entries
+    straight into one builder, without a map per entry. `XdmMap.get` for the 449 `map:get` calls is 2.5 %.
+  - Not related to the severity code: `AxisNavigator.collectNamedChildren` -> `XdmQName.equals` (4.9 % in all)
+    for child steps in the asserts, and `XdmDocumentNode.getChildElementsByName` with `ConcurrentHashMap.computeIfAbsent`.
+- **How to get the BII XSLT.** In ph-schematron (`../ph-schematron`):
+  `SchematronResourceSchXslt2.builder (new ClassPathResource ("external/test-sch/biicore/BIICORE-UBL-T01.sch", SchematronTestHelper.getCL ())).xsltProcessor (new SaxonXsltProcessor ()).build ().getXSLTProvider ().getXSLTDocument ()`,
+  written with a JAXP identity transformer (`OutputKeys.INDENT` yes). ph-xml's `XMLWriter` drops namespace
+  declarations that are only used inside XPath expressions, and then the XSLT does not compile. The input is
+  `ph-schematron-testfiles/src/main/resources/external/test-xml/BII03 Order example 01.xml`. A copy of both (and of
+  the variants above) is in the ph-schematron session's scratch directory
+  `/private/tmp/claude-501/-Users-philip-dev-git-ph-schematron/5039cc69-e25d-45e2-befe-388b16467e31/scratchpad/stepprof/hot/`
+  (`schxslt2.xslt`, `input.xml`, `B-*.xslt` to `E-*.xslt`); it is temporary.
+
+### S61 - Evaluate expressions that do not depend on the loop once: hoisting out of loops and filters, and per transformation
+
+Status: item 2a and the measurable part of item 1 done (2026-12-02), together with the proposals of the S60
+follow-up. Pure stylesheet functions (`compile.FunctionPurity`, decided once at the end of the compilation: only
+`xsl:sequence`, `xsl:variable` with `select`, `xsl:choose`/`when`/`otherwise`, `xsl:if`, calls only of listed
+built-ins or other pure functions, no recursion) declare themselves through the new `IXPathFunction.isDeterministic
+()`; `CallMemo` keeps their calls per run, also with literal arguments only, and treats them as reading no focus, so
+a predicate with such a call is focus-independent and evaluated once per filter (which covers K1 without a general
+hoisting). A local variable bound to a literal is bound to the literal's own sequence, so `f:ns($severity)` hits the
+memo too (Saxon's "Inlined constant variable"). From the S60 follow-up: `xsl:map` puts the entries of
+`xsl:map-entry` into one builder (`MapContentOutput`), and `fn:index-of`/`fn:distinct-values` compare strings with
+`String.equals`; the argument conversion of a literal was already kept per call site, and the child step's
+`XdmQName.equals` already tests identity first (S58). New `expr` cases, JDK 21, 250 elements x 40, ms, before/after:
+K1 `call-literal` 1.56/0.11 (K2 `call-literal-inline` 0.13), K3 `template-literal` 1.61/0.47, K4 `template-map`
+46.7/13.1. Not done: hoisting in general (item 1 beyond pure calls; the memo already gives K1 the value of K2),
+item 2b (keeping a whole `xsl:variable` per transformation), and binding a literal variable without a frame (each
+`xsl:map-entry` content is a body of its own and creates a frame for its variable; avoiding it would mean not
+binding the variable at all). Not run: the ph-schematron checks.
+
+Background: S60 follow-up. Saxon does not inline or fold `schxslt:numeric-severity ('info')`, but it lifts expressions
+that have no relation to the surrounding loop or filter out of it. A condition that is the same for every iteration
+should be evaluated once, before the loop. Isolated (version 3.0, the function `f:ns` = `schxslt:numeric-severity`
+of S60, input of S57 with 457 `p`, 200 x 457 evaluations, ms, Saxon / phoxtrot, Saxon's
+`net.sf.saxon.Transform -explain` messages):
+
+| Case | Saxon | phoxtrot | Saxon |
+| ---- | ----: | -------: | ----- |
+| K1 `count($doc/root/p[f:ns('info') ge 0 and $i gt 0])` in `xsl:for-each select="1 to 200"` | 2 | 16 | `Lifted (f:ns(...) ge 0) above (let $doc := ...)` and `Lifted (f:ns(...) ge 0 and $i gt 0) above (<r .../>)` |
+| K2 as K1 with the body of `f:ns` written inline (built-in calls only) | 1 | 1 | |
+| K3 a template applied to each `p` with `<xsl:if test="f:ns('info') ge 5">` | 8 | 18 | nothing lifted (not across template calls) |
+| K4 a template applied to each `p` that builds a 20-entry map (`xsl:map-entry` with `<xsl:variable name="severity" select="'fatal'"/><xsl:sequence select="f:ns($severity)"/>`, as SchXslt2) and reads one entry | 112 | 389 | `Inlined constant variable severity`, nothing lifted |
+
+phoxtrot already treats K2 well (built-in calls on literals). For K1, the predicate does not depend on the focus,
+and its first operand does not even depend on `$i`, but the user function call is evaluated for every node of every
+iteration. The memo of S30/S57 does not take it, because the call has only a literal argument ("an argument with
+work" is required).
+
+1. **Hoist loop- and filter-invariant subexpressions (what Saxon does).** A subexpression of a predicate, of the
+   body of `for`, `!`, `/`, a quantified expression or of `xsl:for-each` / `xsl:iterate`, that does not depend on
+   the focus of the loop or filter and not on variables bound inside it, is evaluated once per evaluation of the
+   enclosing expression, before the first iteration. It must be evaluated lazily, on the first iteration that
+   needs it: no evaluation and no error for an empty sequence or when the `and` / `or` is decided by another
+   operand, as today. This covers user function calls (`xsl:function`) whose body is deterministic: no node
+   construction (node identity), no `generate-id` of constructed nodes, no extension function
+   (`IXPathFunction` is public API, so unknown functions count as not deterministic unless they declare it), no
+   `xsl:message` or `xsl:result-document`; the compiler has the body of a stylesheet function, so it can tell.
+   The XPath functions that are stable within a transformation (`current-dateTime`, `doc` of the same URI) count
+   as deterministic. A dynamic error is not cached: the call is evaluated (and fails) again where it would be now.
+2. **Evaluate transformation-invariant expressions once per transformation (beyond Saxon).** An expression that
+   depends on nothing but literals, variables bound to literals, global variables and parameters, and
+   deterministic functions (as in item 1) has the same value everywhere in a transformation. phoxtrot could keep
+   its value per transformation like a lazily evaluated global variable. For calls this is the memo of S30 with
+   an empty key: a call to a deterministic stylesheet function whose arguments are all literals (or local
+   variables bound to literals, which Saxon inlines: `Inlined constant variable severity`) is eligible, and its
+   plan has no variable tokens, so it hits on every evaluation after the first. For instructions, it would be an
+   `xsl:variable` whose content (here an `xsl:map` with literal keys and `xsl:map-entry` contents of that kind)
+   is transformation-invariant and constructs no nodes. That is harder, and item 2b below.
+   - 2a, calls: in the BII XSLT of S60 these are the 449 `schxslt:numeric-severity ('info')` calls in the
+     tests and the 449 `schxslt:numeric-severity ($severity)` calls in the map entries (`$severity` bound to a
+     literal). Measured by replacing them with their value (S60 follow-up, variant E): phoxtrot 585 -> 457 us,
+     Saxon 395 -> 353 us.
+   - 2b, the severity map: SchXslt2 builds the same literal map from assert ID to severity on every fired rule.
+     Building it once per transformation would remove almost all of the remaining severity code (variant B: phoxtrot
+     379 us, against 395 us of Saxon for the XSLT as created), i.e. phoxtrot would be faster than Saxon on this
+     case.
+
+Tests: K1 to K4 as regression benchmarks (K1 within a factor of 2 of K2); a hoisted operand that raises an error
+must raise it only when the loop runs and the operand is needed (empty loop, `false() and f:error()`, a
+predicate on an empty sequence: no error); a function that constructs a node (`<xsl:function><e/></xsl:function>`)
+must still return a new node per call (`f:node() is f:node()` false); a function calling an extension function is
+not hoisted; `current-dateTime ()` is the same before and after hoisting; ph-schematron
+`BenchmarkSaxonVsPhoxtrot.validate -p engine=schxslt2 -p scenario=biicore-t01` and
+`SVRLPhoxtrotVsSaxonComparisonTest`.

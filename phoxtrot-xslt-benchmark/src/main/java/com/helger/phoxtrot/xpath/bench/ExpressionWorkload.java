@@ -46,7 +46,18 @@ import com.helger.phoxtrot.xslt.XsltTransformRequest;
  * <li><code>preceding-contains</code>: <code>contains(preceding::cbc:CustomizationID, 'urn')</code></li>
  * <li><code>preceding-exists</code>: <code>exists(preceding::cbc:CustomizationID)</code></li>
  * <li><code>preceding-any</code>: <code>exists(preceding::*)</code></li>
+ * <li><code>call-literal</code>: <code>f:ns('info') ge 0 and $i gt 0</code>, the same for the whole
+ * filter (suggestion S61, K1)</li>
+ * <li><code>call-literal-inline</code>: as <code>call-literal</code> with the body of
+ * <code>f:ns</code> written inline (K2)</li>
+ * <li><code>template-literal</code>: a template applied to every element with
+ * <code>&lt;xsl:if test="f:ns('info') ge 5"&gt;</code> (K3)</li>
+ * <li><code>template-map</code>: a template applied to every element that builds a 20-entry map as
+ * SchXslt2 does (<code>xsl:map-entry</code> with <code>&lt;xsl:variable name="severity"
+ * select="'fatal'"/&gt;&lt;xsl:sequence select="f:ns($severity)"/&gt;</code>) and reads one entry
+ * (K4)</li>
  * </ul>
+ * The template cases output one character per element the template accepts and count them.
  * Measured: one transformation including the serialisation of the text result; not measured:
  * generating and parsing the document and compiling the stylesheet.
  *
@@ -65,13 +76,47 @@ public final class ExpressionWorkload implements IWorkload
 
   private static final String NS_FUNCTION = "<xsl:sequence select=\"(index-of(('info', 'warning', 'error', 'fatal'), $severity), 4)[1]\"/>";
 
+  /** For which elements the test of a case is true. */
+  private enum ECount
+  {
+    /** All elements. */
+    ALL,
+    /** All but the root and the <code>cbc:CustomizationID</code>. */
+    AFTER_FIRST,
+    /** No element. */
+    NONE
+  }
+
   /**
-   * One case: the test, the body of the function and whether the test is true for the elements
-   * after the first two (otherwise for all elements).
+   * One case: the test (in the predicate of a path over all elements), the body of the function,
+   * the elements the test is true for, and for a template case the body of the template applied to
+   * every element instead of the test.
    */
   @Immutable
-  private record ExpressionCase (@NonNull String sID, @NonNull String sTest, @NonNull String sFunctionBody, boolean bAfterFirst)
-  {}
+  private record ExpressionCase (@NonNull String sID,
+                                 @NonNull String sTest,
+                                 @NonNull String sFunctionBody,
+                                 @NonNull ECount eCount,
+                                 @Nullable String sTemplateBody)
+  {
+    ExpressionCase (@NonNull final String sID, @NonNull final String sTest, @NonNull final String sFunctionBody, final boolean bAfterFirst)
+    {
+      this (sID, sTest, sFunctionBody, bAfterFirst ? ECount.AFTER_FIRST : ECount.ALL, null);
+    }
+  }
+
+  /** The body of the template of the case <code>template-map</code>: a 20-entry map as SchXslt2 builds it. */
+  @NonNull
+  private static String _getMapTemplate ()
+  {
+    final StringBuilder aSB = new StringBuilder ("<xsl:variable name=\"m\" as=\"map(*)\"><xsl:map>");
+    for (int i = 0; i < 20; ++i)
+      aSB.append ("<xsl:map-entry key=\"'d")
+         .append (i)
+         .append ("'\"><xsl:variable name=\"severity\" select=\"'fatal'\"/><xsl:sequence select=\"f:ns($severity)\"/></xsl:map-entry>");
+    aSB.append ("</xsl:map></xsl:variable><xsl:if test=\"map:get($m, 'd3') ge 0\">x</xsl:if>");
+    return aSB.toString ();
+  }
 
   private static final List <ExpressionCase> CASES = List.of (new ExpressionCase ("call", "f:ns(string(@name)) ge 0", NS_FUNCTION, false),
                                                               new ExpressionCase ("call-constant",
@@ -90,7 +135,18 @@ public final class ExpressionWorkload implements IWorkload
                                                                                   "exists(preceding::cbc:CustomizationID)",
                                                                                   NS_FUNCTION,
                                                                                   true),
-                                                              new ExpressionCase ("preceding-any", "exists(preceding::*)", NS_FUNCTION, true));
+                                                              new ExpressionCase ("preceding-any", "exists(preceding::*)", NS_FUNCTION, true),
+                                                              new ExpressionCase ("call-literal", "f:ns('info') ge 0 and $i gt 0", NS_FUNCTION, false),
+                                                              new ExpressionCase ("call-literal-inline",
+                                                                                  "(index-of(('info', 'warning', 'error', 'fatal'), 'info'), 4)[1] ge 0 and $i gt 0",
+                                                                                  NS_FUNCTION,
+                                                                                  false),
+                                                              new ExpressionCase ("template-literal",
+                                                                                  "",
+                                                                                  NS_FUNCTION,
+                                                                                  ECount.NONE,
+                                                                                  "<xsl:if test=\"f:ns('info') ge 5\">x</xsl:if>"),
+                                                              new ExpressionCase ("template-map", "", NS_FUNCTION, ECount.ALL, _getMapTemplate ()));
 
   private final ExpressionCase m_aCase;
   private final int m_nSize;
@@ -120,7 +176,8 @@ public final class ExpressionWorkload implements IWorkload
     aXml.append ("</Order>");
     m_aDoc = BenchData.parse (aXml.toString ().getBytes (StandardCharsets.UTF_8), "urn:bench:order.xml");
     final String sXslt = "<xsl:stylesheet version=\"3.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\"" +
-                         " xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xmlns:f=\"urn:bench:f\" xmlns:cbc=\"" +
+                         " xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xmlns:f=\"urn:bench:f\"" +
+                         " xmlns:map=\"http://www.w3.org/2005/xpath-functions/map\" xmlns:cbc=\"" +
                          NS_CBC +
                          "\">" +
                          "<xsl:output method=\"text\"/>" +
@@ -133,12 +190,14 @@ public final class ExpressionWorkload implements IWorkload
                          "<xsl:for-each select=\"for $i in 1 to " +
                          OUTER +
                          " return /\">" +
-                         "<xsl:value-of select=\"count(//*[" +
-                         aCase.sTest () +
-                         "])\"/>" +
+                         "<xsl:variable name=\"i\" select=\"position()\"/>" +
+                         (aCase.sTemplateBody () == null ? "<xsl:value-of select=\"count(//*[" + aCase.sTest () + "])\"/>"
+                                                         : "<xsl:variable name=\"r\"><xsl:apply-templates select=\"//*\" mode=\"m\"/></xsl:variable>" +
+                                                           "<xsl:value-of select=\"string-length($r)\"/>") +
                          "<xsl:text>,</xsl:text>" +
                          "</xsl:for-each>" +
                          "</xsl:template>" +
+                         (aCase.sTemplateBody () == null ? "" : "<xsl:template match=\"*\" mode=\"m\">" + aCase.sTemplateBody () + "</xsl:template>") +
                          "</xsl:stylesheet>";
     m_aExecutable = XsltCompiler.compile (sXslt, new XsltCompileOptions ());
   }
@@ -171,7 +230,12 @@ public final class ExpressionWorkload implements IWorkload
   public void verify (@NonNull final Object aResult)
   {
     // The root and the cbc:CustomizationID have no preceding element
-    final int nCount = m_aCase.bAfterFirst () ? m_nSize - 2 : m_nSize;
+    final int nCount = switch (m_aCase.eCount ())
+    {
+      case ALL -> m_nSize;
+      case AFTER_FIRST -> m_nSize - 2;
+      case NONE -> 0;
+    };
     final StringBuilder aExpected = new StringBuilder ();
     for (int i = 0; i < OUTER; ++i)
       aExpected.append (nCount).append (',');

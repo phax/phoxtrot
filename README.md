@@ -333,6 +333,11 @@ v0.5.1 - work in progress
 * A `preceding::` or `following::` step with an element name takes its nodes from the document's name index instead of walking the axis, and `exists(preceding::*)` (or `empty`, or a predicate) stops at the first node of the axis: `contains(preceding::cbc:CustomizationID, 'urn')` for every element of a document is about 20 times faster
 * A sequence of literals such as `('info', 'warning', 'error', 'fatal')` is built once instead of on every evaluation, and a call with only such arguments is not memoised; a stylesheet function called in a loop reuses the state of its body
 * New benchmark workload `expr` (`phoxtrot-xslt-benchmark`) with single test expressions per element: a small stylesheet function as created by SchXslt2, and the preceding axis
+* Pure stylesheet functions: a function whose body only selects values (`xsl:sequence`, `xsl:variable` with `select`, `xsl:choose`, `xsl:if`) with built-in functions or other pure functions is recognised when the stylesheet is compiled, and its calls are kept per transformation like those of the built-in functions; a call with literal arguments such as SchXslt2's `schxslt:numeric-severity ('info')` is evaluated once per transformation (13 times faster in the benchmark). Such calls are no longer reported to a trace listener after the first, as with `cache="yes"`
+* New `IXPathFunction.isDeterministic ()` (default `false`): an extension function that declares itself pure is treated the same way
+* A local variable bound to a literal (`<xsl:variable name="severity" select="'fatal'"/>`) is bound to the literal itself, so a pure call that uses it is kept as well
+* `xsl:map` puts the entries of its `xsl:map-entry` children into one map directly, without a map per entry (a template that builds a 20-entry map 3.8 times faster together with the above)
+* `fn:index-of` and `fn:distinct-values` compare strings with `String.equals` under the code point collation
 
 v0.5.0 - 2026-11-28
 * New benchmark workload `rounding` (`phoxtrot-xslt-benchmark`) with the rounding stylesheets of the property tests

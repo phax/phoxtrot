@@ -1,0 +1,201 @@
+/*
+ * Copyright (C) 2026 Philip Helger (www.helger.com)
+ * philip[at]helger[dot]com
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *         http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.helger.phoxtrot.xslt.compile;
+
+import java.util.ArrayDeque;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.jspecify.annotations.NonNull;
+
+import com.helger.annotation.concurrent.Immutable;
+import com.helger.annotation.style.PresentForCodeCoverage;
+import com.helger.phoxtrot.xpath.ast.ExprWalker;
+import com.helger.phoxtrot.xpath.ast.IExpr;
+import com.helger.phoxtrot.xpath.fn.FunctionLibrary;
+import com.helger.phoxtrot.xpath.fn.FunctionLibrary.FunctionDef;
+import com.helger.phoxtrot.xpath.fn.IXPathFunction;
+import com.helger.phoxtrot.xslt.model.UserFunction;
+import com.helger.phoxtrot.xslt.tree.AbstractXslNode;
+import com.helger.phoxtrot.xslt.tree.XslElement;
+import com.helger.phoxtrot.xslt.tree.XslText;
+
+/**
+ * Decides which stylesheet functions are pure (see {@link IXPathFunction#isDeterministic()}): for
+ * the same arguments the same value everywhere within a transformation, no side effects, no new
+ * nodes. It fails closed:
+ * <ul>
+ * <li>The body may only consist of <code>xsl:sequence</code> (with <code>select</code>, or with
+ * content of the same kind), <code>xsl:variable</code> with <code>select</code> and without content
+ * (content would build a temporary tree), <code>xsl:choose</code>/<code>xsl:when</code>/
+ * <code>xsl:otherwise</code> and <code>xsl:if</code>; no literal result element, no text (except
+ * whitespace that is stripped), no other instruction (node construction, <code>xsl:message</code>,
+ * <code>xsl:result-document</code>, ...).</li>
+ * <li>Every expression of the body must pass
+ * {@link ExprWalker#isDeterminedByContextItem(IExpr, java.util.function.Predicate, java.util.function.Predicate)}:
+ * static calls only of the listed built-in functions (resolving to the implementation of the
+ * shared default library) or of other pure functions; no function items, dynamic calls or
+ * lookups. The body of a stylesheet function has no focus, so a focus-dependent expression only
+ * raises an error, which is never kept.</li>
+ * <li>A function that calls itself, directly or through other functions, is not pure (the walk does
+ * not look for a fixpoint).</li>
+ * </ul>
+ *
+ * @author Philip Helger
+ */
+@Immutable
+public final class FunctionPurity
+{
+  /** The maximum length of a chain of calls that is followed. */
+  private static final int MAX_DEPTH = 256;
+
+  @PresentForCodeCoverage
+  private static final FunctionPurity INSTANCE = new FunctionPurity ();
+
+  private FunctionPurity ()
+  {}
+
+  /** @return <code>true</code> for an instruction of the body of a pure function. */
+  private static boolean _isPureInstruction (@NonNull final XslElement aEl)
+  {
+    if (!aEl.isXsl ())
+      return false;
+    return switch (aEl.getLocalName ())
+    {
+      case "sequence" -> true;
+      // Content would build a temporary tree
+      case "variable" -> aEl.hasAttr ("select") && aEl.getChildren ().isEmpty ();
+      case "choose", "when", "otherwise", "if" -> true;
+      default -> false;
+    };
+  }
+
+  /**
+   * Check the structure of the body of a stylesheet function, without its expressions. Works
+   * iteratively.
+   *
+   * @param aFunction
+   *        The xsl:function element.
+   * @return <code>true</code> if the body consists only of the instructions of a pure function.
+   */
+  public static boolean isPureStructure (@NonNull final XslElement aFunction)
+  {
+    final ArrayDeque <AbstractXslNode> aStack = new ArrayDeque <> ();
+    for (final AbstractXslNode aChild : aFunction.getChildren ())
+      if (!(aChild instanceof final XslElement aEl && aEl.isXsl ("param")))
+        aStack.push (aChild);
+    while (!aStack.isEmpty ())
+    {
+      final AbstractXslNode aNode = aStack.pop ();
+      if (aNode instanceof final XslText aText)
+      {
+        // Whitespace that is not stripped is a text node of the result
+        if (!aText.isWhitespaceOnly () || aText.isXmlSpacePreserve ())
+          return false;
+      }
+      else
+        if (aNode instanceof final XslElement aEl)
+        {
+          if (!_isPureInstruction (aEl))
+            return false;
+          for (final AbstractXslNode aChild : aEl.getChildren ())
+            aStack.push (aChild);
+        }
+        else
+          return false;
+    }
+    return true;
+  }
+
+  /**
+   * @return <code>true</code> if a static call resolves, in the given library, to the
+   *         implementation of the shared default library.
+   */
+  private static boolean _isBuiltIn (final IExpr.@NonNull FunctionCallExpr aCall, @NonNull final FunctionLibrary aLib)
+  {
+    final int nArity = aCall.args ().size ();
+    final FunctionDef aDef = aCall.site ().getFunction (aLib, aCall.name (), nArity);
+    if (aDef == null)
+      return false;
+    final FunctionDef aDefault = FunctionLibrary.getDefault ().getFunction (aCall.name (), nArity);
+    return aDefault != null && aDefault.getImpl () == aDef.getImpl ();
+  }
+
+  /**
+   * Decide whether one function is pure.
+   *
+   * @param aFunction
+   *        The function.
+   * @param aDecided
+   *        The functions decided so far, with the functions being decided (on the stack of this
+   *        walk) as <code>false</code>, so that a recursion counts as not pure.
+   * @param nDepth
+   *        The number of functions being decided; beyond {@link #MAX_DEPTH} a function counts as
+   *        not pure, so that a long chain of calls cannot exhaust the stack.
+   * @return <code>true</code> if the function is pure.
+   */
+  private static boolean _isPureRecursive (@NonNull final UserFunction aFunction,
+                                           @NonNull final Map <UserFunction, Boolean> aDecided,
+                                           final int nDepth)
+  {
+    final Boolean aKnown = aDecided.get (aFunction);
+    if (aKnown != null)
+      return aKnown.booleanValue ();
+    final List <XPathExpr> aExprs = aFunction.getBodyExpressions ();
+    if (aExprs == null || nDepth > MAX_DEPTH)
+    {
+      aDecided.put (aFunction, Boolean.FALSE);
+      return false;
+    }
+    // While it is decided, a call of itself counts as not pure
+    aDecided.put (aFunction, Boolean.FALSE);
+    boolean bPure = true;
+    for (final XPathExpr aExpr : aExprs)
+    {
+      final FunctionLibrary aLib = aExpr.getStaticContext ().getFunctionLibrary ();
+      bPure = ExprWalker.isDeterminedByContextItem (aExpr.getExpression (), x -> _isBuiltIn (x, aLib), x -> {
+        final FunctionDef aDef = x.site ().getFunction (aLib, x.name (), x.args ().size ());
+        if (aDef == null)
+          return false;
+        final IXPathFunction aImpl = aDef.getImpl ();
+        if (aImpl instanceof final UserFunction aCalled)
+          return _isPureRecursive (aCalled, aDecided, nDepth + 1);
+        return aImpl.isDeterministic ();
+      });
+      if (!bPure)
+        break;
+    }
+    aDecided.put (aFunction, Boolean.valueOf (bPure));
+    return bPure;
+  }
+
+  /**
+   * Decide for all stylesheet functions of a compilation whether they are pure, and set the
+   * result ({@link UserFunction#setDeterministic(boolean)}). Called once at the end of the
+   * compilation, when the function libraries are complete.
+   *
+   * @param aFunctions
+   *        The functions.
+   */
+  public static void decide (@NonNull final List <UserFunction> aFunctions)
+  {
+    final Map <UserFunction, Boolean> aDecided = new IdentityHashMap <> ();
+    for (final UserFunction aFunction : aFunctions)
+      aFunction.setDeterministic (_isPureRecursive (aFunction, aDecided, 0));
+  }
+}

@@ -77,4 +77,21 @@ public interface IXPathFunction
    */
   @NonNull
   XdmSequence call (@NonNull DynamicContext aCtx, @NonNull List <XdmSequence> aArgs);
+
+  /**
+   * Is this function pure: for the same arguments it returns the same value everywhere within one
+   * run (one transformation or evaluation), reads no focus, has no side effects and constructs no
+   * new nodes? The evaluator may then keep the value of a call per run, evaluate a call with
+   * literal arguments only once, and treat a call like a built-in function that reads no focus.
+   * A dynamic error is never kept. This default is <code>false</code>: an extension function is
+   * only treated as pure if it declares it.
+   *
+   * @return <code>true</code> if the function is pure. The value must not change after the
+   *         function was registered.
+   * @since 0.5.1
+   */
+  default boolean isDeterministic ()
+  {
+    return false;
+  }
 }
