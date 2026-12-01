@@ -39,6 +39,7 @@ import com.helger.phoxtrot.xpath.value.XdmSequence;
 import com.helger.phoxtrot.xslt.XsltException;
 import com.helger.phoxtrot.xslt.compile.Avt;
 import com.helger.phoxtrot.xslt.compile.CompileContext;
+import com.helger.phoxtrot.xslt.compile.FunctionPurity;
 import com.helger.phoxtrot.xslt.compile.IInstructionCompiler;
 import com.helger.phoxtrot.xslt.compile.StylesheetCompiler;
 import com.helger.phoxtrot.xslt.compile.XPathExpr;
@@ -150,9 +151,15 @@ public final class CoreInstructions
       final XslElement aEl = (XslElement) aNode;
       if (aEl.isXsl ("variable") || aEl.isXsl ("param"))
       {
-        final VariableDef aDef = aCur.compileVariable (aEl, VariableDef.EKind.LOCAL_VARIABLE);
+        // The expressions of the value are collected for the decision whether it is the same
+        // within a transformation
+        final ICommonsList <XPathExpr> aExprs = new CommonsArrayList <> ();
+        final VariableDef aDef = aCur.compileVariableCollecting (aEl, VariableDef.EKind.LOCAL_VARIABLE, aExprs);
         aCur = aCur.withVariable (aDef.getName ());
-        aInstrs.add (new LocalVariable (aDef, aCur.getVariableSlotOrThrow (aDef.getName ())));
+        final LocalVariable aVariable = new LocalVariable (aDef, aCur.getVariableSlotOrThrow (aDef.getName ()));
+        aVariable.setValueExpressions (FunctionPurity.isInvariantVariableStructure (aEl) ? aExprs : null);
+        aCur.registerLocalVariable (aVariable);
+        aInstrs.add (aVariable);
         continue;
       }
       if (aEl.isXsl ("fallback"))

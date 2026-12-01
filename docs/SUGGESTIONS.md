@@ -2231,10 +2231,13 @@ memo too (Saxon's "Inlined constant variable"). From the S60 follow-up: `xsl:map
 `String.equals`; the argument conversion of a literal was already kept per call site, and the child step's
 `XdmQName.equals` already tests identity first (S58). New `expr` cases, JDK 21, 250 elements x 40, ms, before/after:
 K1 `call-literal` 1.56/0.11 (K2 `call-literal-inline` 0.13), K3 `template-literal` 1.61/0.47, K4 `template-map`
-46.7/13.1. Not done: hoisting in general (item 1 beyond pure calls; the memo already gives K1 the value of K2),
-item 2b (keeping a whole `xsl:variable` per transformation), and binding a literal variable without a frame (each
-`xsl:map-entry` content is a body of its own and creates a frame for its variable; avoiding it would mean not
-binding the variable at all). Not run: the ph-schematron checks.
+46.7/13.1. Item 2b done as well (2026-12-02): a local variable whose value is the same everywhere in a transformation
+(`FunctionPurity.decideInvariantVariables`: select without content, or content with `as` of only pure-function
+instructions, `xsl:map` and `xsl:map-entry`; focus-independent expressions with listed built-ins and pure
+functions; references only to global variables, expression-bound variables and local variables bound to a literal)
+keeps its value per run (still lazy, errors not kept): K4 13.1 -> 1.08 ms. Not done: hoisting in general (item 1
+beyond pure calls and invariant variables; the memo already gives K1 the value of K2). Not run: the ph-schematron
+checks.
 
 Background: S60 follow-up. Saxon does not inline or fold `schxslt:numeric-severity ('info')`, but it lifts expressions
 that have no relation to the surrounding loop or filter out of it. A condition that is the same for every iteration

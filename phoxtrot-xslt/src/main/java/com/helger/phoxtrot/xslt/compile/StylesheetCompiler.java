@@ -21,6 +21,7 @@ import java.util.Collections;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Supplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 
@@ -62,6 +63,7 @@ import com.helger.phoxtrot.xslt.XsltException;
 import com.helger.phoxtrot.xslt.fn.XsltFunctions;
 import com.helger.phoxtrot.xslt.instr.IInstruction;
 import com.helger.phoxtrot.xslt.instr.SequenceConstructor;
+import com.helger.phoxtrot.xslt.instr.LocalVariable;
 import com.helger.phoxtrot.xslt.model.AttributeSet;
 import com.helger.phoxtrot.xslt.model.CompiledStylesheet;
 import com.helger.phoxtrot.xslt.model.EOnNoMatch;
@@ -250,8 +252,11 @@ public final class StylesheetCompiler
   private final ICommonsSet <XdmQName> m_aLocalAttributeSets = new CommonsHashSet <> ();
   private int m_nOriginalCounter;
   private final StreamabilityIndex m_aStreamabilityIndex;
-  // The expressions of the stylesheet function body being compiled, null otherwise
-  private ICommonsList <XPathExpr> m_aFunctionExpressions;
+  // The lists that collect the expressions compiled now (a stylesheet function body, the value of
+  // a local variable; nested), innermost last
+  private final ICommonsList <ICommonsList <XPathExpr>> m_aExprCollectors = new CommonsArrayList <> ();
+  // The local variables compiled so far, for the decision which are invariant
+  private final ICommonsList <LocalVariable> m_aLocalVariables = new CommonsArrayList <> ();
 
   /**
    * Create a compiler for one compilation. The streamability index is only
@@ -373,8 +378,44 @@ public final class StylesheetCompiler
    */
   void noteCompiledExpression (@NonNull final XPathExpr aExpr)
   {
-    if (m_aFunctionExpressions != null)
-      m_aFunctionExpressions.add (aExpr);
+    for (final ICommonsList <XPathExpr> aCollector : m_aExprCollectors)
+      aCollector.add (aExpr);
+  }
+
+  /**
+   * Run a compilation step and collect the expressions it compiles.
+   *
+   * @param aOut
+   *        The list that receives the expressions.
+   * @param aStep
+   *        The compilation step.
+   * @param <T>
+   *        The result type of the step.
+   * @return The result of the step.
+   */
+  <T> T compileCollecting (@NonNull final ICommonsList <XPathExpr> aOut, @NonNull final Supplier <T> aStep)
+  {
+    m_aExprCollectors.add (aOut);
+    try
+    {
+      return aStep.get ();
+    }
+    finally
+    {
+      m_aExprCollectors.removeLastOrNull ();
+    }
+  }
+
+  /**
+   * Note a compiled local variable for the decision at the end of the compilation whether its
+   * value is the same within a transformation ({@link FunctionPurity#decideInvariantVariables}).
+   *
+   * @param aVariable
+   *        The local variable.
+   */
+  void registerLocalVariable (@NonNull final LocalVariable aVariable)
+  {
+    m_aLocalVariables.add (aVariable);
   }
 
   /**
@@ -1991,15 +2032,8 @@ public final class StylesheetCompiler
         }
         // The expressions of the body are collected for the decision whether the function is pure
         final ICommonsList <XPathExpr> aExprs = new CommonsArrayList <> ();
-        m_aFunctionExpressions = aExprs;
-        try
-        {
-          aFunc.setBody (aCtx.compileContent (aEl));
-        }
-        finally
-        {
-          m_aFunctionExpressions = null;
-        }
+        final CompileContext aBodyCtx = aCtx;
+        aFunc.setBody (compileCollecting (aExprs, () -> aBodyCtx.compileContent (aEl)));
         aFunc.setBodyExpressions (FunctionPurity.isPureStructure (aEl) ? aExprs : null);
         m_aStylesheet.functions ().add (aFunc);
       }
@@ -2510,6 +2544,7 @@ public final class StylesheetCompiler
     _freezeFunctionLibraries ();
     // With all functions known: which are pure, so that the evaluator may keep their calls
     FunctionPurity.decide (m_aStylesheet.functions ());
+    FunctionPurity.decideInvariantVariables (m_aLocalVariables);
     // For host expressions (XsltExecutable.createStaticContext): the scope of
     // the principal stylesheet element
     final XslElement aRoot = aPrincipal.getRoot ();

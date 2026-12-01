@@ -17,6 +17,7 @@
 package com.helger.phoxtrot.xslt.compile;
 
 import java.util.ArrayDeque;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -25,11 +26,15 @@ import org.jspecify.annotations.NonNull;
 
 import com.helger.annotation.concurrent.Immutable;
 import com.helger.annotation.style.PresentForCodeCoverage;
+import com.helger.phoxtrot.xdm.XdmQName;
 import com.helger.phoxtrot.xpath.ast.ExprWalker;
 import com.helger.phoxtrot.xpath.ast.IExpr;
+import com.helger.phoxtrot.xpath.context.StaticContext;
+import com.helger.phoxtrot.xpath.context.VariableSlot;
 import com.helger.phoxtrot.xpath.fn.FunctionLibrary;
 import com.helger.phoxtrot.xpath.fn.FunctionLibrary.FunctionDef;
 import com.helger.phoxtrot.xpath.fn.IXPathFunction;
+import com.helger.phoxtrot.xslt.instr.LocalVariable;
 import com.helger.phoxtrot.xslt.model.UserFunction;
 import com.helger.phoxtrot.xslt.tree.AbstractXslNode;
 import com.helger.phoxtrot.xslt.tree.XslElement;
@@ -86,17 +91,15 @@ public final class FunctionPurity
   }
 
   /**
-   * Check the structure of the body of a stylesheet function, without its expressions. Works
-   * iteratively.
-   *
-   * @param aFunction
-   *        The xsl:function element.
-   * @return <code>true</code> if the body consists only of the instructions of a pure function.
+   * @return <code>true</code> if the children of an element (and their descendants) are only the
+   *         instructions of a pure function or, with <code>bMaps</code>, also
+   *         <code>xsl:map</code> and <code>xsl:map-entry</code>, and whitespace that is stripped.
+   *         Works iteratively.
    */
-  public static boolean isPureStructure (@NonNull final XslElement aFunction)
+  private static boolean _hasPureContent (@NonNull final XslElement aParent, final boolean bMaps)
   {
     final ArrayDeque <AbstractXslNode> aStack = new ArrayDeque <> ();
-    for (final AbstractXslNode aChild : aFunction.getChildren ())
+    for (final AbstractXslNode aChild : aParent.getChildren ())
       if (!(aChild instanceof final XslElement aEl && aEl.isXsl ("param")))
         aStack.push (aChild);
     while (!aStack.isEmpty ())
@@ -111,7 +114,7 @@ public final class FunctionPurity
       else
         if (aNode instanceof final XslElement aEl)
         {
-          if (!_isPureInstruction (aEl))
+          if (!_isPureInstruction (aEl) && !(bMaps && (aEl.isXsl ("map") || aEl.isXsl ("map-entry"))))
             return false;
           for (final AbstractXslNode aChild : aEl.getChildren ())
             aStack.push (aChild);
@@ -121,6 +124,40 @@ public final class FunctionPurity
     }
     return true;
   }
+
+  /**
+   * Check the structure of the value of a local xsl:variable, without its expressions: a select
+   * expression without content, or content with an <code>as</code> attribute (without one it
+   * would build a temporary tree, a new node on every evaluation) made only of the instructions of
+   * a pure function, <code>xsl:map</code> and <code>xsl:map-entry</code>.
+   *
+   * @param aVariable
+   *        The xsl:variable element.
+   * @return <code>true</code> if the value can be the same everywhere in a transformation, as far
+   *         as its structure tells.
+   */
+  public static boolean isInvariantVariableStructure (@NonNull final XslElement aVariable)
+  {
+    if (!aVariable.isXsl ("variable"))
+      return false;
+    if (aVariable.hasAttr ("select"))
+      return aVariable.getChildren ().isEmpty ();
+    return aVariable.hasAttr ("as") && _hasPureContent (aVariable, true);
+  }
+
+  /**
+   * Check the structure of the body of a stylesheet function, without its expressions. Works
+   * iteratively.
+   *
+   * @param aFunction
+   *        The xsl:function element.
+   * @return <code>true</code> if the body consists only of the instructions of a pure function.
+   */
+  public static boolean isPureStructure (@NonNull final XslElement aFunction)
+  {
+    return _hasPureContent (aFunction, false);
+  }
+
 
   /**
    * @return <code>true</code> if a static call resolves, in the given library, to the
@@ -182,6 +219,65 @@ public final class FunctionPurity
     }
     aDecided.put (aFunction, Boolean.valueOf (bPure));
     return bPure;
+  }
+
+  /**
+   * Decide for the local variables of a compilation whether their value is the same everywhere
+   * within a transformation, and set the result ({@link LocalVariable#setInvariant(boolean)}):
+   * the structure must pass {@link #isInvariantVariableStructure(XslElement)}, and every expression
+   * of the value must be focus-independent
+   * ({@link ExprWalker#isFocusIndependent(IExpr, java.util.function.Predicate, java.util.function.Predicate)}:
+   * the listed built-in functions and pure functions only) and reference no local variable or
+   * parameter other than one bound to a literal (global variables and parameters, and the
+   * variables an expression binds itself, are the same within a transformation). A variable bound
+   * to a literal is left as it is. Called once at the end of the compilation, after
+   * {@link #decide(List)}.
+   *
+   * @param aVariables
+   *        The local variables.
+   */
+  public static void decideInvariantVariables (@NonNull final List <LocalVariable> aVariables)
+  {
+    final Map <VariableSlot, LocalVariable> aBySlot = new HashMap <> ();
+    for (final LocalVariable aVariable : aVariables)
+      aBySlot.put (aVariable.getSlot (), aVariable);
+    for (final LocalVariable aVariable : aVariables)
+    {
+      final List <XPathExpr> aExprs = aVariable.getValueExpressions ();
+      if (aExprs == null || aVariable.isConstant ())
+        continue;
+      boolean bInvariant = true;
+      for (final XPathExpr aExpr : aExprs)
+      {
+        final StaticContext aStatic = aExpr.getStaticContext ();
+        final FunctionLibrary aLib = aStatic.getFunctionLibrary ();
+        if (!ExprWalker.isFocusIndependent (aExpr.getExpression (), x -> _isBuiltIn (x, aLib), x -> {
+          final FunctionDef aDef = x.site ().getFunction (aLib, x.name (), x.args ().size ());
+          return aDef != null && aDef.getImpl ().isDeterministic ();
+        }))
+        {
+          bInvariant = false;
+          break;
+        }
+        for (final XdmQName aName : ExprWalker.getAllVariableReferences (aExpr.getExpression ()))
+        {
+          // A local variable or parameter of the stylesheet: only one bound to a literal
+          final VariableSlot aSlot = aStatic.getFrameVariable (aName);
+          if (aSlot != null)
+          {
+            final LocalVariable aRef = aBySlot.get (aSlot);
+            if (aRef == null || !aRef.isConstant ())
+            {
+              bInvariant = false;
+              break;
+            }
+          }
+        }
+        if (!bInvariant)
+          break;
+      }
+      aVariable.setInvariant (bInvariant);
+    }
   }
 
   /**

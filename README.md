@@ -337,6 +337,7 @@ v0.5.1 - work in progress
 * New `IXPathFunction.isDeterministic ()` (default `false`): an extension function that declares itself pure is treated the same way
 * A local variable bound to a literal (`<xsl:variable name="severity" select="'fatal'"/>`) is bound to the literal itself, so a pure call that uses it is kept as well
 * `xsl:map` puts the entries of its `xsl:map-entry` children into one map directly, without a map per entry (a template that builds a 20-entry map 3.8 times faster together with the above)
+* A local variable whose value is the same everywhere in a transformation (only built-in and pure functions, no context item, no local variable other than one bound to a literal; content only with `as`, e.g. the map from assert ID to severity that SchXslt2 builds in every fired rule) is evaluated once per transformation, still only when it is first read; a template that builds a 20-entry map runs 43 times faster in the benchmark
 * `fn:index-of` and `fn:distinct-values` compare strings with `String.equals` under the code point collation
 
 v0.5.0 - 2026-11-28

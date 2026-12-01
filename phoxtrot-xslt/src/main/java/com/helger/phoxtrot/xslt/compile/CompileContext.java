@@ -40,6 +40,7 @@ import com.helger.phoxtrot.xpath.pattern.XsltPatternParser;
 import com.helger.phoxtrot.xslt.XsltException;
 import com.helger.phoxtrot.xslt.instr.CoreInstructions;
 import com.helger.phoxtrot.xslt.instr.IInstruction;
+import com.helger.phoxtrot.xslt.instr.LocalVariable;
 import com.helger.phoxtrot.xslt.instr.SequenceConstructor;
 import com.helger.phoxtrot.xslt.instr.SortKeyDef;
 import com.helger.phoxtrot.xslt.model.CompiledStylesheet;
@@ -667,6 +668,38 @@ public final class CompileContext
       aChildren.add (aNode);
     }
     return compileSequenceConstructor (aEl, aChildren);
+  }
+
+  /**
+   * Compile an xsl:variable or xsl:param and collect the expressions it compiles (for
+   * {@link FunctionPurity#decideInvariantVariables}).
+   *
+   * @param aEl
+   *        The element.
+   * @param eKind
+   *        What kind of definition it is.
+   * @param aExprs
+   *        The list that receives the compiled expressions.
+   * @return The compiled definition.
+   */
+  @NonNull
+  public VariableDef compileVariableCollecting (@NonNull final XslElement aEl,
+                                                final VariableDef.@NonNull EKind eKind,
+                                                @NonNull final ICommonsList <XPathExpr> aExprs)
+  {
+    return m_aCompiler.compileCollecting (aExprs, () -> compileVariable (aEl, eKind));
+  }
+
+  /**
+   * Note a compiled local variable for the decision at the end of the compilation whether its
+   * value is the same within a transformation.
+   *
+   * @param aVariable
+   *        The local variable.
+   */
+  public void registerLocalVariable (@NonNull final LocalVariable aVariable)
+  {
+    m_aCompiler.registerLocalVariable (aVariable);
   }
 
   /**

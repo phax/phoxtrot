@@ -16,6 +16,8 @@
  */
 package com.helger.phoxtrot.xslt.instr;
 
+import java.util.List;
+
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
@@ -26,6 +28,7 @@ import com.helger.phoxtrot.xpath.ast.IExpr;
 import com.helger.phoxtrot.xpath.context.VariableFrame;
 import com.helger.phoxtrot.xpath.context.VariableSlot;
 import com.helger.phoxtrot.xpath.value.XdmSequence;
+import com.helger.phoxtrot.xslt.compile.XPathExpr;
 import com.helger.phoxtrot.xslt.model.VariableDef;
 import com.helger.phoxtrot.xslt.runtime.LazyVariableException;
 import com.helger.phoxtrot.xslt.runtime.TryScope;
@@ -69,6 +72,15 @@ public final class LocalVariable implements IBindingInstruction
       final XsltContext aCtx = m_aCtx.withFrame (aHolder);
       try
       {
+        if (m_aOwner.m_bInvariant)
+        {
+          // Optimisation: the same value everywhere in the transformation, evaluated once per run;
+          // an error is not kept
+          final InvariantValue aKept = aCtx.getEngine ().getRunData (m_aOwner, InvariantValue::new);
+          if (aKept.m_aValue == null)
+            aKept.m_aValue = m_aOwner.m_aDef.evaluate (aCtx);
+          return aKept.m_aValue;
+        }
         return m_aOwner.m_aDef.evaluate (aCtx);
       }
       catch (final XPathException ex)
@@ -84,8 +96,19 @@ public final class LocalVariable implements IBindingInstruction
     }
   }
 
+  /** The value of an invariant variable in one run (run data of the engine). */
+  @NotThreadSafe
+  private static final class InvariantValue
+  {
+    private XdmSequence m_aValue;
+  }
+
   private final VariableDef m_aDef;
   private final VariableSlot m_aSlot;
+  // Set while compiling: the expressions of the value (null if the value is not of the kind that
+  // can be invariant) and whether the value is the same everywhere in a transformation
+  private List <XPathExpr> m_aValueExpressions;
+  private boolean m_bInvariant;
   // The value of a variable whose select is a literal (no "as", no content), the same object for
   // every binding; null otherwise
   private final XdmSequence m_aConstant;
@@ -106,6 +129,69 @@ public final class LocalVariable implements IBindingInstruction
                   aDef.getAs () == null &&
                   (aDef.getBody () == null || aDef.getBody ().isEmpty ()) &&
                   aDef.getSelect ().getExpression () instanceof final IExpr.LiteralExpr aLiteral ? aLiteral.sequence () : null;
+  }
+
+  /**
+   * Set the expressions of the value, as collected while it was compiled, for the decision whether
+   * the value is the same within a transformation. Only while compiling.
+   *
+   * @param aExprs
+   *        The expressions, or <code>null</code> if the value contains anything but the
+   *        instructions of an invariant value (see
+   *        {@link com.helger.phoxtrot.xslt.compile.FunctionPurity#isInvariantVariableStructure}).
+   */
+  public void setValueExpressions (@Nullable final List <XPathExpr> aExprs)
+  {
+    m_aValueExpressions = aExprs;
+  }
+
+  /**
+   * @return The expressions of the value, or <code>null</code> if the value is not of the kind
+   *         that can be invariant.
+   */
+  @Nullable
+  public List <XPathExpr> getValueExpressions ()
+  {
+    return m_aValueExpressions;
+  }
+
+  /**
+   * @return <code>true</code> if the variable is bound to a literal (the same object for every
+   *         binding).
+   */
+  public boolean isConstant ()
+  {
+    return m_aConstant != null;
+  }
+
+  /**
+   * Set whether the value of the variable is the same everywhere within a transformation, so that
+   * it is evaluated once per run (still on first use, never if it is not used). Only while
+   * compiling, once all functions and variables are known.
+   *
+   * @param bInvariant
+   *        <code>true</code> if the value is invariant.
+   */
+  public void setInvariant (final boolean bInvariant)
+  {
+    m_bInvariant = bInvariant;
+  }
+
+  /**
+   * @return <code>true</code> if the value of the variable is evaluated once per run.
+   */
+  public boolean isInvariant ()
+  {
+    return m_bInvariant;
+  }
+
+  /**
+   * @return The slot of the declaration in the frame of its body. Never <code>null</code>.
+   */
+  @NonNull
+  public VariableSlot getSlot ()
+  {
+    return m_aSlot;
   }
 
   /**

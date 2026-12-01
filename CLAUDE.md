@@ -439,7 +439,13 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   frame it is read from (`VariableFrame.AbstractLazyValue.compute (holder)`); `CallMemo` takes the tokens of frame
   variables from their slots. `LocalVariableSlotTest` covers shadowing, loops, escaping closures and the memo.
   A local `xsl:variable` whose `select` is a literal (no `as`, no content) is bound to the literal's own sequence
-  (`LocalVariable.m_aConstant`), the same object for every binding, so the memo of calls that use it hits.
+  (`LocalVariable.m_aConstant`), the same object for every binding, so the memo of calls that use it hits. A local
+  variable whose value is the same everywhere in a transformation (`FunctionPurity.decideInvariantVariables`, at the
+  end of compilation: select without content, or content with `as` of only pure-function instructions, `xsl:map` and
+  `xsl:map-entry`; focus-independent expressions with listed built-ins and pure functions; references only to
+  global variables, expression-bound variables and local variables bound to a literal) keeps its value in the run
+  data of the engine (`LocalVariable.isInvariant`): still lazy, an error is not kept. The expressions of a value and
+  of a function body are collected while they compile (`StylesheetCompiler.compileCollecting`, nested).
   Template parameters: a non-tunnel `xsl:with-param` of a template invocation whose `select` is only a reference to a
   local variable that is still a lazy value (`VariableDef.getSelectFrameSlot`) is passed lazily
   (`ParamValue.evaluateForTemplate`, `ParamValue.LazySource`): it is evaluated in the caller's context with a snapshot

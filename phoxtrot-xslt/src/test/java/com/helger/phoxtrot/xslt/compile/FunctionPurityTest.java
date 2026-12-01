@@ -187,4 +187,55 @@ public final class FunctionPurityTest
     assertEquals ("a a a", _run (sTree + IT + "<xsl:value-of select=\"(1 to 3) ! f:tree('a')\"/>", aPure, aImpure).principalSerialized ());
     assertEquals (3, aPure.m_aCalls.get ());
   }
+
+  @Test
+  public void testInvariantVariables ()
+  {
+    final String sMap = "<xsl:variable name='m' as='map(*)'><xsl:map>" +
+                        "<xsl:map-entry key=\"'a'\"><xsl:variable name='s' select=\"'x'\"/><xsl:sequence select='p:pure($s)'/></xsl:map-entry>" +
+                        "<xsl:map-entry key=\"'b'\" select=\"p:pure('y')\"/></xsl:map></xsl:variable>";
+    final String sTemplates = "<xsl:template match='.' mode='m'>" +
+                              sMap +
+                              "<xsl:value-of select=\"$m('a') || $m('b')\"/><xsl:text> </xsl:text></xsl:template>";
+    // The same map everywhere in a transformation: built once per run
+    CountingFunction aPure = new CountingFunction (true);
+    final CountingFunction aImpure = new CountingFunction (false);
+    final String sBody = sTemplates + IT + "<xsl:apply-templates select='1 to 3' mode='m'/>";
+    assertEquals ("xy xy xy ", _run (sBody, aPure, aImpure).principalSerialized ());
+    assertEquals (2, aPure.m_aCalls.get ());
+    // Once per run, not once per compilation
+    assertEquals ("xy xy xy ", _run (sBody, aPure, aImpure).principalSerialized ());
+    assertEquals (4, aPure.m_aCalls.get ());
+
+    // A value that reads the context item or a non-literal local variable is evaluated every time
+    aPure = new CountingFunction (true);
+    assertEquals ("1 2 3 ",
+                  _run ("<xsl:template match='.' mode='m'><xsl:variable name='n' select='string(.)'/>" +
+                        "<xsl:variable name='v' select='p:impure($n)'/><xsl:value-of select='$v'/><xsl:text> </xsl:text></xsl:template>" +
+                        IT +
+                        "<xsl:apply-templates select='1 to 3' mode='m'/>",
+                        aPure,
+                        aImpure).principalSerialized ());
+    assertEquals (3, aImpure.m_aCalls.get ());
+
+    // Content without "as" builds a new temporary tree each time
+    assertEquals ("false",
+                  _run ("<xsl:function name='f:t'><xsl:variable name='t'><e/></xsl:variable><xsl:sequence select='$t'/></xsl:function>" +
+                        IT +
+                        "<xsl:value-of select='f:t() is f:t()'/>",
+                        aPure,
+                        aImpure).principalSerialized ());
+
+    // An invariant value is still lazy (not evaluated where it is not read), and its error is not
+    // kept (raised again on every read)
+    assertEquals ("ok E E ",
+                  _run ("<xsl:template match='.' mode='m'>" +
+                        "<xsl:try><xsl:variable name='v' select=\"xs:integer('x')\"/>" +
+                        "<xsl:value-of select='if (. = 1) then \"ok\" else $v'/><xsl:catch>E</xsl:catch></xsl:try>" +
+                        "<xsl:text> </xsl:text></xsl:template>" +
+                        IT +
+                        "<xsl:apply-templates select='1 to 3' mode='m'/>",
+                        aPure,
+                        aImpure).principalSerialized ());
+  }
 }
