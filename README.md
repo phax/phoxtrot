@@ -288,16 +288,12 @@ docker run --rm -v "$PWD:/data" phelger/phoxtrot xsd validate --xsd-version 1.1 
 Only files below the mounted folder are visible, so included modules and documents must be inside it too. The exit
 code of the client is the exit code of `docker run`.
 
-`docker/build.sh` builds the image:
-
-| Call | Builds |
-|------|--------|
-| `docker/build.sh snapshot [--mvn]` | The current `-SNAPSHOT` version for this machine, loaded into the local Docker, tagged `<version>` and `snapshot`, smoke tested |
-| `docker/build.sh snapshot --push [--mvn]` | The same for linux/amd64 and linux/arm64, pushed |
-| `docker/build.sh release [--mvn]` | A released version for linux/amd64 and linux/arm64, pushed, tagged `<version>` and `latest` |
-
-`--mvn` builds the shaded JAR first; without it, `phoxtrot-cli/target` must contain exactly the JAR of the version in
-`pom.xml`. `IMAGE` overrides the image name `phelger/phoxtrot`. Pushing needs a `docker login` first.
+`docker/build.sh [version]` (run from `docker/`) builds the image `phelger/phoxtrot` of a released version for linux/amd64 and
+linux/arm64 and pushes it, tagged `<version>` and `latest`; without the parameter, the version set in the script is used.
+The `Dockerfile` (build argument `VERSION`, required) always downloads `phoxtrot-cli-<version>-shaded.jar` from the GitHub
+release of the tag `phoxtrot-parent-pom-<version>`. A local build is never used, so that no local files end up in the image.
+Pushing needs a `docker login` first. The image contains an AOT cache of JDK 25 (classes loaded and linked ahead of time), created when the image is built
+by a training run (an XSLT transformation of `examples/basic` of the release) - every run starts considerably faster.
 
 ## Implementation-dependent values
 
@@ -314,6 +310,13 @@ implementation of XSLT 3.0, XPath 3.1 and XSD. Its architecture, its test strate
 basis of this project. See [NOTICE](NOTICE).
 
 # News and noteworthy
+
+v0.5.1 - work in progress
+* The Docker image contains an AOT cache of JDK 25, created by a training run when the image is built, so that every run starts considerably faster
+* Fixed the Docker image for a non-root user (`--user`): the folder of the JAR was not accessible
+* The Docker image sets `-Djava.security.egd=file:/dev/urandom`, `-XX:MinRAMPercentage=50 -XX:MaxRAMPercentage=80` (the heap follows a memory limit of the container) and the label `org.opencontainers.image.version`
+* **Security: the Docker image now blocks the 16 compromised eMudhra intermediate CA certificates.**
+* The Docker image is only built from the JAR of the GitHub release (`docker/build.sh <version>`, build argument `VERSION`); the snapshot builds from the local `target/` were removed
 
 v0.5.0 - 2026-11-28
 * New benchmark workload `rounding` (`phoxtrot-xslt-benchmark`) with the rounding stylesheets of the property tests
