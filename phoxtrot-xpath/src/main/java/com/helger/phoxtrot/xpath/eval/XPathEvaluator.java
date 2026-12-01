@@ -68,6 +68,7 @@ import com.helger.phoxtrot.xpath.fn.FunctionCallSite;
 import com.helger.phoxtrot.xpath.fn.FunctionLibrary;
 import com.helger.phoxtrot.xpath.fn.FunctionLibrary.FunctionDef;
 import com.helger.phoxtrot.xpath.fn.IXPathFunction;
+import com.helger.phoxtrot.xpath.fn.MemoPlanHolder;
 import com.helger.phoxtrot.xpath.ops.AtomicCaster;
 import com.helger.phoxtrot.xpath.ops.Atomizer;
 import com.helger.phoxtrot.xpath.value.EAtomicType;
@@ -1766,25 +1767,74 @@ public final class XPathEvaluator
     }
   }
 
+  /**
+   * @return The variables an expression references that are bound by slot (host or expression
+   *         frame), for the tokens of {@link CallMemo}; <code>null</code> for none.
+   */
+  @Nullable
+  private static Map <XdmQName, VariableSlot> _getMemoFrameVariables (@NonNull final ExprCompiler aC,
+                                                                     @NonNull final IExpr aExpr)
+  {
+    Map <XdmQName, VariableSlot> ret = null;
+    for (final XdmQName aName : ExprWalker.getAllVariableReferences (aExpr))
+    {
+      final VariableSlot aSlot = aC.getTokenSlot (aName);
+      if (aSlot != null)
+      {
+        if (ret == null)
+          ret = new HashMap <> ();
+        ret.put (aName, aSlot);
+      }
+    }
+    return ret;
+  }
+
   /** A primary expression followed by predicates (XPath 3.1 section 3.2.1). */
   @Immutable
   private static final class FilterNode extends AbstractCompiledExpr
   {
+    private final IExpr.FilterExpr m_aFilter;
     private final AbstractCompiledExpr m_aPrimary;
     private final AbstractCompiledExpr [] m_aPredicates;
+    // The memo plan per function library state (CallMemo), and what the memo needs without
+    // creating objects per evaluation
+    private final MemoPlanHolder m_aMemoPlan = new MemoPlanHolder ();
+    private final Function <FunctionLibrary, Object> m_aPlanCreator;
+    private final Function <DynamicContext, XdmSequence> m_aDirect;
+    // The variables of the filter bound by slot, for the tokens of the memo; null for none
+    private final Map <XdmQName, VariableSlot> m_aFrameVariables;
 
     FilterNode (@NonNull final ExprCompiler aC, final IExpr.@NonNull FilterExpr aExpr)
     {
       super (aExpr);
+      m_aFilter = aExpr;
       m_aPrimary = aC.compile (aExpr.primary ());
       m_aPredicates = aC.compileAll (aExpr.predicates ());
+      m_aPlanCreator = CallMemo.createPlanCreator (aExpr);
+      m_aDirect = this::_evalDirect;
+      m_aFrameVariables = _getMemoFrameVariables (aC, aExpr);
     }
 
+    /** The filter without the memo: the predicates applied to the primary expression. */
+    @NonNull
+    private XdmSequence _evalDirect (@NonNull final DynamicContext aCtx)
+    {
+      return _applyPredicates (m_aPrimary.evaluate (aCtx), m_aPredicates, aCtx);
+    }
+
+    /**
+     * The filter, memoised by {@link CallMemo} where its value is determined by the variables it
+     * references (and the context item): <code>$all[@name = $last]</code> in a loop is filtered
+     * once while <code>$all</code> and <code>$last</code> keep their bindings.
+     */
     @Override
     @NonNull
     XdmSequence evaluate (@NonNull final DynamicContext aCtx)
     {
-      return _applyPredicates (m_aPrimary.evaluate (aCtx), m_aPredicates, aCtx);
+      final CallMemo.Plan aPlan = CallMemo.getApplicablePlan (m_aMemoPlan, m_aPlanCreator, aCtx);
+      if (aPlan == null)
+        return _evalDirect (aCtx);
+      return CallMemo.evaluate (aPlan, m_aFilter, m_aFrameVariables, aCtx, m_aDirect);
     }
 
     /**
@@ -2089,18 +2139,7 @@ public final class XPathEvaluator
       m_aArgs = aC.compileAll (aCall.args ());
       m_aPlanCreator = CallMemo.createPlanCreator (aCall);
       m_aDirect = this::_evalDirect;
-      Map <XdmQName, VariableSlot> aFrameVariables = null;
-      for (final XdmQName aName : ExprWalker.getAllVariableReferences (aCall))
-      {
-        final VariableSlot aSlot = aC.getTokenSlot (aName);
-        if (aSlot != null)
-        {
-          if (aFrameVariables == null)
-            aFrameVariables = new HashMap <> ();
-          aFrameVariables.put (aName, aSlot);
-        }
-      }
-      m_aFrameVariables = aFrameVariables;
+      m_aFrameVariables = _getMemoFrameVariables (aC, aCall);
     }
 
     /**

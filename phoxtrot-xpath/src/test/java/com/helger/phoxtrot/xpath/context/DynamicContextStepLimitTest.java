@@ -82,8 +82,9 @@ public final class DynamicContextStepLimitTest
   @Test
   public void testLimitIsSharedByDerivedContexts ()
   {
-    // No function call: a built-in call with a focus-free argument would be evaluated once per run (CallMemo)
-    final CompiledXPath aXPath = XPathCompiler.compile ("(1 to 600)[. mod 2 = 0]", new StaticContext ());
+    // No memoised call or filter: a built-in call with a focus-free argument and a filter without position() would be
+    // evaluated once per run (CallMemo)
+    final CompiledXPath aXPath = XPathCompiler.compile ("(1 to 600)[. mod 2 = 0 and position() le 600]", new StaticContext ());
     final DynamicContext aCtx = aXPath.createDynamicContext ();
     aCtx.setMaxSteps (1000);
     assertEquals (300, aXPath.evaluate (aCtx).size ());

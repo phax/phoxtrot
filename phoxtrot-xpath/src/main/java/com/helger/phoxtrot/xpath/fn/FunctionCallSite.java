@@ -68,11 +68,6 @@ public final class FunctionCallSite
   private record Entry (@NonNull FunctionLibrary library, boolean frozen, long stamp, @Nullable FunctionDef def)
   {}
 
-  /** The memo plan of the evaluator for one library state. */
-  @Immutable
-  private record MemoPlanEntry (@NonNull FunctionLibrary library, boolean frozen, long stamp, @NonNull Object plan)
-  {}
-
   /**
    * The literal arguments of a call converted to the parameter types of one
    * function definition, for one setting of the XPath 1.0 compatibility mode.
@@ -133,7 +128,7 @@ public final class FunctionCallSite
   private volatile int m_nLiteral;
   private volatile ConvertedLiterals m_aConvertedLiterals;
   // What the evaluator keeps about memoising the call, opaque to the site
-  private volatile MemoPlanEntry m_aMemoPlan;
+  private final MemoPlanHolder m_aMemoPlan = new MemoPlanHolder ();
 
   /** Create a call site with nothing resolved or cached yet. */
   public FunctionCallSite ()
@@ -144,8 +139,7 @@ public final class FunctionCallSite
    * its value is determined by the context item and its variables), for one
    * library state like the resolution: kept for the same library instance
    * with an unchanged stamp (for a frozen library without reading the stamp),
-   * otherwise created again. The frozen state and the stamp are read before
-   * the creation.
+   * otherwise created again (see {@link MemoPlanHolder}).
    *
    * @param aLib
    *        The function library of the static context of the evaluation.
@@ -156,21 +150,7 @@ public final class FunctionCallSite
   @NonNull
   public Object getMemoPlan (@NonNull final FunctionLibrary aLib, @NonNull final Function <FunctionLibrary, Object> aCreator)
   {
-    final MemoPlanEntry aEntry = m_aMemoPlan;
-    // As for the resolution: a library frozen before the creation cannot change any more
-    if (aEntry != null && aEntry.library () == aLib && aEntry.frozen ())
-      return aEntry.plan ();
-    final boolean bFrozen = aLib.isFrozen ();
-    final long nStamp = aLib.getModificationStamp ();
-    if (aEntry != null && aEntry.library () == aLib && aEntry.stamp () == nStamp)
-    {
-      if (bFrozen)
-        m_aMemoPlan = new MemoPlanEntry (aLib, true, nStamp, aEntry.plan ());
-      return aEntry.plan ();
-    }
-    final Object ret = aCreator.apply (aLib);
-    m_aMemoPlan = new MemoPlanEntry (aLib, bFrozen, nStamp, ret);
-    return ret;
+    return m_aMemoPlan.getPlan (aLib, aCreator);
   }
 
   /**

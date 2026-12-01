@@ -324,7 +324,11 @@ public final class XPathEvaluatorPropertyTest
 
   private static final String [] GENERATE_ID_OPERATORS = { " = ", " != ", " eq ", " ne ", " lt " };
 
-  private static final String [] [] LOOP_INVARIANT_PAIRS = { { "for $x in //* return count($x//a)",
+  private static final String [] [] LOOP_INVARIANT_PAIRS = { { "let $a := //* return for $x in //* return count($a[@x = $x/@y])",
+                                                               "let $a := //* return for $x in //* return count((function ($q) { $q })($a)[@x = $x/@y])" },
+                                                             { "let $a := //@* return for $x in (1, 2) return string-join($a[. = $v] ! string(), ',')",
+                                                               "let $a := //@* return for $x in (1, 2) return string-join((function ($q) { $q })($a)[. = $v] ! string(), ',')" },
+                                                             { "for $x in //* return count($x//a)",
                                                                "for $x in //* return count((function ($q) { $q })($x//a))" },
                                                              { "for $x in //* return string-join($x/@* ! string(.), ',')",
                                                                "for $x in //* return string-join((function ($q) { $q })($x/@* ! string(.)), ',')" },
@@ -718,9 +722,9 @@ public final class XPathEvaluatorPropertyTest
   }
 
   /**
-   * Built-in calls in loops that the run memo keeps return the same values as
-   * the same calls made ineligible for the memo, also with shadowed variables,
-   * nested loops and calls that read the focus.
+   * Built-in calls and filters in loops that the run memo keeps return the
+   * same values as the same calls and filters made ineligible for the memo,
+   * also with shadowed variables, nested loops and calls that read the focus.
    */
   @Test
   public void testLoopInvariantCalls ()

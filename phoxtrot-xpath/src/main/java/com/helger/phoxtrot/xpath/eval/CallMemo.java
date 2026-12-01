@@ -34,28 +34,36 @@ import com.helger.phoxtrot.xpath.context.VariableFrame;
 import com.helger.phoxtrot.xpath.context.VariableSlot;
 import com.helger.phoxtrot.xpath.fn.FunctionLibrary;
 import com.helger.phoxtrot.xpath.fn.FunctionLibrary.FunctionDef;
+import com.helger.phoxtrot.xpath.fn.MemoPlanHolder;
 import com.helger.phoxtrot.xpath.value.XdmSequence;
 
 /**
- * Memoisation of static calls of built-in functions whose value is determined by the context item
- * and the variables they reference (loop-invariant hoisting, evaluated on first use): such a call
- * in a predicate or in the body of a <code>for</code>, <code>some</code> or <code>every</code>
- * expression is computed once and reused while neither the bindings of its variables nor (if it
- * reads the focus) the context item change, e.g. <code>normalize-space($item/a/b)</code> in the
- * predicate of <code>//x[normalize-space(c) = normalize-space($item/a/b)]</code>, or
+ * Memoisation of static calls of built-in functions and of filter expressions whose value is
+ * determined by the context item and the variables they reference (loop-invariant hoisting,
+ * evaluated on first use): such a call or filter in a predicate, in the body of a
+ * <code>for</code>, <code>some</code> or <code>every</code> expression or in an XSLT loop is
+ * computed once and reused while neither the bindings of its variables nor (if it reads the focus)
+ * the context item change, e.g. <code>normalize-space($item/a/b)</code> in the predicate of
+ * <code>//x[normalize-space(c) = normalize-space($item/a/b)]</code>,
  * <code>normalize-space(a/b)</code> in <code>some $p in //c satisfies normalize-space($p) =
- * normalize-space(a/b)</code>.
+ * normalize-space(a/b)</code>, or <code>$all[@name = $last]</code> and
+ * <code>count($all[@name])</code> in the body of an <code>xsl:for-each</code> with
+ * <code>$all</code> and <code>$last</code> bound outside it.
  * <ul>
  * <li>Only calls that {@link ExprWalker#isDeterminedByContextItem(IExpr, java.util.function.Predicate)}
  * accepts, with every static call inside resolving to the implementation of
  * {@link FunctionLibrary#getDefault()}, and with an argument that is more than a literal, a
- * variable or the context item (otherwise the lookup costs as much as the call).</li>
- * <li>A call that does not read the focus is reused for the same bindings of its variables and the
+ * variable or the context item (otherwise the lookup costs as much as the call). The same for a
+ * filter expression with a predicate that is no literal.</li>
+ * <li>Whether a call or filter reads the focus is decided by
+ * {@link ExprWalker#isOuterFocusIndependent(IExpr, java.util.function.Predicate)}: the predicates
+ * of a filter read the focus of its items, not that of the expression.</li>
+ * <li>A call or filter that does not read the focus is reused for the same bindings of its variables and the
  * same static context, wherever it is evaluated. A call that reads the focus only within the
  * innermost loop and with the loop's context item ({@link DynamicContext#getLoopFocus()}), where
  * the focus does not change between iterations; in a predicate inside the loop the focus is
  * another item and nothing is looked up.</li>
- * <li>One value is kept per call expression and run (the last one); an error is not kept, so the
+ * <li>One value is kept per call or filter expression and run (the last one); an error is not kept, so the
  * next evaluation raises it again.</li>
  * </ul>
  *
@@ -112,6 +120,15 @@ final class CallMemo
     return false;
   }
 
+  /** The plan of an expression that is determined by the context item and its variables. */
+  @NonNull
+  private static Plan _createEligiblePlan (@NonNull final IExpr aExpr, @NonNull final FunctionLibrary aLibrary)
+  {
+    final boolean bUsesFocus = !ExprWalker.isOuterFocusIndependent (aExpr, x -> _isBuiltIn (x, aLibrary));
+    final ICommonsSet <XdmQName> aVariables = ExprWalker.getAllVariableReferences (aExpr);
+    return new Plan (true, bUsesFocus, aVariables.toArray (new XdmQName [aVariables.size ()]));
+  }
+
   @NonNull
   private static Plan _createPlan (final IExpr.@NonNull FunctionCallExpr aCall, @NonNull final FunctionLibrary aLibrary)
   {
@@ -120,9 +137,23 @@ final class CallMemo
         aCall.site ().hasPlaceholder (aCall.args ()) ||
         !ExprWalker.isDeterminedByContextItem (aCall, x -> _isBuiltIn (x, aLibrary)))
       return NO_PLAN;
-    final boolean bUsesFocus = !ExprWalker.isFocusIndependent (aCall, x -> _isBuiltIn (x, aLibrary));
-    final ICommonsSet <XdmQName> aVariables = ExprWalker.getAllVariableReferences (aCall);
-    return new Plan (true, bUsesFocus, aVariables.toArray (new XdmQName [aVariables.size ()]));
+    return _createEligiblePlan (aCall, aLibrary);
+  }
+
+  @NonNull
+  private static Plan _createFilterPlan (final IExpr.@NonNull FilterExpr aFilter, @NonNull final FunctionLibrary aLibrary)
+  {
+    // Literal predicates ($x[1]) cost less than the lookup
+    boolean bWork = false;
+    for (final IExpr aPredicate : aFilter.predicates ())
+      if (!(aPredicate instanceof IExpr.LiteralExpr))
+      {
+        bWork = true;
+        break;
+      }
+    if (!bWork || !ExprWalker.isDeterminedByContextItem (aFilter, x -> _isBuiltIn (x, aLibrary)))
+      return NO_PLAN;
+    return _createEligiblePlan (aFilter, aLibrary);
   }
 
   /**
@@ -135,6 +166,37 @@ final class CallMemo
   static Function <FunctionLibrary, Object> createPlanCreator (final IExpr.@NonNull FunctionCallExpr aCall)
   {
     return x -> _createPlan (aCall, x);
+  }
+
+  /**
+   * @param aFilter
+   *        The filter expression.
+   * @return The function that creates the plan of the filter for a function library, to be kept
+   *         with the compiled filter.
+   */
+  @NonNull
+  static Function <FunctionLibrary, Object> createPlanCreator (final IExpr.@NonNull FilterExpr aFilter)
+  {
+    return x -> _createFilterPlan (aFilter, x);
+  }
+
+  /**
+   * @return The plan if it is applicable in this context: eligible, and for a plan that reads the
+   *         focus only at the focus of the innermost loop. Otherwise <code>null</code>.
+   */
+  @Nullable
+  private static Plan _getIfApplicable (@NonNull final Plan aPlan, @NonNull final DynamicContext aCtx)
+  {
+    if (!aPlan.m_bEligible)
+      return null;
+    if (aPlan.m_bUsesFocus)
+    {
+      // Only where the focus stays the same between evaluations: the loop body at its own focus
+      final IXdmItem aItem = aCtx.getContextItem ();
+      if (aItem == null || aItem != aCtx.getLoopFocus ())
+        return null;
+    }
+    return aPlan;
   }
 
   /**
@@ -154,16 +216,26 @@ final class CallMemo
                                  @NonNull final DynamicContext aCtx)
   {
     final Plan aPlan = (Plan) aCall.site ().getMemoPlan (aCtx.getStaticContext ().getFunctionLibrary (), aPlanCreator);
-    if (!aPlan.m_bEligible)
-      return null;
-    if (aPlan.m_bUsesFocus)
-    {
-      // Only where the focus stays the same between evaluations: the loop body at its own focus
-      final IXdmItem aItem = aCtx.getContextItem ();
-      if (aItem == null || aItem != aCtx.getLoopFocus ())
-        return null;
-    }
-    return aPlan;
+    return _getIfApplicable (aPlan, aCtx);
+  }
+
+  /**
+   * @param aHolder
+   *        The plan holder of a filter expression.
+   * @param aPlanCreator
+   *        Creates the plan of the filter for a function library, from
+   *        {@link #createPlanCreator(IExpr.FilterExpr)}; kept by the caller.
+   * @param aCtx
+   *        The dynamic context of its evaluation.
+   * @return The plan if the filter is memoised in this context, else <code>null</code>.
+   */
+  @Nullable
+  static Plan getApplicablePlan (@NonNull final MemoPlanHolder aHolder,
+                                 @NonNull final Function <FunctionLibrary, Object> aPlanCreator,
+                                 @NonNull final DynamicContext aCtx)
+  {
+    final Plan aPlan = (Plan) aHolder.getPlan (aCtx.getStaticContext ().getFunctionLibrary (), aPlanCreator);
+    return _getIfApplicable (aPlan, aCtx);
   }
 
   /**
@@ -194,43 +266,40 @@ final class CallMemo
   }
 
   /**
-   * Evaluate a call with the memo: the kept value if it was computed for the same static context,
-   * variable bindings and (if the call reads the focus) context item, otherwise the evaluation,
+   * Evaluate a call or filter with the memo: the kept value if it was computed for the same static
+   * context, variable bindings and (if it reads the focus) context item, otherwise the evaluation,
    * which is then kept.
    *
    * @param aPlan
-   *        The plan from {@link #getApplicablePlan(IExpr.FunctionCallExpr, Function, DynamicContext)}.
-   * @param aCall
-   *        The call.
+   *        The plan from one of the <code>getApplicablePlan</code> methods.
+   * @param aExpr
+   *        The call or filter expression, the key of the memo (by identity).
    * @param aFrameVariables
-   *        The variables of the call that are bound by slot, <code>null</code> for none.
+   *        The variables of the expression that are bound by slot, <code>null</code> for none.
    * @param aCtx
    *        The dynamic context.
    * @param aEval
-   *        Evaluates the call in the given context; kept by the caller, so
+   *        Evaluates the expression in the given context; kept by the caller, so
    *        that no function object is created per evaluation.
-   * @return The value of the call.
+   * @return The value of the expression.
    */
   @NonNull
   static XdmSequence evaluate (@NonNull final Plan aPlan,
-                               final IExpr.@NonNull FunctionCallExpr aCall,
+                               @NonNull final IExpr aExpr,
                                @Nullable final Map <XdmQName, VariableSlot> aFrameVariables,
                                @NonNull final DynamicContext aCtx,
                                @NonNull final Function <DynamicContext, XdmSequence> aEval)
   {
     final XdmQName [] aVariables = aPlan.m_aVariables;
-    // Optimisation: a call without variables shares one empty token array
-    final Object [] aTokens = aVariables.length == 0 ? NO_TOKENS : new Object [aVariables.length];
-    for (int i = 0; i < aVariables.length; ++i)
-      aTokens[i] = _getToken (aVariables[i], aFrameVariables, aCtx);
     final StaticContext aStatic = aCtx.getStaticContext ();
     final IXdmItem aItem = aPlan.m_bUsesFocus ? aCtx.getContextItem () : null;
     final Map <Object, Object> aMemo = aCtx.getRunMemo ();
-    if (aMemo.get (aCall) instanceof final Entry aEntry && aEntry.staticContext () == aStatic && aEntry.item () == aItem)
+    if (aMemo.get (aExpr) instanceof final Entry aEntry && aEntry.staticContext () == aStatic && aEntry.item () == aItem)
     {
+      // Optimisation: the tokens are compared as they are looked up, so a hit allocates nothing
       boolean bSame = true;
-      for (int i = 0; i < aTokens.length; ++i)
-        if (aEntry.tokens ()[i] != aTokens[i])
+      for (int i = 0; i < aVariables.length; ++i)
+        if (aEntry.tokens ()[i] != _getToken (aVariables[i], aFrameVariables, aCtx))
         {
           bSame = false;
           break;
@@ -238,8 +307,12 @@ final class CallMemo
       if (bSame)
         return aEntry.value ();
     }
+    // Optimisation: an expression without variables shares one empty token array
+    final Object [] aTokens = aVariables.length == 0 ? NO_TOKENS : new Object [aVariables.length];
+    for (int i = 0; i < aVariables.length; ++i)
+      aTokens[i] = _getToken (aVariables[i], aFrameVariables, aCtx);
     final XdmSequence ret = aEval.apply (aCtx);
-    aMemo.put (aCall, new Entry (aStatic, aItem, aTokens, ret));
+    aMemo.put (aExpr, new Entry (aStatic, aItem, aTokens, ret));
     return ret;
   }
 }

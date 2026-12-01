@@ -319,7 +319,8 @@ v0.5.1 - work in progress
 * The Docker image is only built from the JAR of the GitHub release (`docker/build-all.sh <version>`, build argument `VERSION`); the snapshot builds from the local `target/` were removed
 * Renamed the Docker build script `docker/build.sh` to `docker/build-all.sh`
 * Faster predicates that compare an attribute, a child element, the context node or `string()` of one with a value that is the same for every candidate (`$all[@name = substring($param, 2)]`): the value is evaluated once per filter and compared as a string, without the generic comparison per node; `[@a]` and `[a]` test the attributes or children directly.
-* New benchmark workload `filter` (`phoxtrot-xslt-benchmark`) with these predicate filters, modelled on the parameter lookup of SchXslt's `expand.xsl`; they run 3.5 to 10 times faster
+* A filter expression whose value depends only on variables bound outside a loop (`$all[@name = $last]`, `count($all[@name])` in an `xsl:for-each`) is evaluated once while its variables keep their bindings, like the built-in calls before; a call over such a filter no longer counts as reading the focus
+* New benchmark workload `filter` (`phoxtrot-xslt-benchmark`) with these predicate filters, modelled on the parameter lookup of SchXslt's `expand.xsl`; they run 3.5 to 10 times faster, the two that are the same for the whole loop 130 to 400 times
 
 v0.5.0 - 2026-11-28
 * New benchmark workload `rounding` (`phoxtrot-xslt-benchmark`) with the rounding stylesheets of the property tests

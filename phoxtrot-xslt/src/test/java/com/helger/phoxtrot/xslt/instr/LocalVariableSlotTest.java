@@ -143,6 +143,25 @@ public final class LocalVariableSlotTest
   }
 
   @Test
+  public void testMemoisedFilterWithFrameVariablesInLoop ()
+  {
+    // A filter whose value is kept per variable binding: $all and $last keep their bindings in the
+    // loop, $s gets a new one in every iteration, and current() is no built-in function, so the
+    // last filter is not kept at all
+    assertEquals ("c 3 a b|c 3 b c|c 3 c a|",
+                  text ("<xsl:template match='/'>" +
+                        "<xsl:variable name='all' select='/r/p'/>" +
+                        "<xsl:variable name='last' select='\"c\"'/>" +
+                        "<xsl:for-each select='/r/p'>" +
+                        "<xsl:variable name='s' select='string(@n)'/>" +
+                        "<xsl:value-of select='$all[@n = $last]/@n, count($all[@n]), $all[@n = $s]/@n, " +
+                        "$all[@n = current()/@m]/@n'/>|" +
+                        "</xsl:for-each>" +
+                        TE,
+                        "<r><p n='a' m='b'/><p n='b' m='c'/><p n='c' m='a'/></r>"));
+  }
+
+  @Test
   public void testRecursiveTemplateAndFunctionParameters ()
   {
     assertEquals ("3 2 1 0|120",

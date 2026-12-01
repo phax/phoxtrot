@@ -1859,7 +1859,7 @@ faster (0.3 to 0.65 of Saxon's time).
 
 ### S57 - Predicate filters over a node list: cost per node and invariant parts evaluated per node
 
-Status: items 1 and 2 done (2026-12-01), item 3 open. The name predicates became candidate predicates
+Status: done (2026-12-01), items 1 to 3. The name predicates became candidate predicates
 (`XPathEvaluator._isCandidatePredicateTrue`): an `and` of `=`/`eq` comparisons of `@a`, a child `a` (`=` only), `.`,
 `string(@a)`, `string()`/`string(.)` or a name accessor with a candidate-invariant value. The value is evaluated once
 per filter (when the first candidate reaches it, so an empty sequence raises nothing), atomised once (a temporary tree
@@ -1867,8 +1867,14 @@ too) and compared as strings with the string value of the untyped node. Typed no
 xs:string/xs:untypedAtomic still take the generic comparison. `[@a]` and `[a]` test the attributes or children
 directly. New benchmark group `filter` (`PredicateFilterWorkload`, the cases E to J below), JDK 21, ms per run,
 before/after: E `attr-var` 277/67, F `attr-substring` 519/66, G `attr-substring-tree` 588/67, I `string-attr-var`
-286/55, H `attr-literal` 614/65, J `count-attr` 194/55. E and F are now within the Saxon figures below; H and J
-remain about 30 to 50 times Saxon's, which only item 3 (evaluating the whole filter once per loop) would change.
+286/55, H `attr-literal` 614/65, J `count-attr` 194/55. E and F are now within the Saxon figures below.
+Item 3: `CallMemo` also keeps filter expressions (`FilterNode`, plan in a `MemoPlanHolder` per function library state
+as for calls, extracted from `FunctionCallSite`), and whether a call or filter reads the focus is now decided by
+`ExprWalker.isOuterFocusIndependent`, which lets predicates read the focus of the filtered items (and of the steps
+after a start expression) as far as `isDeterminedByContextItem` accepts them. On a hit the tokens are compared as they
+are looked up, without an array. H 65 -> 1.6 ms, J 55 -> 1.5 ms (Saxon 2 and 1); E to I unchanged (a miss per
+iteration costs nothing measurable). `DynamicContextStepLimitTest` adds `position()` to its filter, which would
+otherwise be kept.
 
 Timed per step (SchXslt 1.10.1, best of three warm runs): `include` 5 ms, `compile-for-svrl` 4 ms and the compilation
 of the created XSLT 18 ms (Saxon 44 ms) are fast. All of the difference is in `xslt/1.0/expand.xsl`: 8,047 ms against

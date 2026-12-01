@@ -78,7 +78,22 @@ public final class CallMemoTest
                                               { "for $n in /r/l return number($n/text())",
                                                 "for $n in /r/l return number($n/text()[position() ge 1])" },
                                               { "for $n in /r/l return xs:integer(normalize-space($n/text()))",
-                                                "for $n in /r/l return xs:integer(normalize-space($n/text()[position() ge 1]))" } };
+                                                "for $n in /r/l return xs:integer(normalize-space($n/text()[position() ge 1]))" },
+                                              // Filters: [position() ge 1] makes the filter ineligible
+                                              { "let $all := /r/l return for $n in /r/l return count($all[normalize-space(@p) = $n/@id])",
+                                                "let $all := /r/l return for $n in /r/l return count($all[normalize-space(@p) = $n/@id][position() ge 1])" },
+                                              { "let $all := /r/l return for $n in /r/l return string-join($all[@p = '3']/@id, ',')",
+                                                "let $all := /r/l return for $n in /r/l return string-join($all[@p = '3'][position() ge 1]/@id, ',')" },
+                                              { "for $all in (/r/l, /r) return count($all[@id])",
+                                                "for $all in (/r/l, /r) return count($all[@id][position() ge 1])" },
+                                              { "let $all := /r/l return for $i in 1 to 3 return count($all[let $x := string-length(.) return $x = $i])",
+                                                "let $all := /r/l return for $i in 1 to 3 return count($all[let $x := string-length(.) return $x = $i][position() ge 1])" },
+                                              { "for $n in /r/l return count((/r/l)[@p = '3'])",
+                                                "for $n in /r/l return count((/r/l)[@p = '3'][position() ge 1])" },
+                                              { "/r/l ! count((../l)[@p = current-dateTime()!'3'])",
+                                                "/r/l ! count((../l)[@p = current-dateTime()!'3'][position() ge 1])" },
+                                              { "let $all := /r/l return for $n in 1 to 2 return $all[xs:integer(.) = 4]/@id/string()",
+                                                "let $all := /r/l return for $n in 1 to 2 return $all[xs:integer(.) = 4][position() ge 1]/@id/string()" } };
 
   private static final IXdmNode DOC_NODE;
 
@@ -151,6 +166,43 @@ public final class CallMemoTest
       for (final Object aKey : aOtherCtx.getRunMemo ().keySet ())
         assertFalse (sExpr, aKey instanceof final IExpr.FunctionCallExpr aCall && !"count".equals (aCall.name ().localName ()));
     }
+  }
+
+  /**
+   * A filter over a variable bound outside the loop is kept once for the loop; one with
+   * <code>position()</code> or only literal predicates is not kept, and a call of
+   * <code>count</code> over such a filter does not read the focus of the loop.
+   */
+  @Test
+  public void testFilterMemoUsed ()
+  {
+    final String [] [] aCases = { { "let $all := /r/l return for $n in 1 to 3 return count($all[@p = '3'])", "true" },
+                                  { "let $all := /r/l return for $n in 1 to 3 return string-join($all[@p = '3']/@id, ',')", "true" },
+                                  { "let $all := /r/l return for $n in 1 to 3 return count($all[position() = 1 and @p = '3'])", "false" },
+                                  { "let $all := /r/l return for $n in 1 to 3 return count($all[1])", "false" } };
+    for (final String [] aCase : aCases)
+    {
+      final CompiledXPath aCompiled = XPathCompiler.compile (aCase[0], new StaticContext ());
+      final DynamicContext aCtx = aCompiled.createDynamicContext ().withFocus (DOC_NODE, 1, 1);
+      aCompiled.evaluate (aCtx);
+      boolean bFilterKept = false;
+      for (final Object aKey : aCtx.getRunMemo ().keySet ())
+        if (aKey instanceof IExpr.FilterExpr)
+          bFilterKept = true;
+      assertEquals (aCase[0], Boolean.valueOf (aCase[1]), Boolean.valueOf (bFilterKept));
+    }
+    // The count call over the filter reads no focus of its own (the predicate reads that of the
+    // filtered items): kept in a simple map too, which is no loop of the memo
+    final String sCount = "let $all := /r/l return /r/l ! count($all[@p = '3'])";
+    final CompiledXPath aCount = XPathCompiler.compile (sCount, new StaticContext ());
+    final DynamicContext aCountCtx = aCount.createDynamicContext ().withFocus (DOC_NODE, 1, 1);
+    assertEquals ("2 2 2 2 2", _evalOrError (sCount));
+    aCount.evaluate (aCountCtx);
+    boolean bCountKept = false;
+    for (final Object aKey : aCountCtx.getRunMemo ().keySet ())
+      if (aKey instanceof final IExpr.FunctionCallExpr aCall && "count".equals (aCall.name ().localName ()))
+        bCountKept = true;
+    assertTrue (bCountKept);
   }
 
   @Test

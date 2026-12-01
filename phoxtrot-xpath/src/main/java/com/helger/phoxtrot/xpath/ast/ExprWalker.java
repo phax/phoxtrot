@@ -474,28 +474,18 @@ public final class ExprWalker
   }
 
   /**
-   * Is the value of an expression the same whatever the focus is, and the same
-   * on every evaluation within one run? This fails closed: it is
-   * <code>true</code> only if the tree contains no context item expression, no
-   * unary lookup, no path other than one hanging off a start expression through
-   * axis steps without predicates (<code>$x/a/@b</code>), no function item
-   * (inline function, named function reference, dynamic call, argument
-   * placeholder), and only static calls of the built-in functions of
-   * {@link #_isFocusFreeFunction(XdmQName, int)} that the caller also accepts.
-   * Variables are fine, whether bound outside or inside the expression. An
-   * expression inside a nested predicate is held to the same rules, so a nested
-   * <code>$s[. gt 1]</code> makes the whole expression not focus-free.
+   * The walk of {@link #isFocusIndependent(IExpr, Predicate)} and
+   * {@link #isOuterFocusIndependent(IExpr, Predicate)}.
    *
-   * @param aExpr
-   *        The expression, e.g. a predicate.
-   * @param aCallFilter
-   *        Tests each static function call that passes the name check, e.g.
-   *        that it resolves to the built-in implementation.
-   * @return <code>true</code> if the expression is provably focus-free and
-   *         deterministic within a run.
+   * @param bInnerFocus
+   *        <code>true</code> to accept the predicates of filter expressions and
+   *        the predicates and postfix expressions of the steps of a path with a
+   *        start expression if {@link #isDeterminedByContextItem(IExpr, Predicate)}
+   *        accepts them.
    */
-  public static boolean isFocusIndependent (@NonNull final IExpr aExpr,
-                                            @NonNull final Predicate <IExpr.FunctionCallExpr> aCallFilter)
+  private static boolean _isFocusIndependent (@NonNull final IExpr aExpr,
+                                              @NonNull final Predicate <IExpr.FunctionCallExpr> aCallFilter,
+                                              final boolean bInnerFocus)
   {
     final ArrayDeque <IExpr> aStack = new ArrayDeque <> ();
     aStack.push (aExpr);
@@ -535,9 +525,32 @@ public final class ExprWalker
           if (e.start () == null || e.absolute ())
             return false;
           for (final IExpr.StepExpr aStep : e.steps ())
-            if (aStep.postfix () != null || !aStep.predicates ().isEmpty ())
-              return false;
+            if (bInnerFocus)
+            {
+              // The steps have the focus of the nodes of the start expression
+              if (aStep.postfix () != null && !isDeterminedByContextItem (aStep.postfix (), aCallFilter))
+                return false;
+              for (final IExpr aPredicate : aStep.predicates ())
+                if (!isDeterminedByContextItem (aPredicate, aCallFilter))
+                  return false;
+            }
+            else
+              if (aStep.postfix () != null || !aStep.predicates ().isEmpty ())
+                return false;
           aStack.push (e.start ());
+        }
+        case final IExpr.FilterExpr e ->
+        {
+          if (bInnerFocus)
+          {
+            // The predicates have the focus of the items of the primary expression
+            for (final IExpr aPredicate : e.predicates ())
+              if (!isDeterminedByContextItem (aPredicate, aCallFilter))
+                return false;
+            aStack.push (e.primary ());
+          }
+          else
+            _pushChildren (e, aStack);
         }
         case final IExpr.LookupExpr e ->
         {
@@ -549,6 +562,62 @@ public final class ExprWalker
       }
     }
     return true;
+  }
+
+  /**
+   * Is the value of an expression the same whatever the focus is, and the same
+   * on every evaluation within one run? This fails closed: it is
+   * <code>true</code> only if the tree contains no context item expression, no
+   * unary lookup, no path other than one hanging off a start expression through
+   * axis steps without predicates (<code>$x/a/@b</code>), no function item
+   * (inline function, named function reference, dynamic call, argument
+   * placeholder), and only static calls of the built-in functions of
+   * {@link #_isFocusFreeFunction(XdmQName, int)} that the caller also accepts.
+   * Variables are fine, whether bound outside or inside the expression. An
+   * expression inside a nested predicate is held to the same rules, so a nested
+   * <code>$s[. gt 1]</code> makes the whole expression not focus-free.
+   *
+   * @param aExpr
+   *        The expression, e.g. a predicate.
+   * @param aCallFilter
+   *        Tests each static function call that passes the name check, e.g.
+   *        that it resolves to the built-in implementation.
+   * @return <code>true</code> if the expression is provably focus-free and
+   *         deterministic within a run.
+   */
+  public static boolean isFocusIndependent (@NonNull final IExpr aExpr,
+                                            @NonNull final Predicate <IExpr.FunctionCallExpr> aCallFilter)
+  {
+    return _isFocusIndependent (aExpr, aCallFilter, false);
+  }
+
+  /**
+   * Is the value of an expression the same whatever the focus of the
+   * expression is, and the same on every evaluation within one run with the
+   * same variable bindings? Like {@link #isFocusIndependent(IExpr, Predicate)},
+   * but the predicates of a filter expression and the predicates and postfix
+   * expressions of the steps of a path with a start expression may read their
+   * own focus, an item of the primary or start expression, as far as
+   * {@link #isDeterminedByContextItem(IExpr, Predicate)} accepts them (so not
+   * <code>fn:position</code> and <code>fn:last</code>):
+   * <code>$all[@name = $s]</code>, <code>count($all[@name])</code> and
+   * <code>$doc/a/b[c = $s]</code> are accepted, <code>$all[position() = 1]</code>,
+   * <code>$all[@name = current()/@name]</code> (the XSLT <code>current()</code>
+   * is no built-in function) and <code>@name[. = $s]</code> are not. This fails
+   * closed in the same way.
+   *
+   * @param aExpr
+   *        The expression.
+   * @param aCallFilter
+   *        Tests each static function call that passes the name check, e.g.
+   *        that it resolves to the built-in implementation.
+   * @return <code>true</code> if the value of the expression is provably
+   *         independent of its focus and deterministic within a run.
+   */
+  public static boolean isOuterFocusIndependent (@NonNull final IExpr aExpr,
+                                                 @NonNull final Predicate <IExpr.FunctionCallExpr> aCallFilter)
+  {
+    return _isFocusIndependent (aExpr, aCallFilter, true);
   }
 
   /**
