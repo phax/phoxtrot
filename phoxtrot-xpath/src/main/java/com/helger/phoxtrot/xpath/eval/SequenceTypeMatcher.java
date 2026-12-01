@@ -362,6 +362,11 @@ public final class SequenceTypeMatcher
     final ItemType aItemType = aType.itemType ();
     if (aItemType.kind () == ItemType.Kind.ITEM)
       return true;
+    // Optimisation: the items of the sequence (or of the sequence it is a subsequence of) were
+    // already found to match an equal item type, as in a recursion over $seq[position() > 1]
+    final Object aMark = aSeq.getItemTypeMark ();
+    if (aMark != null && aItemType.equals (aMark))
+      return true;
     // Optimisation for the most frequent value, one item (an argument or a typed variable): no loop
     if (aSeq.isSingleton ())
       return matchesItem (aSeq.getFirst (), aItemType);
@@ -1082,6 +1087,25 @@ public final class SequenceTypeMatcher
   }
 
   /**
+   * @return <code>true</code> if a sequence that matches the item type may keep it as its item type
+   *         mark ({@link XdmSequence#getWithItemTypeMark(Object)}): a node kind test whose match
+   *         depends only on the kind and name of the node, not on a type annotation or a schema
+   *         declaration.
+   */
+  private static boolean _isMarkable (@NonNull final ItemType aItemType)
+  {
+    if (aItemType.kind () != ItemType.Kind.NODE || aItemType.schemaType () != null)
+      return false;
+    final NodeTest aTest = aItemType.nodeTest ();
+    return aTest != null &&
+           aTest.typeName () == null &&
+           aTest.inner () == null &&
+           aTest.elementDeclaration () == null &&
+           aTest.attributeDeclaration () == null &&
+           aTest.typeDefinition () == null;
+  }
+
+  /**
    * The function conversion rules without the XPath 1.0 compatibility
    * conversions: the atomic conversions for an atomic item type, function
    * coercion for a function item type, and a plain match check for every
@@ -1107,7 +1131,7 @@ public final class SequenceTypeMatcher
         if (!matches (aSeq, aType))
           throw XPathException.of (sErrorCode,
                                    "Required type is " + getAsString (aType) + ", but supplied was " + _describe (aSeq));
-        return aSeq;
+        return _isMarkable (aType.itemType ()) ? aSeq.getWithItemTypeMark (aType.itemType ()) : aSeq;
     }
   }
 

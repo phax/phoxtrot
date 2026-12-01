@@ -611,4 +611,37 @@ public final class AtomicComparatorTest
     aCur2.appendChild (IXdmNode.createText ("y"));
     assertFalse (_deq (_seq (aRoot1), _seq (aRoot2)));
   }
+
+  @Test
+  public void testIntegerOrderAcrossRepresentations ()
+  {
+    // The int and long fast paths and BigInteger.compareTo must agree at their limits, with
+    // either sign and with one operand on each side of a limit
+    final BigInteger [] aValues = { BigInteger.ZERO,
+                                    BigInteger.ONE,
+                                    BigInteger.ONE.negate (),
+                                    BigInteger.valueOf (Integer.MAX_VALUE),
+                                    BigInteger.valueOf (Integer.MAX_VALUE).add (BigInteger.ONE),
+                                    BigInteger.valueOf (Integer.MIN_VALUE),
+                                    BigInteger.valueOf (Integer.MIN_VALUE).subtract (BigInteger.ONE),
+                                    BigInteger.valueOf (Long.MAX_VALUE),
+                                    BigInteger.valueOf (Long.MAX_VALUE).add (BigInteger.ONE),
+                                    BigInteger.valueOf (Long.MIN_VALUE),
+                                    BigInteger.valueOf (Long.MIN_VALUE).subtract (BigInteger.ONE),
+                                    BigInteger.TEN.pow (40),
+                                    BigInteger.TEN.pow (40).negate () };
+    for (final BigInteger aLeft : aValues)
+      for (final BigInteger aRight : aValues)
+      {
+        final int nExpected = Integer.signum (aLeft.compareTo (aRight));
+        final int nActual = AtomicComparator.compareForOrder (XdmAtomic.integer (aLeft), XdmAtomic.integer (aRight), null, CTX);
+        assertEquals (aLeft + " vs " + aRight, nExpected, nActual);
+        assertEquals (nExpected < 0,
+                      AtomicComparator.valueCompare (EComparisonOp.VALUE_LT,
+                                                     XdmAtomic.integer (aLeft),
+                                                     XdmAtomic.integer (aRight),
+                                                     null,
+                                                     CTX));
+      }
+  }
 }

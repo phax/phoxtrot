@@ -302,6 +302,33 @@ public final class XPathEvaluatorPropertyTest
   private static final String [] STRING_CANDIDATES = { "//node()", "//*", "//@*", "(//*, //@*)", "(//*, 1)" };
 
   /**
+   * Comparisons of <code>position()</code> with a value that is the same for every candidate
+   * (position predicates, see <code>XPathEvaluator._getPositionRange</code>); <code>{B}</code> is
+   * one of {@link #POSITION_BOUNDS}.
+   */
+  private static final String [] POSITION_PREDICATES = { "position() > {B}",
+                                                         "position() <= {B}",
+                                                         "position() ge {B}",
+                                                         "position() lt {B}",
+                                                         "{B} < position()",
+                                                         "{B} ge position()",
+                                                         "position() = {B} to 3",
+                                                         "position() = 2 to {B}" };
+
+  /** The other operands of {@link #POSITION_PREDICATES}, with $v of {@link #VALUES}. */
+  private static final String [] POSITION_BOUNDS = { "1", "0", "2.5", "$v", "count(//*) idiv 2", "(1, $v)", "()", "'1'" };
+
+  /** The sequences the position predicates select from: filters and steps, in forward and reverse axis order. */
+  private static final String [] POSITION_CANDIDATES = { "(//node())[#]",
+                                                         "(//*, //@*)[#]",
+                                                         "//*/node()[#]",
+                                                         "//*/preceding-sibling::node()[#]",
+                                                         "//*/ancestor::*[#]",
+                                                         "(1 to 9)[#]",
+                                                         "//*[#][1]",
+                                                         "exists(//*[#])" };
+
+  /**
    * Expressions with built-in calls in loops that the run memo keeps
    * (<code>CallMemo</code>), each with a reference whose arguments are passed
    * through an inline function, which makes the calls ineligible.
@@ -690,6 +717,35 @@ public final class XPathEvaluatorPropertyTest
                                                                  aDoc,
                                                                  aV,
                                                                  aW);
+                                   });
+  }
+
+  /**
+   * A position predicate, which keeps a range of positions without a focus per candidate, gives the
+   * same results and errors as the same predicate in a form that takes the generic evaluation.
+   */
+  @Test
+  public void testPositionPredicates ()
+  {
+    new PropertyChecker ().setTries (300)
+                          .forAll (XPathPropertyTestHelper.DOCUMENTS,
+                                   Generators.lists (Generators.ints (0, 100), 3, 3),
+                                   VALUES,
+                                   (sXml, aChoice, aV) -> {
+                                     final IXdmNode aDoc = XPathPropertyTestHelper.parse (sXml);
+                                     final String sCandidates = POSITION_CANDIDATES[aChoice.get (0).intValue () %
+                                                                                    POSITION_CANDIDATES.length];
+                                     final String sPred = POSITION_PREDICATES[aChoice.get (1).intValue () %
+                                                                              POSITION_PREDICATES.length].replace ("{B}",
+                                                                                                                   POSITION_BOUNDS[aChoice.get (2)
+                                                                                                                                          .intValue () %
+                                                                                                                                   POSITION_BOUNDS.length]);
+                                     // The reference has another shape, so it takes the generic evaluation
+                                     m_aHelper.assertEquivalent (sCandidates.replace ("#", sPred),
+                                                                 sCandidates.replace ("#", "if (true()) then (" + sPred + ") else ()"),
+                                                                 aDoc,
+                                                                 aV,
+                                                                 XdmSequence.EMPTY);
                                    });
   }
 

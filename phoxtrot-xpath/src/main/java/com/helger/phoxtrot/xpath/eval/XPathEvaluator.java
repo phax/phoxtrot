@@ -764,6 +764,145 @@ public final class XPathEvaluator
   }
 
   /**
+   * The positions a position predicate (see
+   * {@link #_getPositionRange(AbstractCompiledExpr, XdmSequence, DynamicContext)}) keeps: 1-based,
+   * inclusive, within the sequence; empty if <code>nFirst &gt; nLast</code>.
+   */
+  @Immutable
+  private record PositionRange (int nFirst, int nLast)
+  {}
+
+  /**
+   * @return The call if an expression is a static call of <code>fn:position</code> without
+   *         arguments, otherwise <code>null</code>. Whether it resolves to the built-in
+   *         implementation is decided at run time.
+   */
+  private static IExpr.@Nullable FunctionCallExpr _getPositionCall (@NonNull final IExpr aExpr)
+  {
+    if (aExpr instanceof final IExpr.FunctionCallExpr aCall &&
+        aCall.args ().isEmpty () &&
+        "position".equals (aCall.name ().localName ()) &&
+        XdmConstants.NS_FN.equals (aCall.name ().namespaceUri ()))
+      return aCall;
+    return null;
+  }
+
+  /**
+   * @return <code>true</code> for the ordering comparisons, whose result for an integer compared
+   *         with fixed numeric values only changes once while the integer grows.
+   */
+  private static boolean _isOrderingOp (@NonNull final EComparisonOp eOp)
+  {
+    return switch (eOp)
+    {
+      case GENERAL_LT, GENERAL_LE, GENERAL_GT, GENERAL_GE, VALUE_LT, VALUE_LE, VALUE_GT, VALUE_GE -> true;
+      default -> false;
+    };
+  }
+
+  /**
+   * Compare one context position with the atomised other operand of a position predicate exactly
+   * as the comparison is written (operand order and operator).
+   */
+  private static boolean _isPositionComparisonTrue (@NonNull final EComparisonOp eOp,
+                                                    final boolean bPositionLeft,
+                                                    @NonNull final XdmSequence aBoundAtoms,
+                                                    final int nPosition,
+                                                    @NonNull final DynamicContext aCtx)
+  {
+    final XdmSequence aPosition = XdmSequence.of (XdmAtomic.integer (nPosition));
+    return _ebv (bPositionLeft ? XPathOperators.compare (eOp, aPosition, aBoundAtoms, aCtx)
+                               : XPathOperators.compare (eOp, aBoundAtoms, aPosition, aCtx));
+  }
+
+  /**
+   * A position predicate compares the built-in <code>fn:position()</code> with an operand whose
+   * value is the same for every item (see
+   * {@link ExprWalker#isFocusIndependent(IExpr, java.util.function.Predicate)}):
+   * <code>[position() &gt; $n]</code>, <code>[position() le 3]</code>, <code>[2 &lt;
+   * position()]</code> with numeric values, and <code>[position() = $a to $b]</code> (not in XPath
+   * 1.0 compatibility mode). The operand is evaluated once, with the focus of the first item, and
+   * the positions it keeps form one range, so the predicate keeps a subsequence without a focus
+   * per item:
+   * <ul>
+   * <li>an ordering comparison of an integer with numeric values changes its result at most once
+   * while the integer grows (numeric promotion is monotone, NaN never compares true; a general
+   * comparison is true if one value compares true), so the first and last positions decide whether
+   * it keeps all, none, a prefix or a suffix, and a binary search with the comparison as written
+   * finds the bound;</li>
+   * <li><code>position() = $a to $b</code> keeps the positions from <code>$a</code> to
+   * <code>$b</code>, as the comparison with a range does without materialising it.</li>
+   * </ul>
+   * The errors of the operand are raised at the first item, as by the generic evaluation, and a
+   * comparison of an integer with numeric values raises none.
+   *
+   * @return The positions kept, or <code>null</code> if the predicate is no position predicate or
+   *         its operand is not of the values above (another type, several values for a value
+   *         comparison); the caller then evaluates it per item.
+   */
+  @Nullable
+  private static PositionRange _getPositionRange (@NonNull final AbstractCompiledExpr aPredicate,
+                                                  @NonNull final XdmSequence aSeq,
+                                                  @NonNull final DynamicContext aCtx)
+  {
+    if (!(aPredicate instanceof final ComparisonNode aComparison) || aComparison.m_aPositionBound == null)
+      return null;
+    final EComparisonOp eOp = aComparison.m_eOp;
+    final AbstractCompiledExpr aBound = aComparison.m_aPositionBound;
+    final boolean bRange = eOp == EComparisonOp.GENERAL_EQ &&
+                           aBound instanceof RangeNode &&
+                           !aCtx.getStaticContext ().isXPath10Compatibility ();
+    // A range compared by ordering would be materialised: leave it to the generic evaluation
+    if (!bRange && (!_isOrderingOp (eOp) || aBound instanceof RangeNode))
+      return null;
+    if (!_isDefaultImplementation (aComparison.m_aPositionCall, aCtx) ||
+        !ExprWalker.isFocusIndependent (aBound.getExpression (), aCall -> _isDefaultImplementation (aCall, aCtx)))
+      return null;
+    final int nSize = aSeq.size ();
+    aCtx.checkInterrupt ();
+    final DynamicContext aFocus = aCtx.withFocus (aSeq.get (0), 1, nSize);
+    if (bRange)
+    {
+      final RangeNode aRange = (RangeNode) aBound;
+      final BigInteger aFrom = _getRangeOperand (aRange.m_aFrom.evaluate (aFocus), aFocus);
+      final BigInteger aTo = _getRangeOperand (aRange.m_aTo.evaluate (aFocus), aFocus);
+      if (aFrom == null || aTo == null)
+        return new PositionRange (1, 0);
+      // Clamp to the positions of the sequence, at any magnitude of the operands
+      final int nFirst = aFrom.compareTo (BigInteger.ONE) < 0 ? 1
+                                                              : aFrom.compareTo (BigInteger.valueOf (nSize)) > 0 ? nSize + 1
+                                                                                                                  : aFrom.intValue ();
+      final int nLast = aTo.compareTo (BigInteger.valueOf (nSize)) > 0 ? nSize
+                                                                       : aTo.compareTo (BigInteger.ZERO) < 0 ? 0 : aTo.intValue ();
+      return new PositionRange (nFirst, nLast);
+    }
+    final XdmSequence aAtoms = XPathOperators.atomize (aBound.evaluate (aFocus));
+    // Several values are an error of a value comparison: the generic evaluation raises it
+    if (eOp.isValue () && aAtoms.size () > 1)
+      return null;
+    for (final IXdmItem aAtom : aAtoms)
+      if (!((XdmAtomic) aAtom).isNumeric ())
+        return null;
+    final boolean bPositionLeft = aComparison.m_bPositionLeft;
+    final boolean bFirst = _isPositionComparisonTrue (eOp, bPositionLeft, aAtoms, 1, aCtx);
+    final boolean bLast = nSize == 1 ? bFirst : _isPositionComparisonTrue (eOp, bPositionLeft, aAtoms, nSize, aCtx);
+    if (bFirst == bLast)
+      return bFirst ? new PositionRange (1, nSize) : new PositionRange (1, 0);
+    // The result changes once between 1 and nSize: find the last position with the result of 1
+    int nLow = 1;
+    int nHigh = nSize;
+    while (nHigh - nLow > 1)
+    {
+      final int nMid = (nLow + nHigh) >>> 1;
+      if (_isPositionComparisonTrue (eOp, bPositionLeft, aAtoms, nMid, aCtx) == bFirst)
+        nLow = nMid;
+      else
+        nHigh = nMid;
+    }
+    return bFirst ? new PositionRange (1, nLow) : new PositionRange (nHigh, nSize);
+  }
+
+  /**
    * Find the first item of a sequence (in its current order) for which a predicate is true, with
    * the context positions and size of the whole sequence.
    *
@@ -782,6 +921,16 @@ public final class XPathEvaluator
     {
       final int nPos = _getSelectedPosition (aLiteral);
       return nPos > nFrom && nPos <= nSize ? nPos - 1 : -1;
+    }
+    if (nFrom < nSize)
+    {
+      final PositionRange aRange = _getPositionRange (aPredicate, aSeq, aCtx);
+      if (aRange != null)
+      {
+        // Optimisation: a position predicate keeps a range of positions, decided without a focus per item
+        final int nIndex = Math.max (aRange.nFirst () - 1, nFrom);
+        return nIndex < aRange.nLast () ? nIndex : -1;
+      }
     }
     if (nSize - nFrom >= 2 && _isFocusIndependentPredicate (aPredicate, aCtx))
     {
@@ -841,6 +990,13 @@ public final class XPathEvaluator
       // A numeric literal selects one position without evaluating per item
       final int nPos = _getSelectedPosition (aLiteral);
       return nPos >= 1 && nPos <= nSize ? XdmSequence.of (aSeq.get (nPos - 1)) : XdmSequence.EMPTY;
+    }
+    final PositionRange aRange = _getPositionRange (aPredicate, aSeq, aCtx);
+    if (aRange != null)
+    {
+      // Optimisation: a position predicate (such as [position() > 1]) keeps a subsequence, decided
+      // without a focus per item
+      return aSeq.subSequence (aRange.nFirst () - 1, Math.max (aRange.nLast (), aRange.nFirst () - 1));
     }
     if (nSize >= 2 && _isFocusIndependentPredicate (aPredicate, aCtx))
     {
@@ -2657,6 +2813,11 @@ public final class XPathEvaluator
     // Both operands as fn:generate-id calls for an (in)equality, otherwise null
     private final FunctionCallNode m_aLeftGenerateId;
     private final FunctionCallNode m_aRightGenerateId;
+    // For a position predicate: the fn:position() call, the other operand and whether the call is
+    // the left operand; otherwise null
+    private final IExpr.FunctionCallExpr m_aPositionCall;
+    private final AbstractCompiledExpr m_aPositionBound;
+    private final boolean m_bPositionLeft;
 
     ComparisonNode (@NonNull final ExprCompiler aC, final IExpr.@NonNull ComparisonExpr aExpr)
     {
@@ -2664,6 +2825,12 @@ public final class XPathEvaluator
       m_eOp = aExpr.op ();
       m_aLeft = aC.compile (aExpr.left ());
       m_aRight = aC.compile (aExpr.right ());
+      final IExpr.FunctionCallExpr aLeftPosition = m_eOp.isNode () ? null : _getPositionCall (aExpr.left ());
+      final IExpr.FunctionCallExpr aRightPosition = m_eOp.isNode () || aLeftPosition != null ? null
+                                                                                             : _getPositionCall (aExpr.right ());
+      m_aPositionCall = aLeftPosition != null ? aLeftPosition : aRightPosition;
+      m_aPositionBound = aLeftPosition != null ? m_aRight : aRightPosition != null ? m_aLeft : null;
+      m_bPositionLeft = aLeftPosition != null;
       final boolean bEquality = m_eOp == EComparisonOp.GENERAL_EQ ||
                                 m_eOp == EComparisonOp.GENERAL_NE ||
                                 m_eOp == EComparisonOp.VALUE_EQ ||

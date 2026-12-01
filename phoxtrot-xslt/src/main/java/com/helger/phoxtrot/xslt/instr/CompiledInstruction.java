@@ -51,6 +51,16 @@ public final class CompiledInstruction extends AbstractInstruction
     m_aBody = aBody;
   }
 
+  /**
+   * @return The behaviour of this instruction, as passed to the constructor. Never
+   *         <code>null</code>.
+   */
+  @NonNull
+  public IInstructionBody getBody ()
+  {
+    return m_aBody;
+  }
+
   public void execute (@NonNull final XsltContext aCtx, @NonNull final IXsltOutput aOut)
   {
     m_aBody.execute (aCtx, aOut);

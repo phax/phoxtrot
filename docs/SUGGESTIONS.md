@@ -1929,3 +1929,87 @@ Tests: the timings of E to J as regression benchmarks (E and F within a factor o
 with a focus-independent operand that raises an error only if evaluated (must not raise for an empty sequence, as
 now); ph-schematron `BenchmarkSaxonVsPhoxtrot -p scenario=biicore-t01` and
 `SVRLPhoxtrotVsSaxonComparisonTest` (no SVRL difference).
+
+### S58 - `$seq[position() > 1]` in a recursion and integer comparisons via `BigInteger`
+
+Status: done (2026-12-01), items 1 to 3. Item 1: position predicates (`XPathEvaluator._getPositionRange`): an
+ordering comparison of the built-in `position()` with focus-independent numeric values, and `position() = $a to $b`,
+keeps one range of positions; the operand is evaluated once and the bound found by a binary search with the comparison
+as written. Item 2: `AtomicComparator._compareNumeric` compares integers that fit into an int or a long directly;
+`SortKeyDef` tests NaN by the payload type (it converted every numeric key to double per comparison) and keeps the
+key values in one flat array. Item 3: `XdmQName.equals` tests identity of the interned strings first; a node sequence
+that passed a node kind test of name and kind only carries that item type (`XdmSequence.getWithItemTypeMark`), kept
+by subsequences, so an equal parameter type checks no item again. Also found in the profile: `xsl:for-each` with a body
+of only `<xsl:sequence select="."/>` adds its sorted items at once, and `SequenceOutput.appendAll` adds in bulk. New
+benchmark group `recursion` (`RecursionWorkload`, the cases K to P below), JDK 21, ms per run, before/after (Saxon
+figures below): K `function` 470/242, L `sort` 448/221, M `replace` 119/13, N `position` 96/4.2, O `tail` 17/2.5,
+P `subsequence` 17/2.5. N is within a factor of 2 of O. Not run: ph-schematron `BenchmarkSaxonVsPhoxtrot` and
+`SVRLPhoxtrotVsSaxonComparisonTest`.
+
+Measured on 0.5.1-SNAPSHOT (after S57, `8b6fa29`) with the same setup as S57. S57 closed the XSLT 1.0 case: the
+compilation of `BIICORE-UBL-T01.sch` with the SchXslt 1 XSLT 1.0 stylesheets went from 7,950 to 1,697 ms (Saxon
+1,196 ms; `xslt/1.0/expand.xsl` alone 8,047 -> 1,665 ms, Saxon 1,155 ms). The XSLT 2.0 stylesheets did not gain:
+SchXslt 1 6,933 ms (Saxon 3,664), SchXslt 2 7,213 ms (Saxon 4,042); `xslt/2.0/expand.xsl` alone 7,496 against
+4,407 ms. Both use the same recursive function (`xslt/2.0/expand.xsl` of SchXslt 1.10.1 and `content/transpile.xsl` of
+SchXslt2 1.9), which has no key filter:
+
+```xml
+<xsl:function name="schxslt:replace-params" as="xs:string?">
+  <xsl:param name="src" as="xs:string"/>
+  <xsl:param name="params" as="element(sch:param)*"/>
+  <xsl:choose>
+    <xsl:when test="empty($params)"><xsl:value-of select="$src"/></xsl:when>
+    <xsl:otherwise>
+      <xsl:variable name="paramsSorted" as="element(sch:param)*">
+        <xsl:for-each select="$params">
+          <xsl:sort select="string-length(@name)" order="descending"/>
+          <xsl:sequence select="."/>
+        </xsl:for-each>
+      </xsl:variable>
+      <xsl:variable name="value" select="replace(replace($paramsSorted[1]/@value, '\\', '\\\\'), '\$', '\\\$')"/>
+      <xsl:variable name="src" select="replace($src, concat('(\W*)\$', $paramsSorted[1]/@name, '(\W*)'), concat('$1', $value, '$2'))"/>
+      <xsl:value-of select="schxslt:replace-params($src, $paramsSorted[position() > 1])"/>
+    </xsl:otherwise>
+  </xsl:choose>
+</xsl:function>
+```
+
+That is 457 recursion levels per attribute, each with a sort of the remaining parameters, two regex replacements and
+`$paramsSorted[position() > 1]`. Isolated with the input of S57 (457 `p` elements, the function called for 40
+attributes with `/root/p`), version 2.0, JDK 25, milliseconds per run:
+
+| Case | Saxon | phoxtrot | Ratio |
+| ---- | ----: | -------: | ----: |
+| K the whole function as above | 235 | 489 | 2.1 |
+| L only the sort and the recursion with `[position() > 1]` | 190 | 451 | 2.4 |
+| M only the replacements and the recursion with `[position() > 1]` | 35 | 116 | 3.3 |
+| N only the recursion with `$params[position() > 1]` | 3 | 102 | 34 |
+| O as N with `tail($params)` | 9 | 21 | 2.3 |
+| P as N with `subsequence($params, 2)` | 4 | 19 | 4.8 |
+
+Without the recursion (N), the sort costs Saxon 187 ms and phoxtrot 349 ms (L - N), the replacements Saxon 32 ms and
+phoxtrot 14 ms (M - N). So the recursion and the sort make up the difference; the regex replacements are faster on phoxtrot.
+
+1. **`$seq[position() > N]` is filtered item by item (N against O).** JFR of N (457 instead of 40 attributes, 1,061
+   against 47 ms): `XPathEvaluator$FunctionCallNode._evalDirect` 28 % (`position()`), `ComparisonNode.evaluate` 14 %,
+   `XdmSequence.get` 12 %, `_applyPredicate` 5 %. Saxon rewrites a numeric position predicate into a subsequence.
+   Proposal: compile `[position() > $n]`, `[position() >= $n]`, `[position() < $n]`, `[position() <= $n]`,
+   `[position() = $a to $b]` with a focus-independent integer bound to a subsequence (no focus, no evaluation per
+   item). `tail` and `subsequence` themselves are fine (O, P).
+2. **Integer comparisons go through `BigInteger`.** In both profiles `AtomicComparator._compareNumeric` ->
+   `BigInteger.compareTo` -> `ArraysSupport.mismatch(int[], int[], int)` is the top JDK method (N 16 %, sort L 7 %):
+   `position() > 1` and the sort keys `string-length(@name)` are compared as `BigInteger`. Proposal: a `long` fast
+   path in `_compareNumeric` (and in the sort key comparison) when both values are xs:integer (or subtypes) that fit
+   into a `long`.
+3. **The type check of a function parameter `element(p)*` per call.** Each recursion level checks every item of the
+   remaining sequence again: `SequenceTypeMatcher.matches` / `matchesItem` (4 + 5 %) and
+   `NodeTestMatcher._matchesKindName` -> `XdmQName.equals` -> `String.hashCode` (7 %; in L also via
+   `_matchesNameTest`, 6 %); why `XdmQName.equals` computes string hash codes was not checked. Proposal: a cheaper name
+   comparison in `XdmQName.equals`, and skip the per-item check when the argument is
+   statically known to match the parameter type (here: a subsequence of a value that was already checked against
+   the same type).
+
+Tests: N, O, P and L as regression benchmarks (N within a factor of 2 of O); a position predicate with a
+non-integer, negative or `NaN` bound, an empty sequence and a bound from a variable (same result as now); ph-schematron
+`BenchmarkSaxonVsPhoxtrot -p scenario=biicore-t01` (engines `schxslt` and `schxslt2`) and
+`SVRLPhoxtrotVsSaxonComparisonTest`.

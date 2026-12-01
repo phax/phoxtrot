@@ -30,6 +30,8 @@ import org.junit.Test;
 
 import com.helger.phoxtrot.xdm.IXdmItem;
 import com.helger.phoxtrot.xdm.IXdmNode;
+import com.helger.phoxtrot.xdm.XdmConstants;
+import com.helger.phoxtrot.xdm.XdmQName;
 import com.helger.phoxtrot.xpath.XPathException;
 import com.helger.phoxtrot.xpath.ast.ENodeTestKind;
 import com.helger.phoxtrot.xpath.ast.EOccurrence;
@@ -268,7 +270,12 @@ public final class SequenceTypeConvertTest
     final XdmSequence aNodes = _s (aElement.getChildAtIndex (0), aElement.getChildAtIndex (1));
     final SeqType aNodeStar = SeqType.of (ItemType.node (NodeTest.ofKind (ENodeTestKind.ANY_NODE)), EOccurrence.ZERO_OR_MORE);
     final SeqType aElementOne = SeqType.of (ItemType.node (NodeTest.ofKind (ENodeTestKind.ELEMENT)), EOccurrence.ONE);
-    assertSame (aNodes, SequenceTypeMatcher.convert (aNodes, aNodeStar, aCtx, CODE));
+    // A node sequence that matches comes back with the same items, marked with the item type, so
+    // that a conversion of it (or of a subsequence) checks no item again
+    final XdmSequence aConverted = SequenceTypeMatcher.convert (aNodes, aNodeStar, aCtx, CODE);
+    assertEquals (aNodes.getAsList (), aConverted.getAsList ());
+    assertEquals (aNodeStar.itemType (), aConverted.getItemTypeMark ());
+    assertSame (aConverted, SequenceTypeMatcher.convert (aConverted, aNodeStar, aCtx, CODE));
     assertEquals ("same [ELEMENT]", _convert (_s (aElement), aElementOne, aCtx));
     assertEquals ("XTTE0780: Required type is element(), but supplied was a text node",
                   _convert (_s (aElement.getChildAtIndex (1)), aElementOne, aCtx));
@@ -309,5 +316,39 @@ public final class SequenceTypeConvertTest
                   _convert (_s (XdmAtomic.untyped ("x"), XdmAtomic.untyped ("2")),
                             _t (EAtomicType.DOUBLE, EOccurrence.ZERO_OR_ONE),
                             aCtx));
+  }
+
+  @Test
+  public void testItemTypeMark ()
+  {
+    final DynamicContext aCtx = new DynamicContext (new StaticContext ());
+    final IXdmNode aElement = parse ("<a><b/><b/><b/><c/></a>").getChildAtIndex (0);
+    final XdmSequence aBs = _s (aElement.getChildAtIndex (0), aElement.getChildAtIndex (1), aElement.getChildAtIndex (2));
+    final ItemType aB = ItemType.node (new NodeTest (ENodeTestKind.ELEMENT, false, false, false, new XdmQName ("b"), null, false, null));
+    final ItemType aC = ItemType.node (new NodeTest (ENodeTestKind.ELEMENT, false, false, false, new XdmQName ("c"), null, false, null));
+    final XdmSequence aMarked = SequenceTypeMatcher.convert (aBs, SeqType.of (aB, EOccurrence.ZERO_OR_MORE), aCtx, CODE);
+    assertEquals (aB, aMarked.getItemTypeMark ());
+    // A subsequence keeps the mark and matches an equal item type without a check of its items
+    final XdmSequence aTail = aMarked.subSequence (1, 3);
+    assertEquals (aB, aTail.getItemTypeMark ());
+    assertSame (aTail, SequenceTypeMatcher.convert (aTail, SeqType.of (aB, EOccurrence.ONE_OR_MORE), aCtx, CODE));
+    // The occurrence is still checked, and another item type looks at the items
+    assertEquals ("XTTE0780: Required type is element(b)?, but supplied was a sequence of 2 items starting with a element node",
+                  _convert (aTail, SeqType.of (aB, EOccurrence.ZERO_OR_ONE), aCtx));
+    assertEquals ("XTTE0780: Required type is element(c)*, but supplied was a sequence of 2 items starting with a element node",
+                  _convert (aTail, SeqType.of (aC, EOccurrence.ZERO_OR_MORE), aCtx));
+    // A single item and the empty sequence keep no mark
+    assertEquals (null, aMarked.subSequence (0, 1).getItemTypeMark ());
+    assertSame (XdmSequence.EMPTY, XdmSequence.EMPTY.getWithItemTypeMark (aB));
+    // An item type that depends on a type annotation leaves no mark
+    final ItemType aTyped = ItemType.node (new NodeTest (ENodeTestKind.ELEMENT,
+                                                         false,
+                                                         false,
+                                                         false,
+                                                         new XdmQName ("b"),
+                                                         new XdmQName (XdmConstants.NS_XS, "untyped", "xs"),
+                                                         false,
+                                                         null));
+    assertEquals (null, SequenceTypeMatcher.convert (aBs, SeqType.of (aTyped, EOccurrence.ZERO_OR_MORE), aCtx, CODE).getItemTypeMark ());
   }
 }

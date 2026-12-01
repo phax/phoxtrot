@@ -291,6 +291,71 @@ public final class XsltInstructionsTest
   }
 
   @Test
+  public void testForEachWithContextItemBody ()
+  {
+    // A for-each whose body only adds the context item (sorting a sequence in XSLT 2.0) gives the
+    // same result as one with another body that adds it, as values, in content and as nodes
+    for (final String sBody : new String [] { "<xsl:sequence select='.'/>", "<xsl:sequence select='.'/><xsl:sequence select='()'/>" })
+    {
+      assertEquals ("1,2,3",
+                    text (IT +
+                          "<xsl:variable name='s' as='xs:integer*'><xsl:for-each select='(3, 1, 2)'><xsl:sort select='.'/>" +
+                          sBody +
+                          "</xsl:for-each></xsl:variable><xsl:value-of select='$s' separator=','/>" +
+                          TE,
+                          null));
+      assertEquals ("<r>c a b</r>",
+                    _xml (IT + "<r><xsl:for-each select=\"('c', 'a', 'b')\">" + sBody + "</xsl:for-each></r>" + TE, null));
+      assertEquals ("<out><p k=\"1\"/><p k=\"2\"/><p k=\"3\"/></out>",
+                    _xml ("<xsl:template match='r'><out><xsl:for-each select='p'><xsl:sort select='@k' data-type='number'/>" +
+                          sBody +
+                          "</xsl:for-each></out></xsl:template>",
+                          "<r><p k='3'/><p k='1'/><p k='2'/></r>"));
+    }
+    // Every item counts one step, as the body would
+    final XsltExecutable aExec = XsltCompiler.compile (SHEET +
+                                                       IT +
+                                                       "<xsl:variable name='s'><xsl:for-each select='1 to 9000000'><xsl:sequence select='.'/></xsl:for-each></xsl:variable>" +
+                                                       "<xsl:value-of select='string-length($s)'/>" +
+                                                       TE +
+                                                       END,
+                                                       new XsltCompileOptions ());
+    try
+    {
+      aExec.transform (new XsltTransformRequest ().setMaxSteps (10_000));
+      throw new IllegalStateException ("no error");
+    }
+    catch (final XsltException ex)
+    {
+      assertEquals ("XPDY0130", ex.getCode ());
+    }
+  }
+
+  @Test
+  public void testRecursionOverTypedParameter ()
+  {
+    // The subsequences of a checked parameter keep the check; another item type still checks
+    final String sFunctions = "<xsl:function name='f:r' as='xs:string*' xmlns:f='urn:f'><xsl:param name='s' as='element(p)*'/>" +
+                              "<xsl:sequence select='if (empty($s)) then () else (string($s[1]/@n), f:r({REST}))'/></xsl:function>" +
+                              "<xsl:function name='f:q' as='xs:integer' xmlns:f='urn:f'><xsl:param name='s' as='element(q)*'/>" +
+                              "<xsl:sequence select='count($s)'/></xsl:function>" +
+                              "<xsl:function name='f:p' as='xs:integer' xmlns:f='urn:f'><xsl:param name='s' as='element(p)*'/>" +
+                              "<xsl:sequence select='f:q($s[position() > 1])'/></xsl:function>";
+    final String sSource = "<r><p n='a'/><p n='b'/><p n='c'/><q/></r>";
+    for (final String sRest : new String [] { "$s[position() > 1]", "tail($s)", "subsequence($s, 2)" })
+      assertEquals ("a b c",
+                    text (sFunctions.replace ("{REST}", sRest) +
+                          "<xsl:template match='/' xmlns:f='urn:f'><xsl:value-of select='f:r(/r/p)'/></xsl:template>",
+                          sSource));
+    assertEquals ("XPTY0004",
+                  errorCode (SHEET +
+                             sFunctions.replace ("{REST}", "()") +
+                             "<xsl:template match='/' xmlns:f='urn:f'><xsl:value-of select='f:p(/r/p)'/></xsl:template>" +
+                             END,
+                             sSource));
+  }
+
+  @Test
   public void testBudgetAndCancellation ()
   {
     final String sSheet = SHEET + IT + "<xsl:for-each select='1 to 9000000'><x/></xsl:for-each>" + TE + END;

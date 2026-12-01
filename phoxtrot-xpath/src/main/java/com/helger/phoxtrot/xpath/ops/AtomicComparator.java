@@ -338,7 +338,17 @@ public final class AtomicComparator
     final Object aL = aLeft.getValue ();
     final Object aR = aRight.getValue ();
     if (aL instanceof final BigInteger aLI && aR instanceof final BigInteger aRI)
+    {
+      // Optimisation: integers that fit into an int (positions, string lengths, counts) or a long
+      // are compared as such; BigInteger.compareTo compares the magnitude arrays
+      final int nLBits = aLI.bitLength ();
+      final int nRBits = aRI.bitLength ();
+      if (nLBits < 32 && nRBits < 32)
+        return Integer.compare (aLI.intValue (), aRI.intValue ());
+      if (nLBits < 64 && nRBits < 64)
+        return Long.compare (aLI.longValue (), aRI.longValue ());
       return aLI.compareTo (aRI);
+    }
     final boolean bLExact = aL instanceof BigInteger || aL instanceof BigDecimal;
     final boolean bRExact = aR instanceof BigInteger || aR instanceof BigDecimal;
     if (bLExact && bRExact)

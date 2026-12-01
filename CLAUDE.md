@@ -338,6 +338,20 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   `XPathEvaluatorPropertyTest.testStringPredicates`; benchmark group `filter`. `fn:path` keeps the sibling positions
   of parents with at least 16 children in the run cache (`FnAccessor.SiblingPositions`, weak by child, used only while
   the parent has the same child count).
+- Position predicates: a comparison of the built-in `fn:position()` (the call found in the `ComparisonNode`
+  constructor, the built-in checked at run time) with a focus-independent operand keeps one range of positions
+  (`XPathEvaluator._getPositionRange`, used by `_applyPredicate`/`_findPassing`): an ordering operator (general or
+  value) with only numeric values, whose result for a growing integer changes at most once (the operand is evaluated
+  once with the focus of the first item, the bound found by a binary search with the comparison as written), and a
+  general `=` with a range (`position() = $a to $b`, not in XPath 1.0 compatibility mode). Anything else (other value
+  types, several values for a value comparison, `eq`, `!=`, an ordering against a range) is evaluated per item.
+  Tests: `PositionPredicateTest`, `XPathEvaluatorPropertyTest.testPositionPredicates`; benchmark group `recursion`.
+- Item type marks: `XdmSequence.getWithItemTypeMark` gives a sequence with the same items (sharing the array) that
+  carries an item type all its items match; `subSequence` keeps it (so do the position predicates, `tail` and
+  `subsequence`). `SequenceTypeMatcher` sets it when a node sequence passes a node kind test whose match depends only
+  on kind and name (`_isMarkable`) and skips the item check for an equal item type, so a recursion over
+  `$params[position() > 1]` checks its parameter once. A converted value is therefore not always the same instance:
+  never take identity for "unchanged". Mark only for item types whose match depends on nothing but the item.
 - `generate-id` comparisons: `ComparisonNode` answers `=`, `!=`, `eq` and `ne` of two static calls of the built-in
   `fn:generate-id` (recognised by identity, `FnAccessor.GENERATE_ID`) under the codepoint collation by comparing the
   nodes, with the errors of the calls (left first), and creates no identifier; the identifiers a run gives out
@@ -458,6 +472,10 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   in rule order, so precedence, priority, xsl:next-match, xsl:apply-imports and the multiple-match check (which still
   scans the following rules of the full list) are unchanged. A rule added to a mode after `sortRules` would not be in
   the index; rules are only added at compile time.
+- `xsl:for-each` whose body is only `<xsl:sequence select="."/>` (`ControlInstructions.ContextItemSequenceBody`, the
+  XSLT 2.0 way to sort a sequence) appends its (sorted) items at once and counts one step per item; with an
+  instruction trace listener it runs the body per item. `SortKeyDef.sort` keeps the key values in one flat array and
+  tests NaN by the payload type.
 - `XdmParser` keeps one JDK SAX parser per thread and per setting of external entities, taken out of the cache while
   in use (a nested parse on the same thread creates its own) and reset with its handlers cleared afterwards, so the
   cache holds no tree. Every per-parse setting must stay in `_parse` (set on each parse), the factory settings in

@@ -30,6 +30,7 @@ import com.helger.phoxtrot.xdm.IXdmItem;
 import com.helger.phoxtrot.xdm.IXdmNode;
 import com.helger.phoxtrot.xdm.XdmQName;
 import com.helger.phoxtrot.xpath.XPathException;
+import com.helger.phoxtrot.xpath.ast.IExpr;
 import com.helger.phoxtrot.xpath.ops.Atomizer;
 import com.helger.phoxtrot.xpath.regex.XPathRegex;
 import com.helger.phoxtrot.xpath.serialize.SerializationParams;
@@ -50,6 +51,7 @@ import com.helger.phoxtrot.xslt.model.Template;
 import com.helger.phoxtrot.xslt.model.VariableDef;
 import com.helger.phoxtrot.xslt.runtime.BufferedOutput;
 import com.helger.phoxtrot.xslt.runtime.Engine;
+import com.helger.phoxtrot.xslt.runtime.IXsltOutput;
 import com.helger.phoxtrot.xslt.runtime.ParamValue;
 import com.helger.phoxtrot.xslt.runtime.SequenceOutput;
 import com.helger.phoxtrot.xslt.runtime.XsltContext;
@@ -141,6 +143,39 @@ public final class ControlInstructions
   }
 
   /**
+   * The body of <code>&lt;xsl:sequence select="."/&gt;</code>: it adds the context item to the
+   * output. Its own class, so that xsl:for-each can recognise a body that adds its items as they
+   * are (see {@link #_isContextItemSequence(SequenceConstructor)}).
+   */
+  @Immutable
+  private static final class ContextItemSequenceBody implements IInstructionBody
+  {
+    private final XPathExpr m_aSelect;
+
+    ContextItemSequenceBody (@NonNull final XPathExpr aSelect)
+    {
+      m_aSelect = aSelect;
+    }
+
+    public void execute (@NonNull final XsltContext aCtx, @NonNull final IXsltOutput aOut)
+    {
+      aOut.appendAll (m_aSelect.evaluate (aCtx));
+    }
+  }
+
+  /**
+   * @return <code>true</code> if a sequence constructor is only an <code>xsl:sequence</code> that
+   *         selects the context item (<code>select="."</code>), which adds the context item to the
+   *         output and nothing else.
+   */
+  private static boolean _isContextItemSequence (@NonNull final SequenceConstructor aBody)
+  {
+    return aBody.size () == 1 &&
+           aBody.get (0) instanceof final CompiledInstruction aInstr &&
+           aInstr.getBody () instanceof ContextItemSequenceBody;
+  }
+
+  /**
    * xsl:for-each (XSLT 3.0 section 7.1): the content runs once for every item
    * of the select expression, sorted by the xsl:sort children if there are
    * any, with the item as context item, its position and the size of the
@@ -156,6 +191,7 @@ public final class ControlInstructions
     final XPathExpr aSelect = aCtx.compileRequiredExpression (aEl, "select");
     final ICommonsList <SortKeyDef> aSorts = aCtx.compileSortKeys (aEl);
     final SequenceConstructor aBody = aCtx.compileContent (aEl);
+    final boolean bContextItemBody = _isContextItemSequence (aBody);
     // Over the records of a streamed document, if it is the consumer. The
     // size is not known while streaming; fn:last is not streamable there
     // (XSLT 3.0 section 19.8.9.14)
@@ -172,6 +208,17 @@ public final class ControlInstructions
       if (aSorts.isNotEmpty ())
         aItems = SortKeyDef.sort (aSorts, aItems, aRtCtx);
       final int nSize = aItems.size ();
+      final Engine aEngine = aRtCtx.getEngine ();
+      if (bContextItemBody && aEngine.getInstructionTraceListener () == null)
+      {
+        // Optimisation: a body of only <xsl:sequence select="."/> (sorting a sequence in XSLT 2.0)
+        // adds the items as they are, without a context per item; the steps are counted as the
+        // body would count them
+        for (int i = 0; i < nSize; ++i)
+          aEngine.step ();
+        aRtOut.appendAll (aItems);
+        return;
+      }
       for (int i = 0; i < nSize; ++i)
         aBody.execute (aBase.withFocus (aItems.get (i), i + 1, nSize), aRtOut);
     });
@@ -336,7 +383,11 @@ public final class ControlInstructions
   {
     final XPathExpr aSelect = aCtx.compileOptionalExpression (aEl, "select");
     if (aSelect != null)
+    {
+      if (aSelect.getExpression () instanceof IExpr.ContextItemExpr)
+        return new CompiledInstruction (aEl, new ContextItemSequenceBody (aSelect));
       return new CompiledInstruction (aEl, (aRtCtx, aRtOut) -> aRtOut.appendAll (aSelect.evaluate (aRtCtx)));
+    }
     final SequenceConstructor aBody = aCtx.compileContent (aEl);
     return new CompiledInstruction (aEl, aBody::execute);
   }

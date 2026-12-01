@@ -60,17 +60,27 @@ public final class XdmSequence implements Iterable <IXdmItem>
   private final IXdmItem [] m_aItems;
   // The only item of a sequence of one item; null otherwise
   private final IXdmItem m_aSingle;
+  // An item type all items of a sequence of at least two items were found to match (see
+  // getWithItemTypeMark), or null
+  private final Object m_aItemTypeMark;
 
   private XdmSequence (@NonNull final IXdmItem [] aItems)
   {
+    this (aItems, null);
+  }
+
+  private XdmSequence (@NonNull final IXdmItem [] aItems, @Nullable final Object aItemTypeMark)
+  {
     m_aItems = aItems;
     m_aSingle = null;
+    m_aItemTypeMark = aItemTypeMark;
   }
 
   private XdmSequence (@NonNull final IXdmItem aSingle)
   {
     m_aItems = null;
     m_aSingle = aSingle;
+    m_aItemTypeMark = null;
   }
 
   /**
@@ -272,7 +282,42 @@ public final class XdmSequence implements Iterable <IXdmItem>
       return new XdmSequence (aItems[nFrom]);
     // Arrays.copyOfRange pads a range beyond the end with null, as before
     final IXdmItem [] aRange = Arrays.copyOfRange (aItems, nFrom, nTo);
-    return aRange.length == 1 ? new XdmSequence (aRange[0]) : new XdmSequence (aRange);
+    if (aRange.length == 1)
+      return new XdmSequence (aRange[0]);
+    // The items of a range are items of this sequence: they match the item type it is marked with
+    // (unless padded beyond the end)
+    return new XdmSequence (aRange, nTo <= aItems.length ? m_aItemTypeMark : null);
+  }
+
+  /**
+   * Internal: the item type mark of this sequence (see {@link #getWithItemTypeMark(Object)}).
+   *
+   * @return The item type all items of this sequence were found to match, or <code>null</code> if
+   *         unknown (always for fewer than two items).
+   */
+  @Nullable
+  public Object getItemTypeMark ()
+  {
+    return m_aItemTypeMark;
+  }
+
+  /**
+   * Internal, for the sequence type matching: remember that all items match an item type, so that a
+   * check of this sequence or of a subsequence ({@link #subSequence(int, int)}) against an equal
+   * item type need not look at the items again. The mark must only be set for an item type whose
+   * match depends on nothing but the item.
+   *
+   * @param aItemType
+   *        The item type all items match. May not be <code>null</code>.
+   * @return This sequence if it has fewer than two items or already has an equal mark, otherwise a
+   *         sequence with the same items (sharing the item array) and the mark.
+   */
+  @NonNull
+  public XdmSequence getWithItemTypeMark (@NonNull final Object aItemType)
+  {
+    if (m_aItems == null || m_aItems.length < 2 || aItemType.equals (m_aItemTypeMark))
+      return this;
+    return new XdmSequence (m_aItems, aItemType);
   }
 
   /**

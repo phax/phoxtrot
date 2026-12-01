@@ -47,6 +47,16 @@ public final class SequenceOutput implements IXsltOutput
   }
 
   /**
+   * Keep all items of a sequence, in order. Optimisation: one bulk addition, which shares the item
+   * array of the sequence if nothing was collected before (xsl:sequence, a sorting xsl:for-each).
+   */
+  @Override
+  public void appendAll (@NonNull final XdmSequence aSeq)
+  {
+    m_aItems.addAll (aSeq);
+  }
+
+  /**
    * Finish the new node right away (namespace fixup and document order
    * numbering via {@link NamespaceFixup#finish(IXdmNode)}) and keep it as an
    * item.

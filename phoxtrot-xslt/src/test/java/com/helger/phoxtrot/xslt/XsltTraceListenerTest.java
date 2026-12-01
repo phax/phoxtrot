@@ -478,6 +478,34 @@ public final class XsltTraceListenerTest
   }
 
   @Test
+  public void testForEachWithContextItemBodyTraced ()
+  {
+    // The body of only <xsl:sequence select="."/> is reported per item when instructions are traced
+    final XsltExecutable aExec = XsltCompiler.compile (SHEET +
+                                                       "<xsl:output method='text'/>" +
+                                                       IT +
+                                                       "<xsl:for-each select='(2, 1)'><xsl:sort select='.'/><xsl:sequence select='.'/></xsl:for-each>" +
+                                                       TE +
+                                                       END,
+                                                       new XsltCompileOptions ());
+    final RecordingTrace aTrace = new RecordingTrace (true);
+    final XsltTransformResult aResult = aExec.transform (new XsltTransformRequest ().setTraceListener (aTrace));
+    aTrace.assertBalanced ();
+    assertEquals (new CommonsArrayList <> ("+transform",
+                                           "+call initial-template",
+                                           "+i for-each",
+                                           "+i sequence",
+                                           "-i sequence",
+                                           "+i sequence",
+                                           "-i sequence",
+                                           "-i for-each",
+                                           "-call initial-template",
+                                           "-transform"),
+                  aTrace.m_aEvents);
+    assertEquals ("1 2", aResult.principalSerialized ());
+  }
+
+  @Test
   public void testListenerException ()
   {
     final XsltExecutable aExec = XsltCompiler.compile (RULES, new XsltCompileOptions ());

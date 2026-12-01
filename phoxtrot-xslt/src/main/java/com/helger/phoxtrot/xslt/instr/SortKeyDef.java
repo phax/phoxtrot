@@ -364,7 +364,11 @@ public final class SortKeyDef
 
   private static boolean _isNaN (@NonNull final XdmAtomic a)
   {
-    return a.getType ().isNumeric () && Double.isNaN (a.getAsDouble ());
+    // Optimisation: only xs:double and xs:float can be NaN; the payload type tells them apart
+    // without converting an integer or decimal to double for every comparison
+    final Object aPayload = a.getValue ();
+    return (aPayload instanceof final Double aDouble && aDouble.isNaN ()) ||
+           (aPayload instanceof final Float aFloat && aFloat.isNaN ());
   }
 
   /**
@@ -556,13 +560,15 @@ public final class SortKeyDef
       aSettings[k] = aKeys.get (k)._evaluateSettings (aCtx);
     if (nItems < 2)
       return aSeq;
-    final XdmAtomic [] [] aValues = new XdmAtomic [nItems] [nKeys];
+    // The key values of item i at i * nKeys + k: one flat array, as a two-dimensional one allocates
+    // an array per item
+    final XdmAtomic [] aValues = new XdmAtomic [nItems * nKeys];
     final XsltContext aBase = aCtx.withState (aCtx.getState ().withCurrentRule (null, aCtx.getState ().getCurrentMode ()));
     for (int i = 0; i < nItems; ++i)
     {
       final XsltContext aItemCtx = aBase.withFocus (aSeq.get (i), i + 1, nItems);
       for (int k = 0; k < nKeys; ++k)
-        aValues[i][k] = aKeys.get (k)._computeKey (aItemCtx, aSettings[k]);
+        aValues[i * nKeys + k] = aKeys.get (k)._computeKey (aItemCtx, aSettings[k]);
     }
     // The JDK sort (stable TimSort) on boxed positions: it detects runs in the input and needs far
     // fewer calls of the expensive key comparison than CollectionSort.getSortedIndices on sorted,
@@ -575,7 +581,7 @@ public final class SortKeyDef
       final int nY = y.intValue ();
       for (int k = 0; k < nKeys; ++k)
       {
-        int c = _compare (aValues[nX][k], aValues[nY][k], aSettings[k], aCtx);
+        int c = _compare (aValues[nX * nKeys + k], aValues[nY * nKeys + k], aSettings[k], aCtx);
         if (aSettings[k].descending ())
           c = -c;
         if (c != 0)

@@ -181,8 +181,13 @@ public record XdmQName (@NonNull String namespaceUri, @NonNull String localName,
     // long and often equal, so the local name is compared first. Different
     // local names are told apart by their cached hash codes, without reading
     // the characters
-    return aOther instanceof final XdmQName aOtherName &&
-           localName.hashCode () == aOtherName.localName.hashCode () &&
+    if (!(aOther instanceof final XdmQName aOtherName))
+      return false;
+    // Optimisation: node test names and the names of parsed trees are interned, so equal names
+    // usually have identical strings
+    if (localName == aOtherName.localName && namespaceUri == aOtherName.namespaceUri)
+      return true;
+    return localName.hashCode () == aOtherName.localName.hashCode () &&
            localName.equals (aOtherName.localName) &&
            namespaceUri.equals (aOtherName.namespaceUri);
   }
