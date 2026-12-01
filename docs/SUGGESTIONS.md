@@ -2081,3 +2081,92 @@ Tests: T, U, V as regression benchmarks (T within a factor of 2 of V) and a test
 evaluation fails raises nothing; the `valid03` time per validation on `THREAD_POOL` against `CALLING_THREAD`;
 ph-schematron `BenchmarkSaxonVsPhoxtrot -p scenario=biicore-t01` (engines `schxslt-xslt1` and `iso-schematron`),
 `-p scenario=valid03`, and `SVRLPhoxtrotVsSaxonComparisonTest`.
+
+### S60 - User function calls, the preceding axis, function lookup per call (SchXslt2 validation)
+
+Status: partly done (2026-12-01). Item 2 done: a preceding or following step with an exact element name takes
+its nodes from the document's name index (`AxisNavigator.collectNamedPrecedingOrFollowing`), and the early exit of a
+preceding or following step without predicates stops at the first node of the axis
+(`AxisNavigator.existsOnPrecedingOrFollowing`). New benchmark group `expr` (`ExpressionWorkload`, 250 elements x 40,
+JDK 21, ms, before/after): H1 `preceding-contains` 9.5/0.45, H2 `preceding-exists` 9.8/0.35, H3 `preceding-any`
+11.1/0.54. Item 1 only the cheaper call path: a sequence of literals is built once (`SequenceNode`) and is no
+argument with work for the memo (the `index-of` call of the function was memoised in vain), and the state of a
+function body is kept in the calling state (`XsltState.forFunctionCall`); `call` 1.71/1.59, `call-constant`
+1.00/0.90, `call-inline` 1.19/1.08. The call costs about 50 ns more than the inline expression here, not 170 ns.
+Inlining and folding were not done: the body would have to keep its semantics in the caller (no focus, XTTE0790 for
+the arguments, errors located at the function, trace events, the depth limit, node identity of constructed nodes),
+and folding needs a way to tell a pure stylesheet function from the XPath layer (`IXPathFunction` is public API).
+Item 3 not reproduced: counted with an instrumented `FunctionLibrary.getFunction`, a transformation makes no
+lookup at all (direct API, JAXP, and the SchXslt2 stylesheet `reverse-features-schxslt2.xslt` of ph-schematron); the
+call sites hit their cache (`FunctionCallSite`). The profile probably shows the cache check
+(`XPathOperators.getFunctionDef` -> `FunctionCallSite.getFunction`); the BII XSLT was not at hand to check it.
+Not run: the ph-schematron checks.
+
+Measured on 0.5.1-SNAPSHOT after S59 (`aed3ce2`), JDK 25. After S57 to S59 phoxtrot is level with or faster than
+Saxon in 27 of the 30 cases of ph-schematron's `BenchmarkSaxonVsPhoxtrot`. The clear outlier is the validation of the
+BII order example with the XSLT created by SchXslt2 1.9 from `BIICORE-UBL-T01.sch`: 0.67 against 0.44 ms (1.51). The
+plain transformation of that XSLT (`Templates.newTransformer ().transform (StreamSource, DOMResult)`, no SVRL
+handling) shows the same: 663 against 396 us. Variants of the created XSLT (same input, us per transformation,
+Saxon / phoxtrot):
+
+| Variant | Saxon | phoxtrot | Ratio |
+| ------- | ----: | -------: | ----: |
+| as created | 396 | 663 | 1.67 |
+| `schxslt:numeric-severity ('info')` in the 449 tests replaced by `0` | 375 | 577 | 1.54 |
+| the 449 map entries `<variable name="severity" select="'fatal'"/><sequence select="schxslt:numeric-severity($severity)"/>` replaced by `<sequence select="4"/>` | 371 | 581 | 1.57 |
+| both | 356 | 488 | 1.37 |
+| no severity map at all (no `xsl:map`, no `map:get`) | 323 | 408 | 1.27 |
+
+SchXslt2 builds, per fired rule, a map from assert ID to the numeric severity, and tests
+`map:get ($severity, 'd14e60') ge schxslt:numeric-severity ('info')` before each assert, with
+
+```xml
+<function as="xs:integer" name="schxslt:numeric-severity">
+  <param as="xs:string" name="severity"/>
+  <sequence select="(index-of(('info', 'warning', 'error', 'fatal'), $severity), 4)[1]"/>
+</function>
+```
+
+So the 898 calls of a tiny user function cost phoxtrot about 170 us (Saxon about 45 us), and the map with its
+449 lookups another 80 us (Saxon 34 us).
+
+1. **Cost of a user function call.** Isolated (version 3.0, 20 x 457 calls): `f:ns(string(@name)) ge 0` with the
+   function above 1 against 8 ms; a function whose body is only `<xsl:sequence select="4"/>` 0 against 3 ms; the same
+   `index-of` expression written inline 0 against 0 ms. So it is the call, not the body: about 170 ns per call on
+   phoxtrot. JFR of a call loop: `XdmSequence$Builder.add` 14 %, `CallMemo._getIfApplicable` 8 % (memo check per
+   call), `SequenceTypeMatcher._convertNoCompat` / `_convertAtomics` 8 + 5 % (argument and result conversion),
+   `UserFunction._invoke` 5 %, `XsltState._filterSlots` 3 %. Saxon is close to zero on these cases; it presumably
+   inlines small non-recursive functions and folds calls with literal arguments (not checked in the Saxon sources).
+   Proposal: inline a non-recursive function whose body is a single `xsl:sequence` (with the argument conversion of
+   the parameter types), fold a call whose arguments are literals when the body is deterministic and
+   focus-independent (`schxslt:numeric-severity ('info')` becomes `1`), and make the remaining call path cheaper
+   (no `XdmSequence` builder for a single item, no memo check for a site whose plan is not eligible, no conversion
+   when the argument already has the declared type).
+2. **The preceding axis is collected completely.** The BII asserts contain
+   `contains(preceding::cbc:CustomizationID, '...')` (about 30 tests). JFR of the transformation:
+   `AxisNavigator._addPreceding` -> `_addSubtreeReverse` -> `_add`. Isolated on the BII order (250 elements, every
+   element x 40, ms):
+
+   | Expression | Saxon | phoxtrot |
+   | ---------- | ----: | -------: |
+   | H1 `contains(preceding::cbc:CustomizationID, '...')` | 8 | 37 |
+   | H2 `exists(preceding::cbc:CustomizationID)` | 4 | 31 |
+   | H3 `exists(preceding::*)` | 0 | 37 |
+
+   Proposal: evaluate the preceding (and following) axis lazily, so that `exists`, `[1]`, `empty` and a
+   comparison that is decided by the first item stop at the first match; for a step with a name test use the name
+   index of the document (`XdmDocumentNode.getElementsByName...`) restricted by document order and without the
+   ancestors, instead of walking all preceding nodes.
+3. **Function lookup per call.** `XPathEvaluator$FunctionCallNode._evalDirect` -> `XPathOperators.getFunctionDef`
+   -> `FunctionLibrary.getFunction` (under `SimpleReadWriteLock.readLockedGet`, `HashMap.get`) for every evaluation
+   of a built-in call: about 7 % of the transformation without the severity code (`getFunctionDef` 4.6 % self time
+   plus the lock and map). Isolated: three built-in calls per element 3 against 6 ms. Proposal: bind the function
+   definition to the call node once per function library state (as the memo plan holder of S57 does), no lookup per
+   evaluation.
+
+Tests: the cases F (call), H1 to H3 (preceding) as regression benchmarks; for item 1 a recursive function, a
+function with a parameter type that needs conversion (`xs:integer` from `xs:untypedAtomic`), a function raising an
+error for some arguments and a non-deterministic body (`generate-id`, `current-dateTime`) must keep their results;
+for item 2 the order of `preceding::*` in a path and in `reverse ()`; ph-schematron
+`BenchmarkSaxonVsPhoxtrot.validate -p scenario=biicore-t01` (all engines, `schxslt2` in particular) and
+`SVRLPhoxtrotVsSaxonComparisonTest`.

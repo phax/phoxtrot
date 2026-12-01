@@ -362,6 +362,15 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   `fn:generate-id` (recognised by identity, `FnAccessor.GENERATE_ID`) under the codepoint collation by comparing the
   nodes, with the errors of the calls (left first), and creates no identifier; the identifiers a run gives out
   therefore depend on the calls that are really made (they are implementation-dependent anyway).
+- A preceding or following step with an exact element name takes its nodes from the document's name index
+  (`AxisNavigator.collectNamedPrecedingOrFollowing`: the elements whose subtree ends before the node starts, or that
+  start after its subtree ends; an attribute as for its element, its following nodes from its own order on; built on
+  demand, as walking the axis visits most of the document anyway); a namespace node, a tree that is not numbered or a
+  streamed one walk the axis. For the early exit (`exists`, `empty`, predicates) a preceding or following step without
+  predicates and without the index stops at the first node of the axis that passes its test
+  (`AxisNavigator.existsOnPrecedingOrFollowing`, `XPathEvaluator._selectsFromNode`).
+- `XsltState.forFunctionCall` keeps the state of a stylesheet function body in the calling state (a volatile field,
+  computed once): the calls of a loop share it instead of filtering the slots per call.
 - A single-node named child or descendant step whose result is a complete list of the name index
   (`AxisNavigator.getNamedIndexList`) takes the sequence of that list from the run memo
   (`XPathEvaluator._getIndexListSequence`) instead of copying it.
@@ -397,7 +406,8 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   the only values they keep are immutable ones fixed by the resolved functions, in volatile fields: the function item
   of a named function reference that is not focus-dependent (`NamedFunctionRefNode`) and a map built only from
   literal keys and literal or function reference values (`MapConstructorNode`), both kept for the definitions (by
-  identity) the references resolve to again on every evaluation.
+  identity) the references resolve to again on every evaluation. A sequence of only literals (also nested,
+  `('info', 'warning')`) is built once by its `SequenceNode` and counts as an argument without work for `CallMemo`.
   Early exit is `AbstractCompiledExpr.tryEarlyEbv`/`exists`, overridden by the path, filter and sequence nodes.
 - XSLT local variables and parameters are bound by slot (closure compilation C4): `CompileContext.withVariable` gives
   every declaration its own slot in the `VariableFrameLayout` of its body (a new layout where the scope starts empty),

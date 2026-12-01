@@ -154,11 +154,30 @@ final class CallMemo
     return aDefault != null && aDefault.getImpl () == aDef.getImpl ();
   }
 
-  /** An argument that costs more than a lookup: anything but a literal, a variable or <code>.</code>. */
+  /**
+   * @return <code>true</code> for a literal or a sequence of literals (also nested), whose value
+   *         the evaluator keeps.
+   */
+  private static boolean _isConstantRecursive (@NonNull final IExpr aExpr)
+  {
+    if (aExpr instanceof IExpr.LiteralExpr)
+      return true;
+    if (!(aExpr instanceof final IExpr.SequenceExpr aSequence))
+      return false;
+    for (final IExpr aItem : aSequence.items ())
+      if (!_isConstantRecursive (aItem))
+        return false;
+    return true;
+  }
+
+  /**
+   * An argument that costs more than a lookup: anything but a literal, a sequence of literals, a
+   * variable or <code>.</code>.
+   */
   private static boolean _hasWork (final IExpr.@NonNull FunctionCallExpr aCall)
   {
     for (final IExpr aArg : aCall.args ())
-      if (!(aArg instanceof IExpr.LiteralExpr) && !(aArg instanceof IExpr.VarRefExpr) && !(aArg instanceof IExpr.ContextItemExpr))
+      if (!_isConstantRecursive (aArg) && !(aArg instanceof IExpr.VarRefExpr) && !(aArg instanceof IExpr.ContextItemExpr))
         return true;
     return false;
   }

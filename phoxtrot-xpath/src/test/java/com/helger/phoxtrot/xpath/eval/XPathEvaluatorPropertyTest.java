@@ -155,7 +155,28 @@ public final class XPathEvaluatorPropertyTest
                                                            "root(.)/descendant::*[node-name(.) eq {QN} or node-name(.) eq {QM}]" },
                                                          { "(//{N})[last()]", "(root(.)/descendant::*[node-name(.) eq {QN}])[last()]" },
                                                          { "exists(//{N}/{M})",
-                                                           "count(root(.)/descendant::*[node-name(.) eq {QN}]/*[node-name(.) eq {QM}]) gt 0" } };
+                                                           "count(root(.)/descendant::*[node-name(.) eq {QN}]/*[node-name(.) eq {QM}]) gt 0" },
+                                                         // The preceding and following axes from the index, and their early exit
+                                                         { "preceding::{N}", "preceding::*[node-name(.) eq {QN}]" },
+                                                         { "following::{N}", "following::*[node-name(.) eq {QN}]" },
+                                                         { "preceding::{N}[1]", "preceding::*[node-name(.) eq {QN}][1]" },
+                                                         { "following::{N}[last()]", "following::*[node-name(.) eq {QN}][last()]" },
+                                                         { "string-join(reverse(preceding::{N}) ! name(), ',')",
+                                                           "string-join(reverse(preceding::*[node-name(.) eq {QN}]) ! name(), ',')" },
+                                                         { "//@*/preceding::{N}", "root(.)/descendant::*/@*/preceding::*[node-name(.) eq {QN}]" },
+                                                         { "//@*/following::{N}", "root(.)/descendant::*/@*/following::*[node-name(.) eq {QN}]" },
+                                                         { "//text()/following::{N}/{M}",
+                                                           "root(.)/descendant::text()/following::*[node-name(.) eq {QN}]/*[node-name(.) eq {QM}]" },
+                                                         { "//namespace::*/preceding::{N}",
+                                                           "root(.)/descendant::*/namespace::*/preceding::*[node-name(.) eq {QN}]" },
+                                                         { "exists(preceding::{N})", "count(preceding::*[node-name(.) eq {QN}]) gt 0" },
+                                                         { "exists(preceding::*)", "count(preceding::node()[self::*]) gt 0" },
+                                                         { "exists(following::node())", "count(following::node()) gt 0" },
+                                                         { "exists(//@*/following::comment())", "count(root(.)/descendant::*/@*/following::comment()) gt 0" },
+                                                         { "empty(preceding::text())", "count(preceding::text()) eq 0" },
+                                                         { "//*[exists(preceding::*)]", "root(.)/descendant::*[count(preceding::node()[self::*]) gt 0]" },
+                                                         { "//@*[empty(following::{N})]",
+                                                           "root(.)/descendant::*/@*[count(following::*[node-name(.) eq {QN}]) eq 0]" } };
 
   /** Pairs of a step union and the equivalent expression without union */
   private static final String [] [] STEP_UNION_PAIRS = { { "@*|node()", "(@*, node())" },

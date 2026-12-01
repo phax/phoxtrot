@@ -58,6 +58,8 @@ public final class XsltState
   private final Tunnel m_aTunnel;
   private final String [] m_aRegexGroups;
   private final Slot m_aSlots;
+  // The state of a stylesheet function called in this state, computed on first use; immutable
+  private volatile XsltState m_aFunctionCallState;
 
   private XsltState (@Nullable final TemplateRule aCurrentRule,
                      @Nullable final Mode aCurrentMode,
@@ -348,10 +350,22 @@ public final class XsltState
   @NonNull
   public XsltState forFunctionCall ()
   {
-    final Slot aSlots = _filterSlots (m_aSlots, false);
-    if (m_aCurrentRule == null && m_aCurrentMode == null && m_aTunnel == null && m_aRegexGroups == null && aSlots == null)
-      return EMPTY;
-    return new XsltState (null, null, null, null, aSlots);
+    // Optimisation: the calls of a loop are made in the same state, which keeps the state of their
+    // bodies instead of filtering the slots and creating it per call
+    XsltState ret = m_aFunctionCallState;
+    if (ret == null)
+    {
+      final Slot aSlots = _filterSlots (m_aSlots, false);
+      if (aSlots == null)
+        ret = EMPTY;
+      else
+        if (m_aCurrentRule == null && m_aCurrentMode == null && m_aTunnel == null && m_aRegexGroups == null && aSlots == m_aSlots)
+          ret = this;
+        else
+          ret = new XsltState (null, null, null, null, aSlots);
+      m_aFunctionCallState = ret;
+    }
+    return ret;
   }
 
   /**

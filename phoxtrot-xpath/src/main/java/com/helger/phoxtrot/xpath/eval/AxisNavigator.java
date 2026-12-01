@@ -310,6 +310,142 @@ public final class AxisNavigator
     return true;
   }
 
+  /** @return <code>true</code> if a node or one of its descendants passes the filter. */
+  private static boolean _existsInSubtree (@NonNull final IXdmNode aNode, @NonNull final Predicate <IXdmNode> aFilter)
+  {
+    final ArrayDeque <IXdmNode> aStack = new ArrayDeque <> ();
+    aStack.push (aNode);
+    while (!aStack.isEmpty ())
+    {
+      final IXdmNode aCur = aStack.pop ();
+      if (aFilter.test (aCur))
+        return true;
+      for (int i = aCur.getChildCount () - 1; i >= 0; --i)
+        aStack.push (aCur.getChildAtIndex (i));
+    }
+    return false;
+  }
+
+  /**
+   * Early exit: does the preceding or following axis of a node contain a node that passes the
+   * filter? The same nodes as {@link #collect(EAxis, IXdmNode, Predicate, List)} selects, visited
+   * until the first one passes (the subtrees of the siblings of the node and its ancestors, nearest
+   * first), without collecting them.
+   *
+   * @param eAxis
+   *        {@link EAxis#PRECEDING} or {@link EAxis#FOLLOWING}.
+   * @param aNode
+   *        The context node.
+   * @param aFilter
+   *        The node test, <code>null</code> for every node.
+   * @return <code>true</code> if a node of the axis passes the filter.
+   * @throws IllegalArgumentException
+   *         for any other axis
+   */
+  public static boolean existsOnPrecedingOrFollowing (@NonNull final EAxis eAxis,
+                                                      @NonNull final IXdmNode aNode,
+                                                      @Nullable final Predicate <IXdmNode> aFilter)
+  {
+    if (eAxis != EAxis.PRECEDING && eAxis != EAxis.FOLLOWING)
+      throw new IllegalArgumentException ("Not the preceding or following axis: " + eAxis);
+    final Predicate <IXdmNode> aRealFilter = aFilter != null ? aFilter : x -> true;
+    final boolean bFollowing = eAxis == EAxis.FOLLOWING;
+    IXdmNode aCur = aNode;
+    if (_isAttributeLike (aNode))
+    {
+      aCur = aNode.getParent ();
+      if (aCur == null)
+        return false;
+      // The children of the owner element follow its attributes
+      if (bFollowing)
+        for (int i = 0; i < aCur.getChildCount (); ++i)
+          if (_existsInSubtree (aCur.getChildAtIndex (i), aRealFilter))
+            return true;
+    }
+    for (; aCur != null; aCur = aCur.getParent ())
+    {
+      final IXdmNode aParent = aCur.getParent ();
+      if (aParent == null)
+        break;
+      final int nIndex = _getChildIndex (aParent, aCur);
+      if (nIndex < 0)
+        continue;
+      if (bFollowing)
+      {
+        final int nCount = aParent.getChildCount ();
+        for (int i = nIndex + 1; i < nCount; ++i)
+          if (_existsInSubtree (aParent.getChildAtIndex (i), aRealFilter))
+            return true;
+      }
+      else
+        for (int i = nIndex - 1; i >= 0; --i)
+          if (_existsInSubtree (aParent.getChildAtIndex (i), aRealFilter))
+            return true;
+    }
+    return false;
+  }
+
+  /**
+   * Collect the elements with a name on the preceding or following axis of a node from the name
+   * index of its document, instead of walking all preceding or following nodes. In a numbered tree
+   * a node's subtree is the interval <code>[getOrder (), getEndOrder ()]</code>: the preceding
+   * elements of a node are those whose subtree ends before the node starts (which excludes its
+   * ancestors), the following elements those that start after its subtree ends. An attribute
+   * shares the preceding nodes of its element, and its following nodes start right after it (the
+   * children of its element are numbered after its attributes).
+   *
+   * @param eAxis
+   *        {@link EAxis#PRECEDING} or {@link EAxis#FOLLOWING}.
+   * @param aNode
+   *        The context node.
+   * @param aName
+   *        The element name to select.
+   * @param aOut
+   *        The list to append to: in reverse document order for the preceding axis, in document
+   *        order for the following axis (axis order).
+   * @return <code>true</code> if the nodes were collected, <code>false</code> (with nothing added)
+   *         if the index cannot be used: a namespace node, a node without a document as root, or a
+   *         tree that is not numbered or is streamed.
+   * @throws IllegalArgumentException
+   *         for any other axis
+   */
+  public static boolean collectNamedPrecedingOrFollowing (@NonNull final EAxis eAxis,
+                                                          @NonNull final IXdmNode aNode,
+                                                          @NonNull final XdmQName aName,
+                                                          @NonNull final List <IXdmNode> aOut)
+  {
+    if (eAxis != EAxis.PRECEDING && eAxis != EAxis.FOLLOWING)
+      throw new IllegalArgumentException ("Not the preceding or following axis: " + eAxis);
+    if (aNode.getKind () == ENodeKind.NAMESPACE || !(aNode.getRoot () instanceof final XdmDocumentNode aDoc))
+      return false;
+    // Built on demand, as walking the axis visits a large part of the document anyway; null if
+    // the tree is not numbered
+    final List <IXdmNode> aElements = aDoc.getElementsByName (aName);
+    if (aElements == null)
+      return false;
+    final int nSize = aElements.size ();
+    if (eAxis == EAxis.FOLLOWING)
+    {
+      final int nAfter = _isAttributeLike (aNode) ? aNode.getOrder () : aNode.getEndOrder ();
+      for (int i = XdmDocumentNode.getLowerBound (aElements, 0, nAfter + 1); i < nSize; ++i)
+        aOut.add (aElements.get (i));
+      return true;
+    }
+    final IXdmNode aStart = _isAttributeLike (aNode) ? aNode.getParent () : aNode;
+    if (aStart == null)
+      return true;
+    final int nStart = aStart.getOrder ();
+    // The elements that start before the node, latest first; the ancestors among them end after
+    // it starts
+    for (int i = XdmDocumentNode.getLowerBound (aElements, 0, nStart) - 1; i >= 0; --i)
+    {
+      final IXdmNode aElement = aElements.get (i);
+      if (aElement.getEndOrder () < nStart)
+        aOut.add (aElement);
+    }
+    return true;
+  }
+
   /**
    * The list of a document's name index that is the complete result of a named child or
    * descendant step from one node, so that a caller can keep a sequence of it instead of copying

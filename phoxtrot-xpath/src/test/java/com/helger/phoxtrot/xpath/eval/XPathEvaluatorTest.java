@@ -151,6 +151,10 @@ public final class XPathEvaluatorTest
   {
     assertEquals (longs (1, 2, 3), ints (eval (seq (lit (1), seq (), seq (lit (2), lit (3))))));
     assertTrue (eval (seq ()).isEmpty ());
+    // Sequences of literals (kept as constants, also nested) and mixed with other items
+    assertEquals (longs (1, 2, 3, 4), ints (eval (seq (lit (1), seq (lit (2), lit (3)), lit (4)))));
+    assertEquals (longs (1, 5, 2), ints (eval (seq (lit (1), dot (), lit (2)), ctx (XdmAtomic.integer (5)))));
+    assertEquals (longs (5, 1, 2), ints (eval (seq (dot (), seq (lit (1), lit (2))), ctx (XdmAtomic.integer (5)))));
   }
 
   @Test

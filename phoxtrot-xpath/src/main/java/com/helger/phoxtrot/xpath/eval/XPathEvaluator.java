@@ -1123,6 +1123,8 @@ public final class XPathEvaluator
     private final XdmQName m_aIndexName;
     // The exact name of a child step, null otherwise
     private final XdmQName m_aChildName;
+    // The exact name of a preceding or following step, null otherwise
+    private final XdmQName m_aOrderAxisName;
     // All predicates select the same nodes whatever the context position is
     private final boolean m_bFocusFreePredicates;
 
@@ -1134,6 +1136,8 @@ public final class XPathEvaluator
       m_aFused = aStep.fused () == null ? null : new CompiledStep (aC, aStep.fused ());
       m_aIndexName = _getIndexableName (aStep);
       m_aChildName = aStep.axis () == EAxis.CHILD ? _getExactName (aStep.test ()) : null;
+      m_aOrderAxisName = aStep.axis () == EAxis.PRECEDING || aStep.axis () == EAxis.FOLLOWING ? _getExactName (aStep.test ())
+                                                                                              : null;
       boolean bFocusFree = true;
       for (final IExpr aPredicate : aStep.predicates ())
         if (!ExprWalker.isFocusFreeBoolean (aPredicate))
@@ -1186,12 +1190,14 @@ public final class XPathEvaluator
     }
     // Filled in place, without the copy of XdmSequence.of (List)
     final XdmSequence.ListBuilder <IXdmNode> aNodes = new XdmSequence.ListBuilder <> ();
-    // Optimisation for the common exact name steps: child elements by name, descendants from the
-    // document's name index; any other step walks the axis
+    // Optimisation for the common exact name steps: child elements by name, descendants and
+    // preceding or following elements from the document's name index; any other step walks the axis
     if (aChildName != null)
       AxisNavigator.collectNamedChildren (aNode, aChildName, aNodes);
     else
-      if (aIndexName == null || !AxisNavigator.collectNamedDescendants (eAxis, List.of (aNode), aIndexName, aNodes))
+      if ((aIndexName == null || !AxisNavigator.collectNamedDescendants (eAxis, List.of (aNode), aIndexName, aNodes)) &&
+          (aStep.m_aOrderAxisName == null ||
+           !AxisNavigator.collectNamedPrecedingOrFollowing (eAxis, aNode, aStep.m_aOrderAxisName, aNodes)))
       {
         final ENodeKind ePrincipal = AxisNavigator.getPrincipalNodeKind (eAxis);
         AxisNavigator.collect (eAxis,
@@ -1523,6 +1529,32 @@ public final class XPathEvaluator
   }
 
   /**
+   * Early exit: does an axis step select at least one node from one context node? A preceding or
+   * following step without predicates and without the name index stops at the first node of the
+   * axis that passes its test, without collecting the axis; any other step collects its candidates
+   * and stops at the first one that passes its predicates.
+   */
+  private static boolean _selectsFromNode (@NonNull final CompiledStep aStep,
+                                           @NonNull final IXdmNode aNode,
+                                           @NonNull final DynamicContext aCtx)
+  {
+    final EAxis eAxis = aStep.m_aStep.axis ();
+    if (aStep.m_aPostfix == null &&
+        aStep.m_aPredicates.length == 0 &&
+        aStep.m_aOrderAxisName == null &&
+        (eAxis == EAxis.PRECEDING || eAxis == EAxis.FOLLOWING))
+    {
+      // Optimisation: exists(preceding::*) needs one node of the axis, not all of them
+      final NodeTest aTest = aStep.m_aStep.test ();
+      final ENodeKind ePrincipal = AxisNavigator.getPrincipalNodeKind (eAxis);
+      return AxisNavigator.existsOnPrecedingOrFollowing (eAxis,
+                                                         aNode,
+                                                         aTest == null ? null : x -> NodeTestMatcher.matches (aTest, x, ePrincipal));
+    }
+    return _hasPassingItem (_collectAxisCandidates (aStep, aNode, aCtx), aStep.m_aPredicates, aCtx);
+  }
+
+  /**
    * Early exit: does an axis step select at least one node from the context items? Every context
    * item is checked to be a node first, as in the full evaluation; then the context nodes are
    * tried one by one until one of them selects a node. Document order and duplicates do not
@@ -1550,7 +1582,7 @@ public final class XPathEvaluator
     for (final IXdmItem aItem : aCurrent)
     {
       aCtx.checkInterrupt ();
-      if (_hasPassingItem (_collectAxisCandidates (aStep, (IXdmNode) aItem, aCtx), aStep.m_aPredicates, aCtx))
+      if (_selectsFromNode (aStep, (IXdmNode) aItem, aCtx))
         return true;
     }
     return false;
@@ -1853,7 +1885,7 @@ public final class XPathEvaluator
           continue;
         if (nLevel == nLevels - 1)
         {
-          if (_hasPassingItem (_collectAxisCandidates (m_aLast, aNode, aCtx), m_aLast.m_aPredicates, aCtx))
+          if (_selectsFromNode (m_aLast, aNode, aCtx))
             return true;
         }
         else
@@ -2030,17 +2062,44 @@ public final class XPathEvaluator
   private static final class SequenceNode extends AbstractCompiledExpr
   {
     private final AbstractCompiledExpr [] m_aItems;
+    // The value of a sequence of only literals (also nested), built once; null otherwise
+    private final XdmSequence m_aConstant;
 
     SequenceNode (@NonNull final ExprCompiler aC, final IExpr.@NonNull SequenceExpr aExpr)
     {
       super (aExpr);
       m_aItems = aC.compileAll (aExpr.items ());
+      m_aConstant = _getConstant (m_aItems);
+    }
+
+    /**
+     * @return The value of a sequence of the given items if every item is a literal or a constant
+     *         sequence, otherwise <code>null</code>.
+     */
+    @Nullable
+    private static XdmSequence _getConstant (@NonNull final AbstractCompiledExpr [] aItems)
+    {
+      if (aItems.length < 2)
+        return null;
+      final XdmSequence.Builder aBuilder = new XdmSequence.Builder ();
+      for (final AbstractCompiledExpr aItem : aItems)
+        if (aItem instanceof final LiteralNode aLiteral)
+          aBuilder.addAll (aLiteral.m_aValue);
+        else
+          if (aItem instanceof final SequenceNode aSequence && aSequence.m_aConstant != null)
+            aBuilder.addAll (aSequence.m_aConstant);
+          else
+            return null;
+      return aBuilder.build ();
     }
 
     @Override
     @NonNull
     XdmSequence evaluate (@NonNull final DynamicContext aCtx)
     {
+      // Optimisation: a sequence of literals, such as ('info', 'warning'), is built once
+      if (m_aConstant != null)
+        return m_aConstant;
       if (m_aItems.length == 1)
         return m_aItems[0].evaluate (aCtx);
       final XdmSequence.Builder aBuilder = new XdmSequence.Builder ();

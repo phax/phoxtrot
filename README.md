@@ -330,6 +330,9 @@ v0.5.1 - work in progress
 * `EThreading.THREAD_POOL` hands a run to an idle pool thread and back without parking either thread for short runs (the pool is no `ThreadPoolExecutor` any more): a tiny transformation on the pool takes about 1.5 microseconds longer than on the calling thread instead of about 5.5, and about 30 % less time when several callers use the pool
 * The memo of loop-invariant calls and filters resolves the variables of an expression to their slots once instead of looking them up by name per evaluation, and stops memoising an expression for the run after 32 evaluations in a row that did not find the kept value
 * New benchmark cases `filter`/`param-unread`, `param-read`, `variable-unread` and `recursion`/`index`
+* A `preceding::` or `following::` step with an element name takes its nodes from the document's name index instead of walking the axis, and `exists(preceding::*)` (or `empty`, or a predicate) stops at the first node of the axis: `contains(preceding::cbc:CustomizationID, 'urn')` for every element of a document is about 20 times faster
+* A sequence of literals such as `('info', 'warning', 'error', 'fatal')` is built once instead of on every evaluation, and a call with only such arguments is not memoised; a stylesheet function called in a loop reuses the state of its body
+* New benchmark workload `expr` (`phoxtrot-xslt-benchmark`) with single test expressions per element: a small stylesheet function as created by SchXslt2, and the preceding axis
 
 v0.5.0 - 2026-11-28
 * New benchmark workload `rounding` (`phoxtrot-xslt-benchmark`) with the rounding stylesheets of the property tests
