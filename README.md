@@ -311,7 +311,7 @@ basis of this project. See [NOTICE](NOTICE).
 
 # News and noteworthy
 
-v0.5.1 - work in progress
+v0.5.1 - 2026-12-02
 * The Docker image contains an AOT cache of JDK 25, created by a training run when the image is built, so that every run starts considerably faster
 * Fixed the Docker image for a non-root user (`--user`): the folder of the JAR was not accessible
 * The Docker image sets `-Djava.security.egd=file:/dev/urandom`, `-XX:MinRAMPercentage=50 -XX:MaxRAMPercentage=80` (the heap follows a memory limit of the container) and the label `org.opencontainers.image.version`
