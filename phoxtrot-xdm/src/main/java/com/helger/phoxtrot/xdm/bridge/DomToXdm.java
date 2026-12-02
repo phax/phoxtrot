@@ -225,6 +225,7 @@ public final class DomToXdm
   {
     if (aAttr.isId ())
       return "ID";
+
     final TypeInfo aType = aAttr.getSchemaTypeInfo ();
     if (aType != null && DTD_TYPE_NAMESPACE.equals (aType.getTypeNamespace ()))
     {
@@ -333,20 +334,22 @@ public final class DomToXdm
   private static void _declareEntities (@NonNull final DocumentType aDocType, @NonNull final XdmTreeBuilder aBuilder)
   {
     final NamedNodeMap aEntities = aDocType.getEntities ();
-    if (aEntities == null)
-      return;
-    for (int i = 0; i < aEntities.getLength (); ++i)
-    {
-      final Entity aEntity = (Entity) aEntities.item (i);
-      final String sName = aEntity.getNodeName ();
-      if (aEntity.getNotationName () != null)
-        aBuilder.unparsedEntityDecl (sName, aEntity.getPublicId (), aEntity.getSystemId (), aEntity.getNotationName ());
-      else
-        if (aEntity.getSystemId () != null)
-          aBuilder.externalEntityDecl (sName, aEntity.getPublicId (), aEntity.getSystemId ());
+    if (aEntities != null)
+      for (int i = 0; i < aEntities.getLength (); ++i)
+      {
+        final Entity aEntity = (Entity) aEntities.item (i);
+        final String sName = aEntity.getNodeName ();
+        if (aEntity.getNotationName () != null)
+          aBuilder.unparsedEntityDecl (sName,
+                                       aEntity.getPublicId (),
+                                       aEntity.getSystemId (),
+                                       aEntity.getNotationName ());
         else
-          aBuilder.internalEntityDecl (sName, "");
-    }
+          if (aEntity.getSystemId () != null)
+            aBuilder.externalEntityDecl (sName, aEntity.getPublicId (), aEntity.getSystemId ());
+          else
+            aBuilder.internalEntityDecl (sName, "");
+      }
   }
 
   /**
@@ -360,9 +363,11 @@ public final class DomToXdm
     final DocumentType aDocType = aDoc == null ? null : aDoc.getDoctype ();
     if (aDocType == null || aDocType.getEntities () == null)
       return null;
+
     final Node aEntity = aDocType.getEntities ().getNamedItem (aRef.getNodeName ());
     if (!(aEntity instanceof final Entity aEnt) || aEnt.getSystemId () == null)
       return null;
+
     return aRef.getBaseURI ();
   }
 

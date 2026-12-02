@@ -98,18 +98,22 @@ public abstract sealed class AbstractXdmParentNode extends AbstractXdmNode permi
   public final void appendChild (@NonNull final IXdmNode aChild)
   {
     ValueEnforcer.notNull (aChild, "Child");
+
     final AbstractXdmNode aRealChild = (AbstractXdmNode) aChild;
     if (aRealChild.getParent () != null)
       throw new IllegalArgumentException ("The child node already has a parent");
+
     // A parentless child can only close a cycle if it is this node or one of its ancestors
     if (aRealChild == this)
       throw new IllegalArgumentException ("A node cannot be appended to itself");
-    // Fast path: an ancestor has children, so a childless node (text, or an element appended before its
-    // content) cannot be one and the walk up is skipped
+
+    // Fast path: an ancestor has children, so a childless node (text, or an element appended before
+    // its content) cannot be one and the walk up is skipped
     if (aRealChild.getChildCount () > 0)
       for (IXdmNode aCur = getParent (); aCur != null; aCur = aCur.getParent ())
         if (aCur == aRealChild)
           throw new IllegalArgumentException ("A node cannot be appended to one of its descendants");
+
     switch (aRealChild.getKind ())
     {
       case ATTRIBUTE:
@@ -119,6 +123,7 @@ public abstract sealed class AbstractXdmParentNode extends AbstractXdmNode permi
       default:
         break;
     }
+
     // A subtree numbered as a tree of its own must not keep that numbering
     aRealChild.internalInvalidateOrder ();
     aRealChild.internalSetParent (this);
@@ -141,11 +146,13 @@ public abstract sealed class AbstractXdmParentNode extends AbstractXdmNode permi
     final AbstractXdmNode aRealChild = (AbstractXdmNode) aChild;
     if (aRealChild.getParent () != this || m_aChildren == null)
       throw new IllegalArgumentException ("Not a child of this node");
+
     // Before detaching, so that the removed subtree is reset as well
     internalInvalidateOrder ();
     final int nIndex = _indexOfChild (aRealChild);
     if (nIndex < 0)
       throw new IllegalArgumentException ("Not a child of this node");
+
     _removeChildAt (nIndex);
     aRealChild.internalSetParent (null);
   }
@@ -238,14 +245,17 @@ public abstract sealed class AbstractXdmParentNode extends AbstractXdmNode permi
   {
     if (m_nChildCount == 0)
       return "";
+
     // The common leaf element with one text child
     if (m_nChildCount == 1 && m_aChildren[0] instanceof final XdmTextNode aText)
       return aText.getValue ();
+
     // Do not recurse - trees may be very deep
     final StringBuilder aSB = new StringBuilder ();
     final ArrayDeque <AbstractXdmNode> aStack = new ArrayDeque <> ();
     for (int i = m_nChildCount - 1; i >= 0; --i)
       aStack.push (m_aChildren[i]);
+
     while (!aStack.isEmpty ())
     {
       final AbstractXdmNode aCur = aStack.pop ();

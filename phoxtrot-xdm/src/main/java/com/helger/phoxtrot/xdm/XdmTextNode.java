@@ -59,10 +59,12 @@ public final class XdmTextNode extends AbstractXdmValueNode
     final Object aValue = internalGetRawValue ();
     if (aValue instanceof final String sValue)
       return sValue;
+
     return PENDING_TEXT_LOCK.writeLockedGet (() -> {
       final Object aCur = internalGetRawValue ();
       if (aCur instanceof final String sCur)
         return sCur;
+
       final String ret = aCur.toString ();
       internalSetRawValue (ret);
       return ret;
@@ -82,6 +84,7 @@ public final class XdmTextNode extends AbstractXdmValueNode
     ValueEnforcer.notNull (sText, "Text");
     if (sText.isEmpty ())
       return;
+
     final Object aValue = internalGetRawValue ();
     if (aValue instanceof final StringBuilder aPending)
       aPending.append (sText);
