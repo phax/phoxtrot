@@ -18,22 +18,31 @@ package com.helger.phoxtrot.xslt.compile;
 
 import static org.junit.Assert.assertEquals;
 
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.junit.Test;
 
+import com.helger.phoxtrot.xdm.XdmQName;
 import com.helger.phoxtrot.xpath.context.DynamicContext;
 import com.helger.phoxtrot.xpath.fn.FunctionLibrary;
 import com.helger.phoxtrot.xpath.fn.IXPathFunction;
+import com.helger.phoxtrot.xpath.value.XdmAtomic;
 import com.helger.phoxtrot.xpath.value.XdmSequence;
+import com.helger.phoxtrot.xslt.IXsltTraceListener;
 import com.helger.phoxtrot.xslt.XsltCompileOptions;
 import com.helger.phoxtrot.xslt.XsltCompiler;
 import com.helger.phoxtrot.xslt.XsltExecutable;
 import com.helger.phoxtrot.xslt.XsltTransformRequest;
+import com.helger.phoxtrot.xslt.XsltTraceFunction;
+import com.helger.phoxtrot.xslt.XsltTraceInstruction;
 import com.helger.phoxtrot.xslt.XsltTransformResult;
+import com.helger.phoxtrot.xslt.runtime.RunIndependentValue;
 
 /**
  * Pure stylesheet functions ({@link FunctionPurity}): their calls are kept per transformation by the
@@ -237,5 +246,139 @@ public final class FunctionPurityTest
                         "<xsl:apply-templates select='1 to 3' mode='m'/>",
                         aPure,
                         aImpure).principalSerialized ());
+  }
+
+  @Test
+  public void testLiteralWithMatchingAs ()
+  {
+    // SchXslt2 declares the severity with "as"; a literal that matches it is bound to the literal,
+    // so the map that uses it is invariant and the pure call is made once per run
+    final CountingFunction aPure = new CountingFunction (true);
+    final CountingFunction aImpure = new CountingFunction (false);
+    assertEquals ("x x x ",
+                  _run ("<xsl:template match='.' mode='m'><xsl:variable name='sev' as='xs:string' select=\"'x'\"/>" +
+                        "<xsl:variable name='m' as='map(xs:string, xs:string)'><xsl:map><xsl:map-entry key=\"'a'\" select='p:pure($sev)'/>" +
+                        "</xsl:map></xsl:variable><xsl:value-of select=\"$m('a')\"/><xsl:text> </xsl:text></xsl:template>" +
+                        IT +
+                        "<xsl:apply-templates select='1 to 3' mode='m'/>",
+                        aPure,
+                        aImpure).principalSerialized ());
+    assertEquals (1, aPure.m_aCalls.get ());
+    // A subtype of the declared type is no conversion either
+    assertEquals ("3",
+                  _run (IT + "<xsl:variable name='d' as='xs:decimal' select='3'/><xsl:value-of select='$d'/>", aPure, aImpure)
+                                                                                                                  .principalSerialized ());
+    // A literal that does not match still raises the type error when it is read
+    assertEquals ("ok XTTE0570",
+                  _run (IT +
+                        "<xsl:text>ok </xsl:text><xsl:try xmlns:err='http://www.w3.org/2005/xqt-errors'>" +
+                        "<xsl:variable name='v' as='xs:integer' select=\"'a'\"/><xsl:value-of select='$v'/>" +
+                        "<xsl:catch><xsl:value-of select='local-name-from-QName($err:code)'/></xsl:catch></xsl:try>",
+                        aPure,
+                        aImpure).principalSerialized ());
+  }
+
+  /** Counts the function bodies and the given instructions a transformation runs. */
+  private static final class CountingTraceListener implements IXsltTraceListener
+  {
+    private final String m_sInstruction;
+    private final AtomicInteger m_aFunctions = new AtomicInteger ();
+    private final AtomicInteger m_aInstructions = new AtomicInteger ();
+
+    CountingTraceListener (@NonNull final String sInstruction)
+    {
+      m_sInstruction = sInstruction;
+    }
+
+    public void onFunctionEnter (@NonNull final XsltTraceFunction aFunction)
+    {
+      m_aFunctions.incrementAndGet ();
+    }
+
+    public boolean isTraceInstructions ()
+    {
+      return true;
+    }
+
+    public void onInstructionEnter (@NonNull final XsltTraceInstruction aInstruction)
+    {
+      if (aInstruction.name ().localName ().equals (m_sInstruction))
+        m_aInstructions.incrementAndGet ();
+    }
+  }
+
+  @NonNull
+  private static String _transform (@NonNull final XsltExecutable aExec,
+                                    @Nullable final IXsltTraceListener aListener,
+                                    @Nullable final OffsetDateTime aNow,
+                                    @Nullable final String sParam)
+  {
+    final XsltTransformRequest aRequest = new XsltTransformRequest ().setTraceListener (aListener).setCurrentDateTime (aNow);
+    if (sParam != null)
+      aRequest.params ().put (new XdmQName ("g"), XdmSequence.of (XdmAtomic.string (sParam)));
+    return aExec.transform (aRequest).principalSerialized ();
+  }
+
+  @Test
+  public void testRunIndependentValues () throws Exception
+  {
+    // A function and a variable that depend on nothing of the transformation are computed once for
+    // all runs of the stylesheet, also on another thread
+    final XsltExecutable aExec = XsltCompiler.compile (HEAD +
+                                                       "<xsl:function name='f:sev' as='xs:integer'><xsl:param name='s' as='xs:string'/>" +
+                                                       "<xsl:sequence select=\"if ($s = 'info') then 1 else 2\"/></xsl:function>" +
+                                                       "<xsl:template match='.' mode='m'><xsl:variable name='sev' as='xs:string' select=\"'info'\"/>" +
+                                                       "<xsl:variable name='m' as='map(xs:string, xs:integer)'><xsl:map>" +
+                                                       "<xsl:map-entry key=\"'a'\" select='f:sev($sev)'/><xsl:map-entry key=\"'b'\" select='3'/>" +
+                                                       "</xsl:map></xsl:variable><xsl:value-of select=\"$m('a') + $m('b')\"/><xsl:text> </xsl:text></xsl:template>" +
+                                                       IT +
+                                                       "<xsl:apply-templates select='1 to 3' mode='m'/><xsl:value-of select=\"f:sev('x')\"/>" +
+                                                       END,
+                                                       new XsltCompileOptions ());
+    // Created once: the values of f:sev('info') and f:sev('x') and the map
+    final long nCreated = RunIndependentValue.getCreatedCount ();
+    assertEquals ("4 4 4 2", _transform (aExec, null, null, null));
+    assertEquals (nCreated + 3, RunIndependentValue.getCreatedCount ());
+    assertEquals ("4 4 4 2", _transform (aExec, null, null, null));
+    final Thread aThread = new Thread ( () -> assertEquals ("4 4 4 2", _transform (aExec, null, null, null)));
+    aThread.start ();
+    aThread.join ();
+    assertEquals (nCreated + 3, RunIndependentValue.getCreatedCount ());
+
+    // A run with a trace listener neither uses nor keeps them: every run reports the same, the
+    // function body once per argument value (then kept per run), the map entries once
+    for (int i = 0; i < 2; ++i)
+    {
+      final CountingTraceListener aListener = new CountingTraceListener ("map-entry");
+      assertEquals ("4 4 4 2", _transform (aExec, aListener, null, null));
+      assertEquals (2, aListener.m_aFunctions.get ());
+      assertEquals (2, aListener.m_aInstructions.get ());
+    }
+    assertEquals (nCreated + 3, RunIndependentValue.getCreatedCount ());
+
+    // Still computed per run: a value that reads a global parameter, the current date and time, or
+    // the implicit timezone (kept, but only used by a run with the same one)
+    final XsltExecutable aExec2 = XsltCompiler.compile (HEAD +
+                                                        "<xsl:param name='g' as='xs:string' select=\"'-'\"/>" +
+                                                        "<xsl:function name='f:g' as='xs:string'><xsl:sequence select='$g'/></xsl:function>" +
+                                                        "<xsl:function name='f:now' as='xs:string'><xsl:sequence select='string(current-dateTime())'/></xsl:function>" +
+                                                        "<xsl:function name='f:tz' as='xs:boolean'><xsl:sequence select=" +
+                                                        "\"xs:dateTime('2020-01-01T00:00:00') lt xs:dateTime('2020-01-01T00:30:00Z')\"/></xsl:function>" +
+                                                        "<xsl:template match='.' mode='m'><xsl:variable name='v' select='$g || 1'/><xsl:variable name='w'" +
+                                                        " select=\"xs:time('00:00:00') lt xs:time('00:30:00Z')\"/><xsl:value-of select='$v, $w'/></xsl:template>" +
+                                                        IT +
+                                                        "<xsl:value-of select='f:g(), f:now(), f:tz()'/><xsl:text> </xsl:text><xsl:apply-templates select='1' mode='m'/>" +
+                                                        END,
+                                                        new XsltCompileOptions ());
+    assertEquals ("a 2020-01-01T10:00:00+01:00 true a1 true",
+                  _transform (aExec2, null, OffsetDateTime.of (2020, 1, 1, 10, 0, 0, 0, ZoneOffset.ofHours (1)), "a"));
+    // Same implicit timezone, another parameter and time
+    assertEquals ("b 2021-01-01T10:00:00+01:00 true b1 true",
+                  _transform (aExec2, null, OffsetDateTime.of (2021, 1, 1, 10, 0, 0, 0, ZoneOffset.ofHours (1)), "b"));
+    // Another implicit timezone only
+    assertEquals ("b 2021-01-01T10:00:00-01:00 false b1 false",
+                  _transform (aExec2, null, OffsetDateTime.of (2021, 1, 1, 10, 0, 0, 0, ZoneOffset.ofHours (-1)), "b"));
+    assertEquals ("a 2020-01-01T10:00:00+01:00 true a1 true",
+                  _transform (aExec2, null, OffsetDateTime.of (2020, 1, 1, 10, 0, 0, 0, ZoneOffset.ofHours (1)), "a"));
   }
 }

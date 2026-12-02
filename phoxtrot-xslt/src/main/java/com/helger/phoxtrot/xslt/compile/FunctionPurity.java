@@ -21,6 +21,8 @@ import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Predicate;
 
 import org.jspecify.annotations.NonNull;
 
@@ -68,6 +70,12 @@ public final class FunctionPurity
 {
   /** The maximum length of a chain of calls that is followed. */
   private static final int MAX_DEPTH = 256;
+
+  /**
+   * The listed built-in functions whose value is the same within a run but not between runs (the
+   * implicit timezone and the default language are recorded with a kept value instead).
+   */
+  private static final Set <String> RUN_DEPENDENT_FUNCTIONS = Set.of ("current-dateTime", "current-date", "current-time");
 
   @PresentForCodeCoverage
   private static final FunctionPurity INSTANCE = new FunctionPurity ();
@@ -174,6 +182,97 @@ public final class FunctionPurity
   }
 
   /**
+   * @return <code>true</code> if a static call resolves to a built-in function (see
+   *         {@link #_isBuiltIn(IExpr.FunctionCallExpr, FunctionLibrary)}) whose value is the same in
+   *         every run. Fails closed on the local name only.
+   */
+  private static boolean _isRunIndependentBuiltIn (final IExpr.@NonNull FunctionCallExpr aCall,
+                                                   @NonNull final FunctionLibrary aLib)
+  {
+    return !RUN_DEPENDENT_FUNCTIONS.contains (aCall.name ().localName ()) && _isBuiltIn (aCall, aLib);
+  }
+
+  /**
+   * @return <code>true</code> if an expression references a variable that is neither a local
+   *         variable or parameter of the stylesheet (a frame variable) nor unknown to its static
+   *         context (a variable the expression binds itself): a global variable or parameter, whose
+   *         value can differ between runs. A name the expression binds that is also the name of a
+   *         global variable counts as a reference to it (fails closed).
+   */
+  private static boolean _referencesGlobalVariable (@NonNull final XPathExpr aExpr)
+  {
+    final StaticContext aStatic = aExpr.getStaticContext ();
+    for (final XdmQName aName : ExprWalker.getAllVariableReferences (aExpr.getExpression ()))
+      if (aStatic.getFrameVariable (aName) == null && aStatic.isVariableDeclared (aName))
+        return true;
+    return false;
+  }
+
+  /**
+   * Decide whether one pure function is run-independent: its body references no global variable
+   * or parameter, calls none of {@link #RUN_DEPENDENT_FUNCTIONS} and calls only built-in functions
+   * and other run-independent stylesheet functions (no extension function, which only promises the
+   * same value within one run).
+   *
+   * @param aFunction
+   *        The function.
+   * @param aDecided
+   *        The functions decided so far, with the functions being decided as <code>false</code>.
+   * @param nDepth
+   *        The number of functions being decided, limited by {@link #MAX_DEPTH}.
+   * @return <code>true</code> if the function is run-independent.
+   */
+  private static boolean _isRunIndependentRecursive (@NonNull final UserFunction aFunction,
+                                                     @NonNull final Map <UserFunction, Boolean> aDecided,
+                                                     final int nDepth)
+  {
+    final Boolean aKnown = aDecided.get (aFunction);
+    if (aKnown != null)
+      return aKnown.booleanValue ();
+    final List <XPathExpr> aExprs = aFunction.getBodyExpressions ();
+    if (!aFunction.isDeterministic () || aExprs == null || nDepth > MAX_DEPTH)
+    {
+      aDecided.put (aFunction, Boolean.FALSE);
+      return false;
+    }
+    aDecided.put (aFunction, Boolean.FALSE);
+    boolean bRunIndependent = true;
+    for (final XPathExpr aExpr : aExprs)
+    {
+      if (!_isRunIndependentExpr (aExpr, x -> _isRunIndependentRecursive (x, aDecided, nDepth + 1)))
+      {
+        bRunIndependent = false;
+        break;
+      }
+    }
+    aDecided.put (aFunction, Boolean.valueOf (bRunIndependent));
+    return bRunIndependent;
+  }
+
+  /**
+   * @return <code>true</code> if a determined expression (see
+   *         {@link ExprWalker#isDeterminedByContextItem(IExpr, java.util.function.Predicate, java.util.function.Predicate)})
+   *         references no global variable and calls only run-independent built-in functions and
+   *         the stylesheet functions the predicate accepts.
+   */
+  private static boolean _isRunIndependentExpr (@NonNull final XPathExpr aExpr,
+                                                @NonNull final Predicate <UserFunction> aRunIndependentFunction)
+  {
+    if (_referencesGlobalVariable (aExpr))
+      return false;
+    final FunctionLibrary aLib = aExpr.getStaticContext ().getFunctionLibrary ();
+    return ExprWalker.isDeterminedByContextItem (aExpr.getExpression (),
+                                                 x -> _isRunIndependentBuiltIn (x, aLib),
+                                                 x -> {
+                                                   final FunctionDef aDef = x.site ()
+                                                                             .getFunction (aLib, x.name (), x.args ().size ());
+                                                   return aDef != null &&
+                                                          aDef.getImpl () instanceof final UserFunction aCalled &&
+                                                          aRunIndependentFunction.test (aCalled);
+                                                 });
+  }
+
+  /**
    * Decide whether one function is pure.
    *
    * @param aFunction
@@ -230,8 +329,11 @@ public final class FunctionPurity
    * the listed built-in functions and pure functions only) and reference no local variable or
    * parameter other than one bound to a literal (global variables and parameters, and the
    * variables an expression binds itself, are the same within a transformation). A variable bound
-   * to a literal is left as it is. Called once at the end of the compilation, after
-   * {@link #decide(List)}.
+   * to a literal is left as it is. An invariant variable is also run-independent
+   * ({@link LocalVariable#setRunIndependent(boolean)}, its value kept for all runs of the
+   * stylesheet) if its expressions reference no global variable or parameter and call none of
+   * {@link #RUN_DEPENDENT_FUNCTIONS} and no stylesheet function that is not run-independent. Called
+   * once at the end of the compilation, after {@link #decide(List)}.
    *
    * @param aVariables
    *        The local variables.
@@ -277,13 +379,29 @@ public final class FunctionPurity
           break;
       }
       aVariable.setInvariant (bInvariant);
+      if (bInvariant)
+      {
+        // The value is focus-independent (checked above); the walk only adds the stricter
+        // conditions on variables and calls
+        boolean bRunIndependent = true;
+        for (final XPathExpr aExpr : aExprs)
+          if (!_isRunIndependentExpr (aExpr, UserFunction::isRunIndependent))
+          {
+            bRunIndependent = false;
+            break;
+          }
+        aVariable.setRunIndependent (bRunIndependent);
+      }
+      else
+        aVariable.setRunIndependent (false);
     }
   }
 
   /**
    * Decide for all stylesheet functions of a compilation whether they are pure, and set the
-   * result ({@link UserFunction#setDeterministic(boolean)}). Called once at the end of the
-   * compilation, when the function libraries are complete.
+   * result ({@link UserFunction#setDeterministic(boolean)}), then whether the pure ones are
+   * run-independent ({@link UserFunction#setRunIndependent(boolean)}). Called once at the end of
+   * the compilation, when the function libraries are complete.
    *
    * @param aFunctions
    *        The functions.
@@ -293,5 +411,9 @@ public final class FunctionPurity
     final Map <UserFunction, Boolean> aDecided = new IdentityHashMap <> ();
     for (final UserFunction aFunction : aFunctions)
       aFunction.setDeterministic (_isPureRecursive (aFunction, aDecided, 0));
+    // Second pass, once every function's purity is known
+    final Map <UserFunction, Boolean> aRunIndependent = new IdentityHashMap <> ();
+    for (final UserFunction aFunction : aFunctions)
+      aFunction.setRunIndependent (_isRunIndependentRecursive (aFunction, aRunIndependent, 0));
   }
 }

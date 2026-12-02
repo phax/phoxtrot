@@ -444,7 +444,20 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   end of compilation: select without content, or content with `as` of only pure-function instructions, `xsl:map` and
   `xsl:map-entry`; focus-independent expressions with listed built-ins and pure functions; references only to
   global variables, expression-bound variables and local variables bound to a literal) keeps its value in the run
-  data of the engine (`LocalVariable.isInvariant`): still lazy, an error is not kept. The expressions of a value and
+  data of the engine (`LocalVariable.isInvariant`): still lazy, an error is not kept. A literal `select` with an `as`
+  the literal matches without conversion (`SequenceTypeMatcher.matches`) counts as bound to the literal too.
+  Run-independent values (`FunctionPurity`, second pass: pure functions and invariant variables that reference no
+  global variable or parameter, call no `current-dateTime`/`current-date`/`current-time` and only built-ins or other
+  run-independent stylesheet functions, no extension function) are kept by the compiled stylesheet for all runs
+  (`runtime.RunIndependentValue`: only atomic values, maps and arrays, recorded with the implicit timezone and default
+  language of the run that computed them and used only by a run with the same ones; errors not kept): the call values
+  of such a function by the memo key of its atomic arguments (`UserFunction`, a `ConcurrentHashMap`, at most 256
+  entries), and the value of such a variable in a volatile field of `LocalVariable`, read only when a run evaluates it
+  for the first time (reading it on every binding instead of the per-run value measured slower). A run with a trace
+  listener neither uses nor keeps them (a trace must not depend on earlier runs); tests count creations with
+  `RunIndependentValue.getCreatedCount ()`. A new run-dependent
+  input of the dynamic context (one a request can set) must be recorded in `RunIndependentValue` or make the value
+  run-dependent. The expressions of a value and
   of a function body are collected while they compile (`StylesheetCompiler.compileCollecting`, nested).
   Template parameters: a non-tunnel `xsl:with-param` of a template invocation whose `select` is only a reference to a
   local variable that is still a lazy value (`VariableDef.getSelectFrameSlot`) is passed lazily

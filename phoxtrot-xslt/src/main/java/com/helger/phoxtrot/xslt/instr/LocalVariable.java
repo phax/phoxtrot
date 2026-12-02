@@ -25,12 +25,15 @@ import com.helger.annotation.concurrent.Immutable;
 import com.helger.annotation.concurrent.NotThreadSafe;
 import com.helger.phoxtrot.xpath.XPathException;
 import com.helger.phoxtrot.xpath.ast.IExpr;
+import com.helger.phoxtrot.xpath.context.DynamicContext;
 import com.helger.phoxtrot.xpath.context.VariableFrame;
 import com.helger.phoxtrot.xpath.context.VariableSlot;
+import com.helger.phoxtrot.xpath.eval.SequenceTypeMatcher;
 import com.helger.phoxtrot.xpath.value.XdmSequence;
 import com.helger.phoxtrot.xslt.compile.XPathExpr;
 import com.helger.phoxtrot.xslt.model.VariableDef;
 import com.helger.phoxtrot.xslt.runtime.LazyVariableException;
+import com.helger.phoxtrot.xslt.runtime.RunIndependentValue;
 import com.helger.phoxtrot.xslt.runtime.TryScope;
 import com.helger.phoxtrot.xslt.runtime.XsltContext;
 import com.helger.phoxtrot.xslt.tree.AbstractXslNode;
@@ -78,7 +81,13 @@ public final class LocalVariable implements IBindingInstruction
           // an error is not kept
           final InvariantValue aKept = aCtx.getEngine ().getRunData (m_aOwner, InvariantValue::new);
           if (aKept.m_aValue == null)
-            aKept.m_aValue = m_aOwner.m_aDef.evaluate (aCtx);
+          {
+            // A run with a trace listener reports every evaluation, independent of earlier runs
+            if (m_aOwner.m_bRunIndependent && aCtx.getEngine ().getTraceListener () == null)
+              aKept.m_aValue = m_aOwner._getRunIndependentValue (aCtx);
+            else
+              aKept.m_aValue = m_aOwner.m_aDef.evaluate (aCtx);
+          }
           return aKept.m_aValue;
         }
         return m_aOwner.m_aDef.evaluate (aCtx);
@@ -109,9 +118,33 @@ public final class LocalVariable implements IBindingInstruction
   // can be invariant) and whether the value is the same everywhere in a transformation
   private List <XPathExpr> m_aValueExpressions;
   private boolean m_bInvariant;
-  // The value of a variable whose select is a literal (no "as", no content), the same object for
-  // every binding; null otherwise
+  // Set while compiling: whether the value depends on nothing of the transformation
+  private boolean m_bRunIndependent;
+  // The value of a run-independent variable, shared by all runs of the stylesheet (an immutable
+  // value, written by whichever run computes it first); null before
+  private volatile RunIndependentValue m_aRunIndependentValue;
+  // The value of a variable whose select is a literal (no "as", or one the literal matches without
+  // conversion, and no content), the same object for every binding; null otherwise
   private final XdmSequence m_aConstant;
+
+  /**
+   * @return The value of a variable whose select is a literal, without content and without an
+   *         "as" or with one the literal matches; <code>null</code> for any other variable.
+   */
+  @Nullable
+  private static XdmSequence _getConstant (@NonNull final VariableDef aDef)
+  {
+    if (aDef.getSelect () == null || (aDef.getBody () != null && !aDef.getBody ().isEmpty ()))
+      return null;
+    if (!(aDef.getSelect ().getExpression () instanceof final IExpr.LiteralExpr aLiteral))
+      return null;
+    // A literal that matches the declared type is not converted (as="xs:string" select="'fatal'",
+    // as SchXslt2 writes it), so its value is the literal itself as well; one that does not match
+    // raises its type error when the variable is read
+    if (aDef.getAs () != null && !SequenceTypeMatcher.matches (aLiteral.sequence (), aDef.getAs ()))
+      return null;
+    return aLiteral.sequence ();
+  }
 
   /**
    * Create a local variable instruction.
@@ -125,10 +158,35 @@ public final class LocalVariable implements IBindingInstruction
   {
     m_aDef = aDef;
     m_aSlot = aSlot;
-    m_aConstant = aDef.getSelect () != null &&
-                  aDef.getAs () == null &&
-                  (aDef.getBody () == null || aDef.getBody ().isEmpty ()) &&
-                  aDef.getSelect ().getExpression () instanceof final IExpr.LiteralExpr aLiteral ? aLiteral.sequence () : null;
+    m_aConstant = _getConstant (aDef);
+  }
+
+  /**
+   * Get the value of a run-independent variable for a run without a trace listener that has not
+   * evaluated it yet: the value kept for all runs of the stylesheet if it was computed with the
+   * same implicit timezone and default language, otherwise the evaluated value, which is then kept
+   * if it can be shared.
+   *
+   * @param aCtx
+   *        The context of the declaration.
+   * @return The value. Never <code>null</code>.
+   */
+  @NonNull
+  private XdmSequence _getRunIndependentValue (@NonNull final XsltContext aCtx)
+  {
+    // Optimisation: a value that depends on nothing of the transformation is kept for all runs of
+    // the stylesheet (SchXslt2 builds the same severity map in every rule, often only once per
+    // transformation); the run-wide settings are read from the pattern context, which is never
+    // created anew
+    final DynamicContext aRunCtx = aCtx.getEngine ().getPatternContext ();
+    final RunIndependentValue aKept = m_aRunIndependentValue;
+    if (aKept != null && aKept.isValidFor (aRunCtx))
+      return aKept.getValue ();
+    final XdmSequence ret = m_aDef.evaluate (aCtx);
+    final RunIndependentValue aNew = RunIndependentValue.createIfShareable (ret, aRunCtx);
+    if (aNew != null)
+      m_aRunIndependentValue = aNew;
+    return ret;
   }
 
   /**
@@ -183,6 +241,29 @@ public final class LocalVariable implements IBindingInstruction
   public boolean isInvariant ()
   {
     return m_bInvariant;
+  }
+
+  /**
+   * Set whether the value of an invariant variable depends on nothing of the transformation, so
+   * that a value made of atomic values, maps and arrays is kept for all runs of the stylesheet
+   * (see {@link RunIndependentValue}). Only while compiling, together with
+   * {@link #setInvariant(boolean)}.
+   *
+   * @param bRunIndependent
+   *        <code>true</code> if the value is run-independent.
+   */
+  public void setRunIndependent (final boolean bRunIndependent)
+  {
+    m_bRunIndependent = bRunIndependent;
+  }
+
+  /**
+   * @return <code>true</code> if the value of the variable can be kept for all runs of the
+   *         stylesheet.
+   */
+  public boolean isRunIndependent ()
+  {
+    return m_bRunIndependent;
   }
 
   /**

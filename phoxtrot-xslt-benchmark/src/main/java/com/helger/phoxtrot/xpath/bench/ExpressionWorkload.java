@@ -56,6 +56,9 @@ import com.helger.phoxtrot.xslt.XsltTransformRequest;
  * SchXslt2 does (<code>xsl:map-entry</code> with <code>&lt;xsl:variable name="severity"
  * select="'fatal'"/&gt;&lt;xsl:sequence select="f:ns($severity)"/&gt;</code>) and reads one entry
  * (K4)</li>
+ * <li><code>template-map-as</code>: as <code>template-map</code> with the declared types SchXslt2
+ * writes, <code>as="xs:string"</code> on the severity and <code>map(xs:string, xs:integer)</code>
+ * on the map (suggestion S61, follow-up)</li>
  * </ul>
  * The template cases output one character per element the template accepts and count them.
  * Measured: one transformation including the serialisation of the text result; not measured:
@@ -105,15 +108,25 @@ public final class ExpressionWorkload implements IWorkload
     }
   }
 
-  /** The body of the template of the case <code>template-map</code>: a 20-entry map as SchXslt2 builds it. */
+  /**
+   * The body of the template of the cases <code>template-map</code> and <code>template-map-as</code>:
+   * a 20-entry map as SchXslt2 builds it.
+   *
+   * @param bTyped
+   *        <code>true</code> for the declared types SchXslt2 writes (<code>as="xs:string"</code> on
+   *        the severity, <code>map(xs:string, xs:integer)</code>).
+   */
   @NonNull
-  private static String _getMapTemplate ()
+  private static String _getMapTemplate (final boolean bTyped)
   {
-    final StringBuilder aSB = new StringBuilder ("<xsl:variable name=\"m\" as=\"map(*)\"><xsl:map>");
+    final StringBuilder aSB = new StringBuilder ("<xsl:variable name=\"m\" as=\"");
+    aSB.append (bTyped ? "map(xs:string, xs:integer)" : "map(*)").append ("\"><xsl:map>");
     for (int i = 0; i < 20; ++i)
       aSB.append ("<xsl:map-entry key=\"'d")
          .append (i)
-         .append ("'\"><xsl:variable name=\"severity\" select=\"'fatal'\"/><xsl:sequence select=\"f:ns($severity)\"/></xsl:map-entry>");
+         .append ("'\"><xsl:variable name=\"severity\"")
+         .append (bTyped ? " as=\"xs:string\"" : "")
+         .append (" select=\"'fatal'\"/><xsl:sequence select=\"f:ns($severity)\"/></xsl:map-entry>");
     aSB.append ("</xsl:map></xsl:variable><xsl:if test=\"map:get($m, 'd3') ge 0\">x</xsl:if>");
     return aSB.toString ();
   }
@@ -146,7 +159,12 @@ public final class ExpressionWorkload implements IWorkload
                                                                                   NS_FUNCTION,
                                                                                   ECount.NONE,
                                                                                   "<xsl:if test=\"f:ns('info') ge 5\">x</xsl:if>"),
-                                                              new ExpressionCase ("template-map", "", NS_FUNCTION, ECount.ALL, _getMapTemplate ()));
+                                                              new ExpressionCase ("template-map", "", NS_FUNCTION, ECount.ALL, _getMapTemplate (false)),
+                                                              new ExpressionCase ("template-map-as",
+                                                                                  "",
+                                                                                  NS_FUNCTION,
+                                                                                  ECount.ALL,
+                                                                                  _getMapTemplate (true)));
 
   private final ExpressionCase m_aCase;
   private final int m_nSize;

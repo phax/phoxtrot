@@ -44,7 +44,7 @@ import org.openjdk.jmh.annotations.Warmup;
 @Fork (value = 1, jvmArgsAppend = { "-Xmx3g", "-Xss8m" })
 public class ExpressionBenchmark
 {
-  @Param ({ "call", "call-constant", "call-inline", "preceding-contains", "preceding-exists", "preceding-any", "call-literal", "call-literal-inline", "template-literal", "template-map" })
+  @Param ({ "call", "call-constant", "call-inline", "preceding-contains", "preceding-exists", "preceding-any", "call-literal", "call-literal-inline", "template-literal", "template-map", "template-map-as" })
   public String m_sCase;
 
   /** The number of elements of the document. */

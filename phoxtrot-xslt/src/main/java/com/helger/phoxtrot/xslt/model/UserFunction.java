@@ -17,6 +17,8 @@
 package com.helger.phoxtrot.xslt.model;
 
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
@@ -44,6 +46,7 @@ import com.helger.phoxtrot.xslt.XsltException.FunctionFrame;
 import com.helger.phoxtrot.xslt.XsltTraceFunction;
 import com.helger.phoxtrot.xslt.compile.XPathExpr;
 import com.helger.phoxtrot.xslt.instr.SequenceConstructor;
+import com.helger.phoxtrot.xslt.runtime.RunIndependentValue;
 import com.helger.phoxtrot.xslt.runtime.SequenceOutput;
 import com.helger.phoxtrot.xslt.runtime.XsltContext;
 import com.helger.phoxtrot.xslt.tree.XslElement;
@@ -59,6 +62,9 @@ import com.helger.phoxtrot.xslt.tree.XslElement;
 @NotThreadSafe
 public final class UserFunction implements IXPathFunction
 {
+  /** The maximum number of call values a run-independent function keeps for all runs. */
+  private static final int MAX_RUN_INDEPENDENT_VALUES = 256;
+
   private final XslElement m_aElement;
   private final XdmQName m_aName;
   private final ICommonsList <VariableDef> m_aParams;
@@ -68,6 +74,9 @@ public final class UserFunction implements IXPathFunction
   // whether the function is pure
   private List <XPathExpr> m_aBodyExpressions;
   private boolean m_bDeterministic;
+  // The values of the calls of a run-independent function by the memo key of their arguments,
+  // shared by all runs of the stylesheet; null unless the function is run-independent
+  private Map <ICommonsList <Object>, RunIndependentValue> m_aRunIndependentValues;
   private SequenceConstructor m_aBody = SequenceConstructor.EMPTY;
   private boolean m_bMemoize;
 
@@ -225,6 +234,29 @@ public final class UserFunction implements IXPathFunction
   }
 
   /**
+   * Set whether the function is run-independent: pure, and its value depends on nothing of the
+   * transformation (see {@link com.helger.phoxtrot.xslt.compile.FunctionPurity}), so that the
+   * values of its calls with atomic arguments are kept for all runs of the stylesheet. Only while
+   * compiling, after {@link #setDeterministic(boolean)}.
+   *
+   * @param bRunIndependent
+   *        <code>true</code> if it is run-independent.
+   */
+  public void setRunIndependent (final boolean bRunIndependent)
+  {
+    m_aRunIndependentValues = bRunIndependent ? new ConcurrentHashMap <> () : null;
+  }
+
+  /**
+   * @return <code>true</code> if the values of the calls of the function are kept for all runs of
+   *         the stylesheet.
+   */
+  public boolean isRunIndependent ()
+  {
+    return m_aRunIndependentValues != null;
+  }
+
+  /**
    * Set whether the results of the function are cached.
    *
    * @param bMemoize
@@ -264,12 +296,14 @@ public final class UserFunction implements IXPathFunction
    *
    * @param aArgs
    *        The converted arguments.
+   * @param bAtomicOnly
+   *        <code>true</code> if a node makes the arguments unusable as a key.
    * @return The memo key of the arguments, or <code>null</code> if they cannot
    *         be used as a key (an argument holds a function item, map or
-   *         array).
+   *         array, or with <code>bAtomicOnly</code> a node).
    */
   @Nullable
-  private static ICommonsList <Object> _getMemoKey (@NonNull final List <XdmSequence> aArgs)
+  private static ICommonsList <Object> _getMemoKey (@NonNull final List <XdmSequence> aArgs, final boolean bAtomicOnly)
   {
     final ICommonsList <Object> ret = new CommonsArrayList <> ();
     for (final XdmSequence aArg : aArgs)
@@ -277,9 +311,14 @@ public final class UserFunction implements IXPathFunction
       final ICommonsList <Object> aItems = new CommonsArrayList <> ();
       for (final IXdmItem aItem : aArg)
         if (aItem instanceof final XdmAtomic aAtomic)
+        {
+          // A value of a schema type is not told apart from its primitive type by the key
+          if (bAtomicOnly && aAtomic.getSchemaType () != null)
+            return null;
           aItems.add (aAtomic.getType ().getQualifiedName () + " " + AtomicComparator.getMapKey (aAtomic));
+        }
         else
-          if (aItem instanceof final IXdmNode aNode)
+          if (!bAtomicOnly && aItem instanceof final IXdmNode aNode)
             aItems.add (new NodeKey (aNode));
           else
             return null;
@@ -390,11 +429,43 @@ public final class UserFunction implements IXPathFunction
   }
 
   /**
+   * Call the function, with the cache of the run if memoisation is on.
+   *
+   * @param aCaller
+   *        The context of the caller.
+   * @param aArgs
+   *        The arguments.
+   * @return The converted result.
+   */
+  @NonNull
+  private XdmSequence _invokeMemoized (@NonNull final XsltContext aCaller, @NonNull final List <XdmSequence> aArgs)
+  {
+    if (m_bMemoize)
+    {
+      final ICommonsList <Object> aKey = _getMemoKey (aArgs, false);
+      if (aKey != null)
+      {
+        final ICommonsMap <ICommonsList <Object>, XdmSequence> aMemo = aCaller.getEngine ()
+                                                                               .getRunData (this, CommonsHashMap::new);
+        final XdmSequence aCached = aMemo.get (aKey);
+        if (aCached != null)
+          return aCached;
+        final XdmSequence ret = _invoke (aCaller, aArgs);
+        aMemo.put (aKey, ret);
+        return ret;
+      }
+    }
+    return _invoke (aCaller, aArgs);
+  }
+
+  /**
    * Call the function with arguments that were already converted to the
    * parameter types. An abstract function that was not overridden raises
    * XTDE3052. With memoisation on, results are cached per transformation run
    * (the run data of the engine) under the key built from the arguments;
    * arguments that cannot form a key are evaluated without the cache.
+   * The calls of a run-independent function with atomic arguments are kept
+   * for all runs of the stylesheet (see {@link #setRunIndependent(boolean)}).
    *
    * @param aCaller
    *        The context of the caller.
@@ -409,22 +480,34 @@ public final class UserFunction implements IXPathFunction
   {
     if ("abstract".equals (m_sVisibility))
       throw new XPathException ("XTDE3052", "The abstract function " + m_aName.getEQName () + "#" + getArity () + " was not overridden");
-    if (m_bMemoize)
+    final Map <ICommonsList <Object>, RunIndependentValue> aKeptValues = m_aRunIndependentValues;
+    // A run with a trace listener reports every call it makes, independent of earlier runs
+    if (aKeptValues != null && aCaller.getEngine ().getTraceListener () == null)
     {
-      final ICommonsList <Object> aKey = _getMemoKey (aArgs);
+      // Optimisation: a call of a run-independent function with atomic arguments has the same
+      // value in every run of the stylesheet with the same implicit timezone and default language
+      // (SchXslt2 calls schxslt:numeric-severity ('info') at hundreds of call sites, each reached
+      // about once per transformation); an error is not kept
+      final ICommonsList <Object> aKey = _getMemoKey (aArgs, true);
       if (aKey != null)
       {
-        final ICommonsMap <ICommonsList <Object>, XdmSequence> aMemo = aCaller.getEngine ()
-                                                                               .getRunData (this, CommonsHashMap::new);
-        final XdmSequence aCached = aMemo.get (aKey);
-        if (aCached != null)
-          return aCached;
-        final XdmSequence ret = _invoke (aCaller, aArgs);
-        aMemo.put (aKey, ret);
+        // The run-wide settings, from the pattern context, which is never created anew
+        final DynamicContext aDyn = aCaller.getEngine ().getPatternContext ();
+        final RunIndependentValue aKept = aKeptValues.get (aKey);
+        if (aKept != null && aKept.isValidFor (aDyn))
+          return aKept.getValue ();
+        final XdmSequence ret = _invokeMemoized (aCaller, aArgs);
+        // Bounded, as the arguments can come from the input of the runs
+        if (aKeptValues.size () < MAX_RUN_INDEPENDENT_VALUES)
+        {
+          final RunIndependentValue aNew = RunIndependentValue.createIfShareable (ret, aDyn);
+          if (aNew != null)
+            aKeptValues.put (aKey, aNew);
+        }
         return ret;
       }
     }
-    return _invoke (aCaller, aArgs);
+    return _invokeMemoized (aCaller, aArgs);
   }
 
   /**

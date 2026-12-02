@@ -2237,7 +2237,7 @@ instructions, `xsl:map` and `xsl:map-entry`; focus-independent expressions with 
 functions; references only to global variables, expression-bound variables and local variables bound to a literal)
 keeps its value per run (still lazy, errors not kept): K4 13.1 -> 1.08 ms. Not done: hoisting in general (item 1
 beyond pure calls and invariant variables; the memo already gives K1 the value of K2). Not run: the ph-schematron
-checks.
+checks. Follow-up of 2026-12-02 (ph-schematron) done as well, see its status at the end of this suggestion.
 
 Background: S60 follow-up. Saxon does not inline or fold `schxslt:numeric-severity ('info')`, but it lifts expressions
 that have no relation to the surrounding loop or filter out of it. A condition that is the same for every iteration
@@ -2293,3 +2293,70 @@ must still return a new node per call (`f:node() is f:node()` false); a function
 not hoisted; `current-dateTime ()` is the same before and after hoisting; ph-schematron
 `BenchmarkSaxonVsPhoxtrot.validate -p engine=schxslt2 -p scenario=biicore-t01` and
 `SVRLPhoxtrotVsSaxonComparisonTest`.
+
+Follow-up (ph-schematron, 2026-12-02). The ph-schematron build with all tests passes, including
+`SVRLPhoxtrotVsSaxonComparisonTest`. The K cases as filed (457 `p`, 200 passes, ms, Saxon / phoxtrot, before -> after):
+K1 2/16 -> 2/4, K3 8/18 -> 8/9 (noisy, three runs between 7 and 12 on both processors), K4 112/389 -> 115/307. The
+JMH comparison is unchanged: `validate engine=schxslt2 scenario=biicore-t01` 0.474/0.636 ms, ratio 1.34 as after S60;
+all other ratios are within the noise of the S60 run. Neither item 2a nor item 2b applies to the BII XSLT, for two
+reasons:
+
+1. **`as` on the variable bound to a literal.** SchXslt2 writes `<xsl:variable as="xs:string" name="severity"
+   select="'fatal'"/>`, and the K4 of this suggestion has it too (the K4 of the `expr` benchmark has no `as`). With
+   `as` the variable does not count as bound to a literal, so neither the map variable nor `f:ns($severity)` is
+   invariant. Saxon inlines it with `as` ("Inlined constant variable severity" in the explain output of K4). K4 variants
+   (ms, Saxon / phoxtrot): as filed 169/342; without `as="xs:string"` on `$severity` 156/10; map `as="map(*)"`
+   instead of `map(xs:string, xs:integer)` 144/324; both 145/7. So only the `as` of the literal variable matters.
+   Without it, the following do not block either: an EQName as the variable name (`Q{urn:x}m`) 20 ms, the map inside
+   `xsl:choose`/`xsl:otherwise` of a template with an `xsl:param` 14 ms, an EQName as the function name 8 ms.
+   Proposal: a variable whose `select` is a literal and whose `as` the literal already matches (a string literal and
+   `xs:string`, an integer literal and `xs:integer`, ...; no conversion, no error possible) counts as bound to that
+   literal.
+2. **One transformation reuses nothing.** On the BII input only 6 rules fire per transformation (5 of the 6 rule
+   templates with a severity map once, one twice). Every map is built about once per transformation, and every one of
+   the 449 `schxslt:numeric-severity ('info')` call sites is reached about once. A value kept per transformation is
+   computed and then not read again. With `as` removed from all 449 `$severity` variables (variant F of the BII XSLT),
+   phoxtrot is at 586 us against 602 us for the XSLT as created (Saxon 390/397 us). The K4 gain comes from one
+   template that is applied 91,400 times in a single transformation, a pattern SchXslt2 only has on large inputs.
+   Proposal: an expression or variable that depends on nothing of the transformation keeps its value per compiled
+   stylesheet (`Templates`), not per transformation. Nothing of the transformation means: no focus, no global
+   parameter and no global variable that depends on one, no `current-dateTime`/`current-date`/`current-time`/
+   `implicit-timezone`, no `doc`/`collection`/`unparsed-text`/`document`, no node construction, no extension function.
+   It is still computed lazily on first use, published thread-safe, and only a successful value is kept (an error is
+   raised again at every use, as today). Alternatively it can be folded at compile time if the evaluation raises no
+   error. Measured upper bound with the values replaced by literals (S60 follow-up, this round): variant E (calls
+   only) 438 us, variant B (no map) 376 us, against Saxon 353/321 us for the same variants and 388 us for the XSLT as
+   created. This goes beyond Saxon, which only lifts within one expression.
+
+Tests: K4 with `as="xs:string"` on `$severity` within a factor of 2 of K4 without; an `as` the literal does not match
+(`<xsl:variable as="xs:integer" select="'a'"/>`) still raises the type error as before (XTTE0570; Saxon is the reference for whether statically or at run
+time); two
+transformations with the same `Templates` and different global parameters must not share a value that depends on a
+parameter; two transformations on two threads with the same `Templates` see the same kept value; ph-schematron
+`BenchmarkSaxonVsPhoxtrot.validate -p engine=schxslt2 -p scenario=biicore-t01` (expected ratio about 1.0 or below).
+How to recreate the BII XSLT and its variants: S60 follow-up. The K4 variants differ from K4 as filed only in the
+attributes named above.
+
+Status of the follow-up: done (2026-12-02), items 1 and 2. Item 1: a local variable whose `select` is a literal that
+matches its `as` (`SequenceTypeMatcher.matches`, so no conversion and no error is possible) is bound to the literal;
+one that does not match still raises XTTE0570 when it is read (at run time, as before). Item 2: a second pass of
+`FunctionPurity` decides which pure functions and invariant variables are run-independent (no reference to a global
+variable or parameter, no `current-dateTime`/`current-date`/`current-time`, only built-ins and other run-independent
+stylesheet functions, no extension function, since `isDeterministic` only promises the same value within one run).
+Their values are kept by the compiled stylesheet (`runtime.RunIndependentValue`): only values of atomic values, maps
+and arrays, recorded with the implicit timezone and default language of the run (the parts of the dynamic context a
+request can still change that such a value can depend on: date/time comparisons, formatting) and used only by a run
+with the same ones; errors are not kept. A function keeps its call values by the memo key of its atomic arguments
+(`ConcurrentHashMap`, at most 256 entries, as the arguments can come from the input), so the 449 call sites of
+`schxslt:numeric-severity ('info')` share one value; a variable keeps its value in a volatile field and a run takes it
+when it first evaluates the variable (taking it on every binding instead of the run's own value measured slower,
+1.33 against 1.13 ms on `template-map`, for no clear reason). A run with a trace listener neither uses nor keeps
+these values, so that a trace does not depend on earlier runs (`XsltTraceListenerTest` compares two traced runs of
+one executable); within a run, kept calls stay untraced as before. Not done: folding at compile time. New `expr` case
+`template-map-as` (K4 with the types SchXslt2 writes), JDK 21, ms, before/after: 250 elements `template-map` 1.13/1.15
+(noise), `template-map-as` 36.1/1.16; 2 elements (where the map is built once per run) `template-map` 0.060/0.054,
+`template-map-as` 0.369/0.054. Tests (`FunctionPurityTest`): K4 shape with `as` one call per run; a non-matching `as`
+raises XTTE0570; a function and a map variable are evaluated once for three runs, one of them on another thread
+(counted with `RunIndependentValue.getCreatedCount ()`), and two traced runs report the same; a function and a variable reading a global parameter, `current-dateTime` or the
+implicit timezone give the value of each run. Eight deliberately wrong versions were each caught. Not run: the
+ph-schematron checks (`BenchmarkSaxonVsPhoxtrot` biicore-t01).
