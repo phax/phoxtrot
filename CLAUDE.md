@@ -449,13 +449,17 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   Run-independent values (`FunctionPurity`, second pass: pure functions and invariant variables that reference no
   global variable or parameter, call no `current-dateTime`/`current-date`/`current-time` and only built-ins or other
   run-independent stylesheet functions, no extension function) are kept by the compiled stylesheet for all runs
-  (`runtime.RunIndependentValue`: only atomic values, maps and arrays, recorded with the implicit timezone and default
-  language of the run that computed them and used only by a run with the same ones; errors not kept): the call values
-  of such a function by the memo key of its atomic arguments (`UserFunction`, a `ConcurrentHashMap`, at most 256
-  entries), and the value of such a variable in a volatile field of `LocalVariable`, read only when a run evaluates it
-  for the first time (reading it on every binding instead of the per-run value measured slower). A run with a trace
-  listener neither uses nor keeps them (a trace must not depend on earlier runs); tests count creations with
-  `RunIndependentValue.getCreatedCount ()`. A new run-dependent
+  (`RunIndependentValue` in `phoxtrot-xpath`, package `eval`: only atomic values, maps and arrays, recorded with the
+  implicit timezone and default language of the run that computed them and used only by a run with the same ones;
+  errors not kept): the call values of such a function by the memo key of its atomic arguments (`UserFunction`, a
+  `ConcurrentHashMap`, at most 256 entries), the value of a call site whose arguments are all literals or sequences
+  of literals in a volatile field of the call node (`XPathEvaluator.FunctionCallNode`, for any function whose
+  `IXPathFunction.isRunIndependent (DynamicContext)` says so in the evaluation, with the resolved definition and the
+  XPath 1.0 compatibility mode; such a call skips `CallMemo`, the conversion of its literals and the call), and the
+  value of such a variable in a volatile field of `LocalVariable`, read only when a run evaluates it for the first
+  time (reading it on every binding instead of the per-run value measured slower). A run with a trace listener
+  neither uses nor keeps them (a trace must not depend on earlier runs; `UserFunction.isRunIndependent` answers
+  `false` then); tests count creations with `RunIndependentValue.getCreatedCount ()`. A new run-dependent
   input of the dynamic context (one a request can set) must be recorded in `RunIndependentValue` or make the value
   run-dependent. The expressions of a value and
   of a function body are collected while they compile (`StylesheetCompiler.compileCollecting`, nested).

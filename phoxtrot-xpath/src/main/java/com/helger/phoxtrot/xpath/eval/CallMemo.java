@@ -169,14 +169,14 @@ final class CallMemo
    * @return <code>true</code> for a literal or a sequence of literals (also nested), whose value
    *         the evaluator keeps.
    */
-  private static boolean _isConstantRecursive (@NonNull final IExpr aExpr)
+  static boolean isConstantRecursive (@NonNull final IExpr aExpr)
   {
     if (aExpr instanceof IExpr.LiteralExpr)
       return true;
     if (!(aExpr instanceof final IExpr.SequenceExpr aSequence))
       return false;
     for (final IExpr aItem : aSequence.items ())
-      if (!_isConstantRecursive (aItem))
+      if (!isConstantRecursive (aItem))
         return false;
     return true;
   }
@@ -188,7 +188,7 @@ final class CallMemo
   private static boolean _hasWork (final IExpr.@NonNull FunctionCallExpr aCall)
   {
     for (final IExpr aArg : aCall.args ())
-      if (!_isConstantRecursive (aArg) && !(aArg instanceof IExpr.VarRefExpr) && !(aArg instanceof IExpr.ContextItemExpr))
+      if (!isConstantRecursive (aArg) && !(aArg instanceof IExpr.VarRefExpr) && !(aArg instanceof IExpr.ContextItemExpr))
         return true;
     return false;
   }

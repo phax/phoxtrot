@@ -2338,14 +2338,31 @@ public final class XPathEvaluator
   }
 
   /**
-   * A static function call (XPath 3.1 section 3.1.5), memoised by {@link CallMemo} where its
-   * value is determined by the context item and its variables (loop-invariant hoisting).
+   * The value of a call of a run-independent function kept by its call site, with the definition
+   * it was computed for and the XPath 1.0 compatibility mode the literal arguments were converted
+   * in.
    */
   @Immutable
+  private record KeptCall (@NonNull FunctionDef def, boolean xpath10Compatibility, @NonNull RunIndependentValue value)
+  {}
+
+  /**
+   * A static function call (XPath 3.1 section 3.1.5), memoised by {@link CallMemo} where its
+   * value is determined by the context item and its variables (loop-invariant hoisting). A call
+   * with only literal arguments of a run-independent function (see
+   * {@link IXPathFunction#isRunIndependent(DynamicContext)}) keeps its value for all evaluations
+   * with the same implicit timezone and default language.
+   */
+  @ThreadSafe
   private static final class FunctionCallNode extends AbstractCompiledExpr
   {
     private final IExpr.FunctionCallExpr m_aCall;
     private final AbstractCompiledExpr [] m_aArgs;
+    // Whether all arguments are literals or sequences of literals (also with no arguments)
+    private final boolean m_bConstantArguments;
+    // The value of the last successful evaluation of a run-independent function; an immutable
+    // value published through the volatile field, concurrent evaluations may each store one
+    private volatile KeptCall m_aKeptCall;
     // Kept, so that the memo creates no function objects per evaluation
     private final Function <FunctionLibrary, Object> m_aPlanCreator;
     private final Function <DynamicContext, XdmSequence> m_aDirect;
@@ -2358,6 +2375,14 @@ public final class XPathEvaluator
       super (aCall);
       m_aCall = aCall;
       m_aArgs = aC.compileAll (aCall.args ());
+      boolean bConstant = true;
+      for (final IExpr aArg : aCall.args ())
+        if (!CallMemo.isConstantRecursive (aArg))
+        {
+          bConstant = false;
+          break;
+        }
+      m_bConstantArguments = bConstant;
       m_aPlanCreator = CallMemo.createPlanCreator (aCall);
       m_aDirect = this::_evalDirect;
       m_aMemoVariables = _getMemoVariables (aC, aCall);
@@ -2411,10 +2436,41 @@ public final class XPathEvaluator
       return XPathOperators.invokeBuiltIn (aDef, aCtx, _getArgumentList (aArgs));
     }
 
+    /**
+     * The call of a run-independent function with constant arguments: the value kept by the call
+     * site if it was computed for the same definition, XPath 1.0 compatibility mode, implicit
+     * timezone and default language, otherwise the call, whose value is then kept if it consists
+     * of atomic values, maps and arrays only. An error is not kept.
+     */
+    @NonNull
+    private XdmSequence _evalRunIndependent (@NonNull final FunctionDef aDef, @NonNull final DynamicContext aCtx)
+    {
+      final boolean bCompat = aCtx.getStaticContext ().isXPath10Compatibility ();
+      final KeptCall aKept = m_aKeptCall;
+      if (aKept != null && aKept.def () == aDef && aKept.xpath10Compatibility () == bCompat && aKept.value ().isValidFor (aCtx))
+        return aKept.value ().getValue ();
+      final XdmSequence ret = _evalDirect (aCtx);
+      final RunIndependentValue aNew = RunIndependentValue.createIfShareable (ret, aCtx);
+      if (aNew != null)
+        m_aKeptCall = new KeptCall (aDef, bCompat, aNew);
+      return ret;
+    }
+
     @Override
     @NonNull
     XdmSequence evaluate (@NonNull final DynamicContext aCtx)
     {
+      if (m_bConstantArguments)
+      {
+        // Optimisation: a call of a run-independent function with constant arguments has the
+        // same value in every evaluation with the same implicit timezone and default language
+        // (SchXslt2 calls schxslt:numeric-severity ('info') at hundreds of call sites, each
+        // reached about once per transformation), so the call site keeps it: no memo entry of
+        // the run, no conversion of the literals, no memo key and no call
+        final FunctionDef aDef = XPathOperators.getFunctionDef (aCtx, m_aCall.site (), m_aCall.name (), m_aArgs.length);
+        if (aDef.getImpl ().isRunIndependent (aCtx))
+          return _evalRunIndependent (aDef, aCtx);
+      }
       final CallMemo.Plan aPlan = CallMemo.getApplicablePlan (m_aCall, m_aPlanCreator, aCtx);
       if (aPlan == null)
         return _evalDirect (aCtx);

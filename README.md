@@ -346,6 +346,8 @@ v0.5.1 - work in progress
   A kept value is only used by a run with the implicit timezone and default language it was computed with; errors are not kept.
   SchXslt2's severity maps and `schxslt:numeric-severity ('info')` calls, reached about once per validation, are no longer evaluated again for every document.
   A run with a trace listener does not use them, so it reports the same calls as every other traced run
+* A call of such a function whose arguments are all literals (SchXslt2's `schxslt:numeric-severity ('info')` in hundreds of `xsl:when` tests) keeps its value at the call site for all runs, without the memo of the run, the conversion of the arguments or a lookup by argument values
+* New `IXPathFunction.isRunIndependent (DynamicContext)` (default `false`): an extension function whose value depends only on its arguments, the implicit timezone and the default language can declare it, and its calls with literal arguments are kept the same way
 * New benchmark case `expr`/`template-map-as`
 
 v0.5.0 - 2026-11-28

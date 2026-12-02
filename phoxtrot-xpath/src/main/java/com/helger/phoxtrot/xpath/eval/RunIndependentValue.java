@@ -14,7 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.helger.phoxtrot.xslt.runtime;
+package com.helger.phoxtrot.xpath.eval;
 
 import java.util.ArrayDeque;
 import java.util.concurrent.atomic.AtomicLong;
@@ -33,7 +33,9 @@ import com.helger.phoxtrot.xpath.value.XdmSequence;
 /**
  * A value that depends on nothing of a transformation, kept by a compiled stylesheet for all its
  * runs (the value of a run-independent local variable or of a call of a run-independent stylesheet
- * function, see <code>compile.FunctionPurity</code>). The only parts of the dynamic context such a
+ * function, see <code>compile.FunctionPurity</code> of <code>phoxtrot-xslt</code>), or by the call
+ * site of a run-independent function whose arguments are all literals (see
+ * {@link com.helger.phoxtrot.xpath.fn.IXPathFunction#isRunIndependent(DynamicContext)}). The only parts of the dynamic context such a
  * value can still depend on, the implicit timezone (date and time comparisons) and the default
  * language (formatting), are recorded with it, and the value is only used by a run with the same
  * ones. Only values made of atomic values, maps and arrays are kept: they are immutable and can be

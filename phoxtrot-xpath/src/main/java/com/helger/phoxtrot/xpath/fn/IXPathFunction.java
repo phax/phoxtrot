@@ -94,4 +94,27 @@ public interface IXPathFunction
   {
     return false;
   }
+
+  /**
+   * Is the value of a call in this evaluation the same as in every other evaluation, in any run,
+   * with the same implicit timezone and default language: does it depend on nothing but its
+   * arguments and these two settings? A call site whose arguments are all literals then keeps the
+   * value of its first successful evaluation for all later evaluations with the same settings, also
+   * in other runs and on other threads (only a value of atomic values, maps and arrays, see
+   * {@link com.helger.phoxtrot.xpath.eval.RunIndependentValue}), and the function is no longer
+   * called there. A dynamic error is never kept. Asked on every evaluation of such a call site,
+   * with the dynamic context of the call, so that a run may refuse (a stylesheet run with a trace
+   * listener, which reports every call it makes). This default is <code>false</code>.
+   *
+   * @param aCtx
+   *        The dynamic context of the call.
+   * @return <code>true</code> if the value of the call may be kept for all evaluations with the
+   *         same implicit timezone and default language. A function that returns
+   *         <code>true</code> must also be pure (see {@link #isDeterministic()}).
+   * @since 0.5.1
+   */
+  default boolean isRunIndependent (@NonNull final DynamicContext aCtx)
+  {
+    return false;
+  }
 }

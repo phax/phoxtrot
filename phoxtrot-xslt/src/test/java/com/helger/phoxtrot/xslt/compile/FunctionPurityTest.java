@@ -30,6 +30,7 @@ import org.junit.Test;
 
 import com.helger.phoxtrot.xdm.XdmQName;
 import com.helger.phoxtrot.xpath.context.DynamicContext;
+import com.helger.phoxtrot.xpath.eval.RunIndependentValue;
 import com.helger.phoxtrot.xpath.fn.FunctionLibrary;
 import com.helger.phoxtrot.xpath.fn.IXPathFunction;
 import com.helger.phoxtrot.xpath.value.XdmAtomic;
@@ -42,7 +43,6 @@ import com.helger.phoxtrot.xslt.XsltTransformRequest;
 import com.helger.phoxtrot.xslt.XsltTraceFunction;
 import com.helger.phoxtrot.xslt.XsltTraceInstruction;
 import com.helger.phoxtrot.xslt.XsltTransformResult;
-import com.helger.phoxtrot.xslt.runtime.RunIndependentValue;
 
 /**
  * Pure stylesheet functions ({@link FunctionPurity}): their calls are kept per transformation by the
@@ -335,15 +335,16 @@ public final class FunctionPurityTest
                                                        "<xsl:apply-templates select='1 to 3' mode='m'/><xsl:value-of select=\"f:sev('x')\"/>" +
                                                        END,
                                                        new XsltCompileOptions ());
-    // Created once: the values of f:sev('info') and f:sev('x') and the map
+    // Created once: the values of f:sev('info') and f:sev('x') kept by the function, the value
+    // of f:sev('x') kept by its call site (only literal arguments) and the map
     final long nCreated = RunIndependentValue.getCreatedCount ();
     assertEquals ("4 4 4 2", _transform (aExec, null, null, null));
-    assertEquals (nCreated + 3, RunIndependentValue.getCreatedCount ());
+    assertEquals (nCreated + 4, RunIndependentValue.getCreatedCount ());
     assertEquals ("4 4 4 2", _transform (aExec, null, null, null));
     final Thread aThread = new Thread ( () -> assertEquals ("4 4 4 2", _transform (aExec, null, null, null)));
     aThread.start ();
     aThread.join ();
-    assertEquals (nCreated + 3, RunIndependentValue.getCreatedCount ());
+    assertEquals (nCreated + 4, RunIndependentValue.getCreatedCount ());
 
     // A run with a trace listener neither uses nor keeps them: every run reports the same, the
     // function body once per argument value (then kept per run), the map entries once
@@ -354,7 +355,7 @@ public final class FunctionPurityTest
       assertEquals (2, aListener.m_aFunctions.get ());
       assertEquals (2, aListener.m_aInstructions.get ());
     }
-    assertEquals (nCreated + 3, RunIndependentValue.getCreatedCount ());
+    assertEquals (nCreated + 4, RunIndependentValue.getCreatedCount ());
 
     // Still computed per run: a value that reads a global parameter, the current date and time, or
     // the implicit timezone (kept, but only used by a run with the same one)
@@ -380,5 +381,47 @@ public final class FunctionPurityTest
                   _transform (aExec2, null, OffsetDateTime.of (2021, 1, 1, 10, 0, 0, 0, ZoneOffset.ofHours (-1)), "b"));
     assertEquals ("a 2020-01-01T10:00:00+01:00 true a1 true",
                   _transform (aExec2, null, OffsetDateTime.of (2020, 1, 1, 10, 0, 0, 0, ZoneOffset.ofHours (1)), "a"));
+  }
+
+  @Test
+  public void testRunIndependentCallSites () throws Exception
+  {
+    // The shape of SchXslt2: many call sites of a run-independent function with a literal
+    // argument, each reached once per run; every call site keeps its value for all runs
+    final int nSites = 30;
+    final StringBuilder aChoose = new StringBuilder ("<xsl:template match='.' mode='m'><xsl:variable name='n' select='.'/><xsl:choose>");
+    for (int i = 0; i < nSites; ++i)
+      aChoose.append ("<xsl:when test=\"$n = ")
+             .append (i)
+             .append (" and f:sev('info') = 1\"><xsl:value-of select='")
+             .append (i)
+             .append ("'/></xsl:when>");
+    aChoose.append ("</xsl:choose></xsl:template>");
+    final String sStylesheet = HEAD +
+                               "<xsl:function name='f:sev' as='xs:integer'><xsl:param name='s' as='xs:string'/>" +
+                               "<xsl:sequence select=\"if ($s = 'info') then 1 else 2\"/></xsl:function>" +
+                               aChoose +
+                               IT +
+                               "<xsl:apply-templates select='0 to " +
+                               (nSites - 1) +
+                               "' mode='m'/>" +
+                               END;
+    final XsltExecutable aExec = XsltCompiler.compile (sStylesheet, new XsltCompileOptions ());
+    final StringBuilder aExpected = new StringBuilder ();
+    for (int i = 0; i < nSites; ++i)
+      aExpected.append (i);
+    final long nCreated = RunIndependentValue.getCreatedCount ();
+    assertEquals (aExpected.toString (), _transform (aExec, null, null, null));
+    // One value per call site, one kept by the function
+    assertEquals (nCreated + nSites + 1, RunIndependentValue.getCreatedCount ());
+    for (int i = 0; i < 3; ++i)
+      assertEquals (aExpected.toString (), _transform (aExec, null, null, null));
+    assertEquals (nCreated + nSites + 1, RunIndependentValue.getCreatedCount ());
+
+    // A run with a trace listener calls the function at every call site (each reached once)
+    final CountingTraceListener aListener = new CountingTraceListener ("when");
+    assertEquals (aExpected.toString (), _transform (aExec, aListener, null, null));
+    assertEquals (nSites, aListener.m_aFunctions.get ());
+    assertEquals (nCreated + nSites + 1, RunIndependentValue.getCreatedCount ());
   }
 }

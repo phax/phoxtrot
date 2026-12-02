@@ -35,6 +35,7 @@ import com.helger.phoxtrot.xdm.XdmQName;
 import com.helger.phoxtrot.xpath.XPathException;
 import com.helger.phoxtrot.xpath.ast.SeqType;
 import com.helger.phoxtrot.xpath.context.DynamicContext;
+import com.helger.phoxtrot.xpath.eval.RunIndependentValue;
 import com.helger.phoxtrot.xpath.eval.SequenceTypeMatcher;
 import com.helger.phoxtrot.xpath.fn.IXPathFunction;
 import com.helger.phoxtrot.xpath.ops.AtomicComparator;
@@ -46,7 +47,7 @@ import com.helger.phoxtrot.xslt.XsltException.FunctionFrame;
 import com.helger.phoxtrot.xslt.XsltTraceFunction;
 import com.helger.phoxtrot.xslt.compile.XPathExpr;
 import com.helger.phoxtrot.xslt.instr.SequenceConstructor;
-import com.helger.phoxtrot.xslt.runtime.RunIndependentValue;
+import com.helger.phoxtrot.xslt.runtime.Engine;
 import com.helger.phoxtrot.xslt.runtime.SequenceOutput;
 import com.helger.phoxtrot.xslt.runtime.XsltContext;
 import com.helger.phoxtrot.xslt.tree.XslElement;
@@ -254,6 +255,20 @@ public final class UserFunction implements IXPathFunction
   public boolean isRunIndependent ()
   {
     return m_aRunIndependentValues != null;
+  }
+
+  /**
+   * A run-independent function (see {@link #isRunIndependent()}) is run-independent in every
+   * evaluation of a transformation without a trace listener: a call site with literal arguments
+   * then keeps the value of the call for all runs of the stylesheet. A run with a trace listener
+   * reports every call it makes, independent of earlier runs.
+   */
+  @Override
+  public boolean isRunIndependent (@NonNull final DynamicContext aCtx)
+  {
+    return m_aRunIndependentValues != null &&
+           aCtx.getHost () instanceof final Engine aEngine &&
+           aEngine.getTraceListener () == null;
   }
 
   /**

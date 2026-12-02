@@ -2360,3 +2360,62 @@ raises XTTE0570; a function and a map variable are evaluated once for three runs
 (counted with `RunIndependentValue.getCreatedCount ()`), and two traced runs report the same; a function and a variable reading a global parameter, `current-dateTime` or the
 implicit timezone give the value of each run. Eight deliberately wrong versions were each caught. Not run: the
 ph-schematron checks (`BenchmarkSaxonVsPhoxtrot` biicore-t01).
+
+Second follow-up (ph-schematron, 2026-12-02, measured with `79f8f71`, JDK 25). The ph-schematron build with all tests
+passes, including `SVRLPhoxtrotVsSaxonComparisonTest`. JMH `validate engine=schxslt2 scenario=biicore-t01`: 0.451/0.491
+ms, ratio 1.34 -> 1.09; all other ratios unchanged (validate 0.15 to 1.05, compile 0.33 to 1.09). The BII XSLT of the
+S60 follow-up run directly (us, Saxon / phoxtrot, before -> after this follow-up): as created 397/602 -> 393/478;
+F (no `as` on `$severity`) 390/586 -> 389/470; E (literals instead of the `numeric-severity` calls) 353/438 ->
+352/400; B (no severity map) 321/376 -> 323/368. K4 variants (ms): with `as` 167/342 -> 167/24, without 166/9.
+
+The severity map is done: map construction no longer shows up in a profile, and B and E are now 32 us apart (was
+62). What is left is the gap between the XSLT as created and E: 78 us for the 449 call sites of
+`schxslt:numeric-severity ('info')` in the `xsl:when` tests, each reached about once per run, i.e. about 170 ns per
+call site. In Saxon the same calls cost 41 us (393 - 352), about 90 ns per call site. JFR (`-Donly.phoxtrot=10`, 831
+samples on phoxtrot code, stack depth 40, % of these samples; the transformation itself is only part of them, the
+rest is parsing, the result tree and the pool hand-off): all of these calls go `ComparisonNode.evaluate` ->
+`FunctionCallNode.evaluate` -> `CallMemo.evaluate` (14.2 % inclusive):
+
+| Part | % | Callers |
+| ---- | -: | ------- |
+| per-run `CallMemo`: `IdentityHashMap.put` (with `resize`, as 449 new entries per run) and `get` | 4.8 | `CallMemo.evaluate` |
+| `ConcurrentHashMap.get` of the run-independent value | 4.0 | `UserFunction.invoke` |
+| `UserFunction._getMemoKey` | 3.9 | `UserFunction.invoke` |
+| `FunctionCallSite.getMemoPlan` | 3.1 | `CallMemo.getApplicablePlan` |
+| `_getConvertedLiterals` / `FunctionCallSite.hasLiteralArgument` | 2.5 | `FunctionCallNode._evalDirect` |
+
+So the value is shared by the compiled stylesheet as intended, but every call site pays the per-run memo, the plan,
+the conversion of its literals, a memo key and a hash lookup on every run, to get a value that is fixed for the call
+site.
+
+Proposal: a call site whose arguments are all literals (or literal-bound variables) and whose function is
+run-independent keeps the value itself, after the first successful evaluation: a volatile field of the call site,
+recorded with the implicit timezone and default language as `RunIndependentValue` does. A later evaluation in any run
+with the same ones returns it directly, without `CallMemo`, memo key or `ConcurrentHashMap`. Errors are not kept, and
+a run with a trace listener does not use it (as now). At least the per-run `CallMemo` entry should be skipped for a
+call that the run-independent value answers: it can never hit in a way the run-independent value would not, and it
+costs the `IdentityHashMap` growth. Alternatively the call can be folded at compile time, which is listed as not done.
+Expected from variant E: about 400 us against Saxon's 393 us for the XSLT as created, i.e. a ratio of about 1.0 on
+`biicore-t01`.
+
+Tests: as in `FunctionPurityTest`, the 449-call-site shape (one stylesheet, many `f:ns('info')` call sites, each
+reached once per run) evaluates the function once for several runs and creates no per-run memo entries for these
+calls; a call site in a run with a different implicit timezone gives the value of that run; ph-schematron
+`BenchmarkSaxonVsPhoxtrot.validate -p engine=schxslt2 -p scenario=biicore-t01`. How to recreate the BII XSLT and the
+variants: S60 follow-up; F differs from the XSLT as created only in the removed `as` of the 449 `$severity`
+variables.
+
+Status of the second follow-up: done (2026-12-02), for call sites whose arguments are all literals or sequences of
+literals (also none). Not done: literal-bound variables as arguments (a slot reference is not constant at the XPath
+level; the BII calls are literal) and folding at compile time. New `IXPathFunction.isRunIndependent (DynamicContext)`
+(default `false`), asked per evaluation; `UserFunction` answers `true` for a run-independent function in a run without
+a trace listener. `XPathEvaluator.FunctionCallNode` then resolves the definition (frozen-library fast path) and returns
+the value kept in its volatile field if it was computed for the same definition, XPath 1.0 compatibility mode,
+implicit timezone and default language; otherwise it calls the function directly (no `CallMemo`, so no per-run memo
+entry) and keeps a shareable value. `RunIndependentValue` moved to `phoxtrot-xpath` (package `eval`). Tests:
+`RunIndependentCallTest` (20 call sites, three runs: 20 calls and no run memo entries; another implicit timezone
+calls again; a refusing evaluation calls every time; errors and computed arguments are not kept at the call site),
+`FunctionPurityTest.testRunIndependentCallSites` (30 `xsl:when` call sites, each reached once per run: 31 kept values
+over four runs, a traced run enters the function at every call site) and the existing `f:tz()` case for the implicit
+timezone. Two deliberately wrong versions (no timezone check at the call site, trace listener ignored) were each
+caught. Not run: the ph-schematron benchmark.
