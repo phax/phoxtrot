@@ -322,7 +322,8 @@ v0.5.1 - work in progress
 * A filter expression whose value depends only on variables bound outside a loop (`$all[@name = $last]`, `count($all[@name])` in an `xsl:for-each`) is evaluated once while its variables keep their bindings, like the built-in calls before; a call over such a filter no longer counts as reading the focus
 * New benchmark workload `filter` (`phoxtrot-xslt-benchmark`) with these predicate filters, modelled on the parameter lookup of SchXslt's `expand.xsl`; they run 3.5 to 10 times faster, the two that are the same for the whole loop 130 to 400 times
 * A predicate that compares `position()` with a value that is the same for every item (`$seq[position() > 1]`, `[position() le $n]`, `[position() = 2 to $n]`) keeps a subsequence, without evaluating the predicate per item
-* A node sequence that passed a parameter or variable type such as `element(p)*` keeps that knowledge, and so do its subsequences (`$s[position() > 1]`, `tail($s)`, `subsequence($s, 2)`): passed to an equal type, its items are not checked again (new `XdmSequence.getItemTypeMark`/`getWithItemTypeMark`, for the type matching). A recursion over the rest of a parameter list no longer checks the whole rest on every level
+* A node sequence that passed a parameter or variable type such as `element(p)*` keeps that knowledge, and so do its subsequences (`$s[position() > 1]`, `tail($s)`, `subsequence($s, 2)`): passed to an equal type, its items are not checked again (new `XdmSequence.getItemTypeMark`/`getWithItemTypeMark`, for the type matching).
+  A recursion over the rest of a parameter list no longer checks the whole rest on every level
 * Integer comparisons of values that fit into a `long` (positions, lengths, counts, also as sort keys) no longer go through `BigInteger`; `xsl:sort` no longer converts every numeric key to `xs:double` per comparison to test for NaN and keeps its key values in one array
 * An `xsl:for-each` whose body is only `<xsl:sequence select="."/>` (sorting a sequence in XSLT 2.0) adds its items at once, without a context per item
 * New benchmark workload `recursion` (`phoxtrot-xslt-benchmark`) modelled on SchXslt's recursive `schxslt:replace-params`; the recursion over `$params[position() > 1]` runs about 23 times faster, the whole function about twice as fast
@@ -333,14 +334,18 @@ v0.5.1 - work in progress
 * A `preceding::` or `following::` step with an element name takes its nodes from the document's name index instead of walking the axis, and `exists(preceding::*)` (or `empty`, or a predicate) stops at the first node of the axis: `contains(preceding::cbc:CustomizationID, 'urn')` for every element of a document is about 20 times faster
 * A sequence of literals such as `('info', 'warning', 'error', 'fatal')` is built once instead of on every evaluation, and a call with only such arguments is not memoised; a stylesheet function called in a loop reuses the state of its body
 * New benchmark workload `expr` (`phoxtrot-xslt-benchmark`) with single test expressions per element: a small stylesheet function as created by SchXslt2, and the preceding axis
-* Pure stylesheet functions: a function whose body only selects values (`xsl:sequence`, `xsl:variable` with `select`, `xsl:choose`, `xsl:if`) with built-in functions or other pure functions is recognised when the stylesheet is compiled, and its calls are kept per transformation like those of the built-in functions; a call with literal arguments such as SchXslt2's `schxslt:numeric-severity ('info')` is evaluated once per transformation (13 times faster in the benchmark). Such calls are no longer reported to a trace listener after the first, as with `cache="yes"`
+* Pure stylesheet functions: a function whose body only selects values (`xsl:sequence`, `xsl:variable` with `select`, `xsl:choose`, `xsl:if`) with built-in functions or other pure functions is recognised when the stylesheet is compiled, and its calls are kept per transformation like those of the built-in functions; a call with literal arguments such as SchXslt2's `schxslt:numeric-severity ('info')` is evaluated once per transformation (13 times faster in the benchmark).
+  Such calls are no longer reported to a trace listener after the first, as with `cache="yes"`
 * New `IXPathFunction.isDeterministic ()` (default `false`): an extension function that declares itself pure is treated the same way
 * A local variable bound to a literal (`<xsl:variable name="severity" select="'fatal'"/>`) is bound to the literal itself, so a pure call that uses it is kept as well
 * `xsl:map` puts the entries of its `xsl:map-entry` children into one map directly, without a map per entry (a template that builds a 20-entry map 3.8 times faster together with the above)
 * A local variable whose value is the same everywhere in a transformation (only built-in and pure functions, no context item, no local variable other than one bound to a literal; content only with `as`, e.g. the map from assert ID to severity that SchXslt2 builds in every fired rule) is evaluated once per transformation, still only when it is first read; a template that builds a 20-entry map runs 43 times faster in the benchmark
 * `fn:index-of` and `fn:distinct-values` compare strings with `String.equals` under the code point collation
 * A local variable bound to a literal that already matches its `as` (`<xsl:variable name="severity" as="xs:string" select="'fatal'"/>`, as SchXslt2 writes it) counts as bound to the literal too, so the map variable that uses it is evaluated once per transformation as well (the template that builds a 20-entry map with these types: 36.1 to 1.2 ms in the benchmark); a literal that does not match still raises the type error when the variable is read
-* Values that depend on nothing of the transformation are kept by the compiled stylesheet for all its runs, also on other threads: calls of a pure stylesheet function with atomic arguments, and the value of a local variable that is evaluated once per transformation, if neither references a global variable or parameter, `current-dateTime`, `current-date` or `current-time` or an extension function, and the value consists of atomic values, maps and arrays only. A kept value is only used by a run with the implicit timezone and default language it was computed with; errors are not kept. SchXslt2's severity maps and `schxslt:numeric-severity ('info')` calls, reached about once per validation, are no longer evaluated again for every document. A run with a trace listener does not use them, so it reports the same calls as every other traced run
+* Values that depend on nothing of the transformation are kept by the compiled stylesheet for all its runs, also on other threads: calls of a pure stylesheet function with atomic arguments, and the value of a local variable that is evaluated once per transformation, if neither references a global variable or parameter, `current-dateTime`, `current-date` or `current-time` or an extension function, and the value consists of atomic values, maps and arrays only.
+  A kept value is only used by a run with the implicit timezone and default language it was computed with; errors are not kept.
+  SchXslt2's severity maps and `schxslt:numeric-severity ('info')` calls, reached about once per validation, are no longer evaluated again for every document.
+  A run with a trace listener does not use them, so it reports the same calls as every other traced run
 * New benchmark case `expr`/`template-map-as`
 
 v0.5.0 - 2026-11-28
@@ -361,7 +366,8 @@ v0.5.0 - 2026-11-28
 * `XdmParser` works around a bug of the XML 1.1 parser of the JDK (JDK 17 to 27, XML 1.0 is not affected), which drops
   or repeats characters of a text when a `]` is the last character of its buffer (after the first 64 characters, then
   every 8 KB; for example `a]a]]&gt;` read as `a]a]a]]>`): a source given as characters (a string, a character
-  stream) is read through a reader that never ends a chunk with `]`. A source of bytes or a URI is decoded by the JDK
+  stream) is read through a reader that never ends a chunk with `]`.
+  A source of bytes or a URI is decoded by the JDK
   parser itself and stays affected; a CDATA section ending in `]` (`]]]>`) is still a parse error under XML 1.1
 * The function conversion of arguments checks a single item without an iterator, keeps unchanged function items
   without a sequence builder and, in XPath 1.0 compatibility mode, checks a value that already matches only once
@@ -392,8 +398,9 @@ v0.5.0 - 2026-11-28
   `key('k', @a)[1]` for every node of a group took time proportional to the square of the group size
 * JAXP: a `SAXResult` gets the events while the result is built where the stylesheet allows it (not schema-aware, no
   `xsl:result-document`, a tree is built), so that a large result is not held as a tree first; an exception of the
-  handler stops the transformation at once (before, it came after the whole result was built). The events are those
-  of the complete tree, as before. Behaviour change: `PhoxtrotTransformer.getLastResult ()` no longer has the
+  handler stops the transformation at once (before, it came after the whole result was built).
+  The events are those of the complete tree, as before.
+  Behaviour change: `PhoxtrotTransformer.getLastResult ()` no longer has the
   principal result tree and raw sequence for a `SAXResult` (as for a `StreamResult`)
 * New `XsltExecutable.transform (XsltTransformRequest, ContentHandler, LexicalHandler)`: the principal result tree to
   SAX handlers, while it is built where the stylesheet allows it; a handler's `SAXException` is thrown as it is
@@ -408,11 +415,12 @@ v0.5.0 - 2026-11-28
 * A path whose last child step names an element the document does not contain is only answered from the document's
   name index if the index is built already, or once such checks have been made for a quarter of the nodes of the
   tree (then the index is built): a single pass that asks once per element (`number(Item/value)` per line) no longer
-  pays for indexing the whole document. A last descendant step builds the index at once, as its evaluation does. New
-  `XdmDocumentNode.getElementsByNameWhenRepeated`
+  pays for indexing the whole document.
+  A last descendant step builds the index at once, as its evaluation does.
+  New `XdmDocumentNode.getElementsByNameWhenRepeated`
 * XSLT: the namespace fixup of a finished result tree runs in the walk that numbers it instead of a walk of its own
-  (about 7 % of a run that writes 20,000 SVRL elements). New `IXdmNode.assignDocumentOrder (Consumer)`, which calls a
-  visitor for every element while numbering
+  (about 7 % of a run that writes 20,000 SVRL elements).
+  New `IXdmNode.assignDocumentOrder (Consumer)`, which calls a visitor for every element while numbering
 * `fn:sum` and `fn:avg` add values of one numeric kind (all xs:double, all integers, integers and decimals) in one
   loop instead of one `+` with a new atomic value per value; the results are those of the pairwise addition
 * xs:decimal division decides whether the quotient terminates in `long` arithmetic for values of up to 18 digits
