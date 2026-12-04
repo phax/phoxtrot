@@ -181,17 +181,25 @@ public final class AtomicComparatorTest
         for (final XdmAtomic aRight : aValues)
         {
           final int nCmp = (aCollation == null ? CollationRegistry.CODEPOINT : aCollation).compare (aLeft.getString (),
-                                                                                                   aRight.getString ());
+                                                                                                    aRight.getString ());
           final String sCase = aLeft + " vs " + aRight + " with " + aCollation;
           final boolean bEqual = nCmp == 0;
           if (aLeft.getType () != EAtomicType.UNTYPED_ATOMIC && aRight.getType () != EAtomicType.UNTYPED_ATOMIC)
           {
             assertEquals (sCase,
                           Boolean.valueOf (bEqual),
-                          Boolean.valueOf (AtomicComparator.valueCompare (EComparisonOp.VALUE_EQ, aLeft, aRight, aCollation, CTX)));
+                          Boolean.valueOf (AtomicComparator.valueCompare (EComparisonOp.VALUE_EQ,
+                                                                          aLeft,
+                                                                          aRight,
+                                                                          aCollation,
+                                                                          CTX)));
             assertEquals (sCase,
                           Boolean.valueOf (!bEqual),
-                          Boolean.valueOf (AtomicComparator.valueCompare (EComparisonOp.VALUE_NE, aLeft, aRight, aCollation, CTX)));
+                          Boolean.valueOf (AtomicComparator.valueCompare (EComparisonOp.VALUE_NE,
+                                                                          aLeft,
+                                                                          aRight,
+                                                                          aCollation,
+                                                                          CTX)));
           }
           for (final DynamicContext aCtx : new DynamicContext [] { CTX, aCompat })
           {
@@ -330,11 +338,7 @@ public final class AtomicComparatorTest
                                                   _seq (i (1)),
                                                   null,
                                                   aCtx));
-    assertTrue (AtomicComparator.generalCompare (EComparisonOp.GENERAL_NE,
-                                                 _seq (str ("x")),
-                                                 _seq (i (1)),
-                                                 null,
-                                                 aCtx));
+    assertTrue (AtomicComparator.generalCompare (EComparisonOp.GENERAL_NE, _seq (str ("x")), _seq (i (1)), null, aCtx));
     // strings compare as strings
     assertFalse (AtomicComparator.generalCompare (EComparisonOp.GENERAL_EQ,
                                                   _seq (str ("1")),
@@ -376,8 +380,7 @@ public final class AtomicComparatorTest
     assertEquals (1, AtomicComparator.compareForOrder (str ("b"), untyped ("a"), null, CTX));
     assertEquals (0, AtomicComparator.compareForOrder (str ("B"), str ("b"), CASE_INSENSITIVE, CTX));
     assertError ("XPTY0004", () -> AtomicComparator.compareForOrder (i (1), str ("1"), null, CTX));
-    assertError ("XPTY0004",
-                 () -> AtomicComparator.compareForOrder (_qn ("", "a", ""), _qn ("", "b", ""), null, CTX));
+    assertError ("XPTY0004", () -> AtomicComparator.compareForOrder (_qn ("", "a", ""), _qn ("", "b", ""), null, CTX));
   }
 
   @Test
@@ -634,14 +637,17 @@ public final class AtomicComparatorTest
       for (final BigInteger aRight : aValues)
       {
         final int nExpected = Integer.signum (aLeft.compareTo (aRight));
-        final int nActual = AtomicComparator.compareForOrder (XdmAtomic.integer (aLeft), XdmAtomic.integer (aRight), null, CTX);
+        final int nActual = AtomicComparator.compareForOrder (XdmAtomic.integer (aLeft),
+                                                              XdmAtomic.integer (aRight),
+                                                              null,
+                                                              CTX);
         assertEquals (aLeft + " vs " + aRight, nExpected, nActual);
-        assertEquals (nExpected < 0,
-                      AtomicComparator.valueCompare (EComparisonOp.VALUE_LT,
-                                                     XdmAtomic.integer (aLeft),
-                                                     XdmAtomic.integer (aRight),
-                                                     null,
-                                                     CTX));
+        assertTrue ((nExpected < 0) ==
+                    AtomicComparator.valueCompare (EComparisonOp.VALUE_LT,
+                                                   XdmAtomic.integer (aLeft),
+                                                   XdmAtomic.integer (aRight),
+                                                   null,
+                                                   CTX));
       }
   }
 }
