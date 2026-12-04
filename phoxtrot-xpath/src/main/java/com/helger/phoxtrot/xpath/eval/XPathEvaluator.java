@@ -3429,6 +3429,13 @@ public final class XPathEvaluator
     private final boolean m_bEvery;
     private final CompiledBinding [] m_aBindings;
     private final AbstractCompiledExpr m_aSatisfies;
+    // For "some $v in S satisfies $v op E" (or "E op $v") with a general comparison and an E that
+    // does not reference $v: E, else null
+    private final AbstractCompiledExpr m_aComparedOperand;
+    // The operator of the comparison
+    private final EComparisonOp m_eComparisonOp;
+    // Whether $v is the left operand
+    private final boolean m_bVariableLeft;
 
     QuantifiedNode (@NonNull final ExprCompiler aC, final IExpr.@NonNull QuantifiedExpr aExpr)
     {
@@ -3437,6 +3444,76 @@ public final class XPathEvaluator
       m_aBindings = aC.compileBindings (aExpr.bindings ());
       m_aSatisfies = aC.compile (aExpr.satisfies ());
       aC.unbind (m_aBindings.length);
+      final Boolean aVariableLeft = _getSequenceComparisonSide (aExpr);
+      if (aVariableLeft != null && m_aSatisfies instanceof final ComparisonNode aCmp)
+      {
+        m_bVariableLeft = aVariableLeft.booleanValue ();
+        m_aComparedOperand = m_bVariableLeft ? aCmp.m_aRight : aCmp.m_aLeft;
+        m_eComparisonOp = aCmp.m_eOp;
+      }
+      else
+      {
+        m_bVariableLeft = false;
+        m_aComparedOperand = null;
+        m_eComparisonOp = null;
+      }
+    }
+
+    /**
+     * Check for the shape <code>some $v in S satisfies $v op E</code> (or <code>E op $v</code>):
+     * one binding without a type, a general comparison as test, and an operand E that does not
+     * reference <code>$v</code>. Since a general comparison is true if any pair of atoms compares
+     * true, the test is true for some item of S if and only if <code>S op E</code> (or
+     * <code>E op S</code>) is true.
+     *
+     * @return <code>true</code> if <code>$v</code> is the left operand, <code>false</code> if it is
+     *         the right one, <code>null</code> for any other quantified expression.
+     */
+    @Nullable
+    private static Boolean _getSequenceComparisonSide (final IExpr.@NonNull QuantifiedExpr aExpr)
+    {
+      if (aExpr.every () || aExpr.bindings ().size () != 1)
+        return null;
+      final IExpr.Binding aBinding = aExpr.bindings ().getFirst ();
+      if (aBinding.type () != null ||
+          !(aExpr.satisfies () instanceof final IExpr.ComparisonExpr aCmp) ||
+          !aCmp.op ().isGeneral ())
+        return null;
+      final XdmQName aName = aBinding.name ();
+      if (aCmp.left () instanceof final IExpr.VarRefExpr aRef &&
+          aRef.name ().equals (aName) &&
+          !ExprWalker.getFreeVariables (aCmp.right ()).contains (aName))
+        return Boolean.TRUE;
+      if (aCmp.right () instanceof final IExpr.VarRefExpr aRef &&
+          aRef.name ().equals (aName) &&
+          !ExprWalker.getFreeVariables (aCmp.left ()).contains (aName))
+        return Boolean.FALSE;
+      return null;
+    }
+
+    /**
+     * Evaluate <code>some $v in S satisfies $v op E</code> as one general comparison of S with E:
+     * E is evaluated once instead of once per item of S, and not at all for an empty S, as in the
+     * loop. The pairs of atoms are compared in the order of the loop (each item of S with every
+     * atom of E), so the same pair decides or raises an error. <code>E op $v</code> compares E with
+     * one item of S after the other, since there the atoms of E come first per item.
+     */
+    private boolean _evalSequenceComparison (@NonNull final DynamicContext aCtx)
+    {
+      aCtx.checkInterrupt ();
+      final XdmSequence aSeq = m_aBindings[0].expr ().evaluate (aCtx);
+      if (aSeq.isEmpty ())
+        return false;
+      final XdmSequence aOperand = m_aComparedOperand.evaluate (aCtx);
+      if (m_bVariableLeft)
+        return XPathOperators.generalCompare (m_eComparisonOp, aSeq, aOperand, aCtx);
+      for (final IXdmItem aItem : aSeq)
+      {
+        aCtx.checkInterrupt ();
+        if (XPathOperators.generalCompare (m_eComparisonOp, aOperand, XdmSequence.of (aItem), aCtx))
+          return true;
+      }
+      return false;
     }
 
     /**
@@ -3477,6 +3554,11 @@ public final class XPathEvaluator
       final IXdmItem aOuterLoopFocus = aCtx.setLoopFocus (aCtx.getContextItem ());
       try
       {
+        // Optimisation: "some $code in $codes satisfies $code = @unitCode" (Schematron code list
+        // checks) is one general comparison, without a binding and a test per code. XPath 1.0
+        // compatibility mode converts a whole sequence compared with a boolean, so it keeps the loop
+        if (m_aComparedOperand != null && !aCtx.getStaticContext ().isXPath10Compatibility ())
+          return _bool (_evalSequenceComparison (aCtx));
         return _bool (_evalFrom (0, aCtx));
       }
       finally

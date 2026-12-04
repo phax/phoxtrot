@@ -2453,7 +2453,9 @@ the mode that name no element or attribute (an element against `text()` and `/` 
 in each pattern mode), each test fetching the pattern context first. `Mode` now keeps these rules also by the node
 kinds their patterns can match (`XsltPattern.getNodeKinds`): FACTUR-X 2.1 EXTENDED 849 to 887 ms (Saxon 1,062 to
 1,075), Svefaktura 10.0 to 10.6 ms (before 11.4 to 11.6, Saxon 8.1 to 8.3), EHF order agreement 4.3 to 4.7 ms (before
-5.0 to 5.5, Saxon 4.3).
+5.0 to 5.5, Saxon 4.3). Third finding (JFR, Peppol Logistics T120): the code list checks `some $code in $clUNECERec20
+satisfies $code = @unitCode` bound every code and evaluated `@unitCode` per code. `XPathEvaluator.QuantifiedNode` now
+evaluates this shape as one general comparison: T120 17.4 to 18.7 ms (before 25.0 to 28.2, Saxon 16.4 to 16.7).
 
 The 221 XSLTs by rule family. The times are median rounds summed over the family; the last column is the largest
 factor of a single XSLT.

@@ -366,6 +366,12 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   on kind and name (`_isMarkable`) and skips the item check for an equal item type, so a recursion over
   `$params[position() > 1]` checks its parameter once. A converted value is therefore not always the same instance:
   never take identity for "unchanged". Mark only for item types whose match depends on nothing but the item.
+- Quantified comparisons: `some $v in S satisfies $v op E` (or `E op $v`) with one untyped binding, a general
+  comparison and an E that does not reference `$v` (`ExprWalker.getFreeVariables`) is evaluated by
+  `XPathEvaluator.QuantifiedNode` without the loop (not in XPath 1.0 compatibility mode): S first (empty: false, E not
+  evaluated), E once, then one general comparison of S with E; for `E op $v` one comparison per item of S, so that the
+  pairs of atoms come in the order of the loop and the same pair decides or raises the error. Test:
+  `QuantifiedComparisonTest` (against the same test with `and true()`).
 - `generate-id` comparisons: `ComparisonNode` answers `=`, `!=`, `eq` and `ne` of two static calls of the built-in
   `fn:generate-id` (recognised by identity, `FnAccessor.GENERATE_ID`) under the codepoint collation by comparing the
   nodes, with the errors of the calls (left first), and creates no identifier; the identifiers a run gives out
@@ -522,7 +528,8 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   `CompiledXsltPattern` opens a parenthesised union whose predicates pass `ExprWalker.isFocusFreeBoolean`
   (`(P1 | P2)[q]` is matched as `P1[q] | P2[q]`, the source, priority and alternatives unchanged), so it has union
   paths and final names. A union path of only `child`/`attribute` steps without `position`/`last`/`function-lookup`
-  in its predicates is matched bottom-up by `PatternMatcher.DirectPath` (one candidate per step, no `PathSearch`); a
+  in its predicates (and the path `/`, a parentless document node) is matched bottom-up by `PatternMatcher.DirectPath`
+  (one candidate per step, no `PathSearch`); a
   predicate that returns a number hands the path back to the search. One without predicates evaluates nothing and
   gets the caller's context; the context with the candidate as current item is only created for a path that needs it.
 - Template rules: `Mode.sortRules` also builds a rule index (modes with at least `Mode.MIN_INDEXED_RULES` rules, 2
