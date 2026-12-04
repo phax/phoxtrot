@@ -2419,3 +2419,96 @@ calls again; a refusing evaluation calls every time; errors and computed argumen
 over four runs, a traced run enters the function at every call site) and the existing `f:tz()` case for the implicit
 timezone. Two deliberately wrong versions (no timezone check at the call site, trace listener ignored) were each
 caught. Not run: the ph-schematron benchmark.
+
+## Suggestions from the phive-rules Saxon vs. phoxtrot benchmark (2026-12-04)
+
+phive-rules 5.1.0 chooses the XSLT processor per Schematron XSLT. To choose, every prebuilt Schematron XSLT of
+phive-rules (`../phive-rules`, all 2.0) was run on Saxon-HE 13.1 and on phoxtrot 0.5.1. The run used phive 13 and
+ph-schematron 11.2.0 (`SchematronResourceXSLT`, the result converted to SVRL by phive on both sides) on JDK 21. Per
+XSLT the benchmark took up to 12 test files of the VES that use it. It measured the first call (compilation included)
+and then 5 rounds over all files, and kept the median round.
+
+- 596 XSLTs. For 585, both processors gave identical results, error locations included. The other 11 (EHF T10/T14,
+  OIOUBL 1.17.2) did not compile on Saxon 13.1 ([Saxon issue 7357](https://saxonica.plan.io/issues/7357)). Their rows
+  in the data have Saxon times, but the only result on Saxon is the compile error, so they are not compared.
+- Over the 585, phoxtrot needs 0.84 of Saxon's time. It compiles faster for almost all of them, often in a third of
+  the time.
+- Saxon is more than 5 % faster on 221 of them (another 37 by less than 5 %). phive-rules runs these 221 on Saxon.
+- Raw data: `docs/benchmarks/2026-12-04-phive-rules-saxon-vs-phoxtrot.csv`. The times are in µs per round, and
+  `nResults` is the number of errors and warnings over all files. The harness, with instructions to run it again, is
+  `docs/benchmarks/2026-12-04-phive-rules-XsltProcessorBenchmarkTest.java.txt`.
+- One run, not JMH: below about 10 % or a few ms, a difference may be noise.
+
+### S62 - Rule sets that run faster on Saxon
+
+Status: in progress (2026-12-05). Task 1: the 11 XSLTs of the table below measured standalone through phive's
+executor (one JVM per processor, 3 forks, 10 s warm-up, median of 10 rounds). About half of the gaps came from the
+warm-up of the original run (5 rounds right after compiling): PINT, AUNZ, ZATCA, EN 16931 CII and XRechnung show no
+gap; Svefaktura (2.6), Peppol Logistics T120 (1.7) and EHF order agreement (1.6) keep theirs, FACTUR-X 6 to 18 %.
+First finding (JFR, FACTUR-X 2.1 EXTENDED): the pattern `/` of the main template had no direct matcher, so every node
+the built-in rules walk in the default mode (`<xsl:apply-templates/>` per Schematron pattern) allocated a
+`PathSearch` (46.7 million in one run). `PatternMatcher.getDirectPath` now takes the absolute path without steps;
+FACTUR-X 2.1 EXTENDED went from 1,103 to 976 ms per round (Saxon 1,022 ms).
+
+The 221 XSLTs by rule family. The times are median rounds summed over the family; the last column is the largest
+factor of a single XSLT.
+
+| Family | XSLTs | Saxon | phoxtrot | Factor | Max. |
+| ------ | ----: | ----: | -------: | -----: | ---: |
+| FACTUR-X (ZUGFeRD) | 12 | 2,478 ms | 2,892 ms | 1.17 | 2.20 |
+| CEN EN 16931 UBL (also in XRechnung, Serbia, TDD) | 7 | 380 ms | 446 ms | 1.18 | 1.69 |
+| CEN EN 16931 CII (also in ZUGFeRD, XRechnung) | 18 | 246 ms | 307 ms | 1.24 | 1.69 |
+| Peppol PINT | 21 | 125 ms | 169 ms | 1.35 | 1.71 |
+| Peppol Logistics | 10 | 119 ms | 160 ms | 1.35 | 1.50 |
+| EHF | 71 | 100 ms | 134 ms | 1.34 | 2.28 |
+| Italy AGID | 13 | 206 ms | 236 ms | 1.15 | 1.26 |
+| Peppol AUNZ/SG | 5 | 51 ms | 76 ms | 1.50 | 1.80 |
+| Peppol tax data (TDD) | 11 | 46 ms | 65 ms | 1.43 | 2.17 |
+| ZATCA | 2 | 58 ms | 77 ms | 1.32 | 1.47 |
+| Others (Peppol BIS, XRechnung, France CTC, Svefaktura, SI, SETU, ...) | 51 | | | 1.07 to 1.53 | 1.77 |
+
+The largest single gaps (path below `../phive-rules/<module>/src/main/resources`; the test files are those of the
+VES in the module's `src/test/java/.../mock/CTestFiles.java`):
+
+| Module | XSLT | VES | Files | Results | Saxon | phoxtrot |
+| ------ | ---- | --- | ----: | ------: | ----: | -------: |
+| zugferd | `external/schematron/2.1/FACTUR-X_EXTENDED.xslt` | `de.zugferd:extended:2.1` | 5 | 0 | 1,304 ms | 1,541 ms |
+| zugferd | `external/schematron/2.1/FACTUR-X_EN16931.xslt` | `de.zugferd:en16931:2.1` | 12 | 0 | 844 ms | 933 ms |
+| zugferd | `external/schematron/2.5/FACTUR-X_EXTENDED.xslt` | `de.zugferd:extended:2.5` | 12 | 0 | 136 ms | 197 ms |
+| xrechnung | `external/schematron/1.3.2/ubl/xslt/EN16931-UBL-validation.xslt` | `de.xrechnung:ubl-invoice:2` | 12 | 1,042 | 317 ms | 361 ms |
+| peppol-logistics | `external/schematron/logistics/1.3.1/xslt/PEPPOLBIS-T120.xslt` | `org.peppol.logistics:advanced-despatch-advice:1.4` | 12 | 0 | 55 ms | 79 ms |
+| peppol-pint | `external/schematron/pint-ae/2026.3/billing/PINT-UBL-validation-preprocessed.xslt` | `org.peppol.pint.ae:invoice:2026.3` | 12 | 0 | 24 ms | 41 ms |
+| zatca | `external/schematron/2.3.8/20210819_ZATCA_E-invoice_Validation_Rules.xsl` | `sa.zatca:ubl-invoice:2.3.8` | 12 | 0 | 31 ms | 46 ms |
+| svefaktura | `external/schemas/1.0/svenfaktura-1.0-sch.xslt` | `se.sfti:svefaktura:1` | 5 | 7 | 26 ms | 40 ms |
+| en16931 | `external/schematron/1.0.0/cii/xslt/EN16931-CII-validation.xslt` | `eu.cen.en16931:cii:1` | 12 | 7 | 32 ms | 43 ms |
+| peppol | `external/schematron/peppol-aunz/1.0.11/xslt/AUNZ-PEPPOL-validation.xslt` | `eu.peppol.bis3.aunz.ubl:invoice:1.0.11` | 12 | 0 | 21 ms | 31 ms |
+| ehf | `external/schematron/2023-02/xslt/order-agreement-3.0/EHF-ORDER-AGREEMENT-3.0.xslt` | `no.ehf.g3:order-agreement:3.0.3` | 1 | 0 | 2.6 ms | 6.0 ms |
+
+Tasks:
+
+1. **Confirm the gaps.** Measure the XSLTs of the table above standalone (XSLT and test files, no phive). Use
+   several forks and both orders, with the ph-schematron prebuilt XSLT path on both processors (e.g. a scenario in
+   ph-schematron's `BenchmarkSaxonVsPhoxtrot`). Drop what does not hold. The real XSLTs and files cannot become
+   workloads of `phoxtrot-xslt-benchmark`, whose inputs are generated (`BenchData`). Every finding is isolated into
+   such a workload in tasks 2 to 6.
+2. **FACTUR-X 2.1 EXTENDED and EN16931** (the largest absolute gap, about 410 ms per round). Profile with JFR and find
+   the expressions that dominate. phive-rules knows one expensive rule there: `BR-FXEXT-08`, rewritten for
+   performance in its locally patched `2.5.2-ph1` VES (`phive-rules-zugferd/src/test/resources/external/rule-source/2.5.2-ph1/FACTUR-X_EXTENDED.sch`).
+   Check whether the gap is in this rule, by comparing 2.1, 2.5 and 2.5.2-ph1 (all in the same module).
+3. **CEN EN 16931 UBL and CII.** These rules run in most phive-rules VES (EN 16931 itself, and as a layer of XRechnung,
+   ZUGFeRD, Peppol BIS and many CIUS), so a gain there counts many times. The XRechnung 1.3.2 UBL case produces 1,042
+   failed asserts over 12 files. Check separately the cost of failed asserts (SVRL output, the location path of the
+   `schematron-select-full-path` mode) and that of valid files.
+4. **PINT, Peppol Logistics, AUNZ/SG, TDD and ZATCA** (factors 1.3 to 2.2 on mid-sized XSLTs). Profile one of each and
+   look for shared patterns before fixing anything individually.
+5. **Small XSLTs (EHF, 71 XSLTs, up to 2.28 times; most of them only a few ms per round).** Check whether the gap is a
+   fixed cost per transformation, by comparing an empty run of the stylesheet with a full one. Possible fixed costs
+   are global variables, the start-up of a run and the thread hand-off.
+6. **The rest** (Italy AGID, XRechnung national rules, France CTC, Svefaktura, SI, SETU, CIUS-RO, ISDOC, OIOUBL).
+   Measure them again after tasks 2 to 5, then analyse what remains.
+7. **Per finding**, as usual: a generated workload with a check against a value computed in Java, the fix, the gates
+   (QT3, XSLT30 and `-Dxslt30.writeTo=true` fail lists unchanged by name), and `compare.sh` in both orders. Each
+   finding gets its own item here (S63 and following).
+8. **Run the phive-rules benchmark again** with the next phoxtrot release (copy the harness into the phive-rules
+   modules, see its Javadoc). Report which XSLTs are no longer faster on Saxon, so that phive-rules can switch them to
+   phoxtrot.

@@ -605,6 +605,13 @@ final class PatternMatcher
     @NonNull
     EDirectMatch match (@NonNull final IXdmNode aNode, @NonNull final DynamicContext aCtx)
     {
+      if (m_aSteps.isEmpty ())
+      {
+        // The pattern "/": the cancellation check of the search, which accepts a parentless
+        // document node
+        aCtx.checkInterrupt ();
+        return aNode.getParent () == null && aNode.isDocument () ? EDirectMatch.MATCH : EDirectMatch.NO_MATCH;
+      }
       IXdmNode aCur = aNode;
       for (int i = m_aSteps.size () - 1; i >= 0; --i)
       {
@@ -640,9 +647,9 @@ final class PatternMatcher
 
   /**
    * The direct matcher of a path pattern, computed once for a path: only for a path without a leading variable or
-   * function call, with at least one step, whose steps are all axis steps on the effective <code>child</code> or
-   * <code>attribute</code> axis and whose predicates call neither <code>fn:position</code>, <code>fn:last</code> nor
-   * <code>fn:function-lookup</code>.
+   * function call, with at least one step (or the absolute path without steps, the pattern <code>/</code>), whose
+   * steps are all axis steps on the effective <code>child</code> or <code>attribute</code> axis and whose predicates
+   * call neither <code>fn:position</code>, <code>fn:last</code> nor <code>fn:function-lookup</code>.
    *
    * @param aPath
    *        A path pattern.
@@ -652,7 +659,12 @@ final class PatternMatcher
   static DirectPath getDirectPath (final IExpr.@NonNull PathExpr aPath, @Nullable final StaticContext aStaticCtx)
   {
     final List <StepExpr> aSteps = aPath.steps ();
-    if (aPath.start () != null || aSteps.isEmpty ())
+    if (aPath.start () != null)
+      return null;
+    // Optimisation: the pattern "/" is tested against every node a mode with it sees (the main
+    // template of a Schematron XSLT in the walk of the built-in rules), so it gets a direct matcher
+    // too, which only checks for a parentless document node, as the search does
+    if (aSteps.isEmpty () && !aPath.absolute ())
       return null;
     for (int i = 0; i < aSteps.size (); ++i)
     {

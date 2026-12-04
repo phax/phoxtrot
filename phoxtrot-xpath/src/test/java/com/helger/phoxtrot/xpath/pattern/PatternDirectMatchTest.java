@@ -79,7 +79,10 @@ public final class PatternDirectMatchTest
                                               { "(a/b[1] | c/b)[@x]", "(a/b[1] | c/b)[@x][position() ge 1]" },
                                               { "(a//b | @x)[. != '1']", "(a//b | @x)[. != '1'][position() ge 1]" },
                                               { "(a | b)", "(a | b)[position() ge 1]" },
-                                              { "(a/b | c/b)[$n]", "(a/b | c/b)[$n][position() ge 1]" } };
+                                              { "(a/b | c/b)[$n]", "(a/b | c/b)[$n][position() ge 1]" },
+                                              // "/" has a direct matcher, document-node() keeps the search
+                                              { "/", "document-node()" },
+                                              { "/ | b[@x]", "document-node() | b[@x][position() ge 1]" } };
 
   /** All nodes in document order: the node, its attributes, then children. */
   @NonNull
@@ -162,9 +165,9 @@ public final class PatternDirectMatchTest
   @Test
   public void testDirectPathShapes ()
   {
-    for (final String s : new String [] { "a", "a/b[@x]", "/r/a/@x", "@x", "a/b[1]", "a/b[$n]", "a/text()", "child::a/attribute::x" })
+    for (final String s : new String [] { "a", "/", "a/b[@x]", "/r/a/@x", "@x", "a/b[1]", "a/b[$n]", "a/text()", "child::a/attribute::x" })
       assertNotNull (s, PatternMatcher.getDirectPath (_path (s), null));
-    for (final String s : new String [] { "/", "a//b", "//a", "descendant::a", "self::a", "a/b[position() = 1]", "a[last()]", "a[function-lookup(xs:QName('fn:true'), 0)()]", "a/(b)", "(a)", "$n/a", "document-node()", "document-node()/a" })
+    for (final String s : new String [] { "a//b", "//a", "descendant::a", "self::a", "a/b[position() = 1]", "a[last()]", "a[function-lookup(xs:QName('fn:true'), 0)()]", "a/(b)", "(a)", "$n/a", "document-node()", "document-node()/a" })
       assertNull (s, PatternMatcher.getDirectPath (_path (s), null));
   }
 }

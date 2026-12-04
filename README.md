@@ -311,6 +311,9 @@ basis of this project. See [NOTICE](NOTICE).
 
 # News and noteworthy
 
+v0.5.2 - work in progress
+* The pattern `/` is decided without the general path search (a parentless document node). Every node that the built-in rules of a mode with a `match="/"` template walk is tested against it, as in every Schematron XSLT (`<xsl:apply-templates/>` per pattern); FACTUR-X 2.1 EXTENDED of phive-rules runs about 12 % faster
+
 v0.5.1 - 2026-12-02
 * The Docker image contains an AOT cache of JDK 25, created by a training run when the image is built, so that every run starts considerably faster
 * Fixed the Docker image for a non-root user (`--user`): the folder of the JAR was not accessible
