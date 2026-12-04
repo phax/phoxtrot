@@ -19,6 +19,7 @@ package com.helger.phoxtrot.xpath.pattern;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.ArrayDeque;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -415,6 +416,50 @@ final class PatternMatcher
   }
 
   /**
+   * The node kinds that {@link #_canAxisSelect(EAxis, NodeTest, ENodeKind, IXdmNode)} can accept for an effective
+   * axis and a node test: the kinds of its axis condition intersected with those of the node test, without names,
+   * parents and types, so that the set contains the kind of every node the step can select. Keep it in line with
+   * <code>_canAxisSelect</code> and {@link NodeTestMatcher#matches(NodeTest, IXdmNode, ENodeKind)}.
+   *
+   * @param eAxis
+   *        The effective axis.
+   * @param aTest
+   *        The node test of the step.
+   * @param ePrincipalKind
+   *        The principal node kind of the axis.
+   * @return A new set, possibly empty.
+   */
+  @NonNull
+  static EnumSet <ENodeKind> getSelectableKinds (@NonNull final EAxis eAxis,
+                                                 @NonNull final NodeTest aTest,
+                                                 @NonNull final ENodeKind ePrincipalKind)
+  {
+    final EnumSet <ENodeKind> ret = switch (eAxis)
+    {
+      case ATTRIBUTE -> EnumSet.of (ENodeKind.ATTRIBUTE);
+      case NAMESPACE -> EnumSet.of (ENodeKind.NAMESPACE);
+      case CHILD -> EnumSet.of (ENodeKind.ELEMENT, ENodeKind.TEXT, ENodeKind.COMMENT, ENodeKind.PROCESSING_INSTRUCTION);
+      case DESCENDANT -> EnumSet.complementOf (EnumSet.of (ENodeKind.ATTRIBUTE, ENodeKind.NAMESPACE));
+      default -> EnumSet.allOf (ENodeKind.class);
+    };
+    final EnumSet <ENodeKind> aTestKinds = switch (aTest.kind ())
+    {
+      case NAME -> EnumSet.of (ePrincipalKind);
+      case TEXT -> EnumSet.of (ENodeKind.TEXT);
+      case COMMENT -> EnumSet.of (ENodeKind.COMMENT);
+      case PROCESSING_INSTRUCTION -> EnumSet.of (ENodeKind.PROCESSING_INSTRUCTION);
+      case ELEMENT -> EnumSet.of (ENodeKind.ELEMENT);
+      case ATTRIBUTE -> EnumSet.of (ENodeKind.ATTRIBUTE);
+      case DOCUMENT -> EnumSet.of (ENodeKind.DOCUMENT);
+      case NAMESPACE_NODE -> EnumSet.of (ENodeKind.NAMESPACE);
+      // node() and the schema tests decide nothing here
+      case ANY_NODE, SCHEMA_ELEMENT, SCHEMA_ATTRIBUTE -> EnumSet.allOf (ENodeKind.class);
+    };
+    ret.retainAll (aTestKinds);
+    return ret;
+  }
+
+  /**
    * The precomputed node-only part of the last step of a path pattern (see
    * {@link PatternMatcher#getLastStep(IExpr.PathExpr)}): the effective axis, the node test and the principal node
    * kind of the axis. Immutable, so a compiled pattern can share it between threads.
@@ -442,6 +487,16 @@ final class PatternMatcher
     boolean canSelect (@NonNull final IXdmNode aNode)
     {
       return _canAxisSelect (m_eAxis, m_aTest, m_ePrincipalKind, aNode);
+    }
+
+    /**
+     * @return A new set with the kind of every node {@link #canSelect(IXdmNode)} can accept (see
+     *         {@link PatternMatcher#getSelectableKinds(EAxis, NodeTest, ENodeKind)}).
+     */
+    @NonNull
+    EnumSet <ENodeKind> getSelectableKinds ()
+    {
+      return PatternMatcher.getSelectableKinds (m_eAxis, m_aTest, m_ePrincipalKind);
     }
   }
 

@@ -768,7 +768,7 @@ public final class Engine
     // out cannot match the item. One cancellation check stands for those of the
     // matches skipped
     aCtx.getEngine ().getPatternContext ().checkInterrupt ();
-    final int [] aUnnamed = aMode.getUnnamedRuleIndexes ();
+    final int [] aUnnamed = aMode.getUnnamedRuleIndexes (aItem);
     int nNamed = _getFirstIndexFrom (aNamed, nStart);
     int nUnnamed = _getFirstIndexFrom (aUnnamed, nStart);
     while (nNamed < aNamed.length || nUnnamed < aUnnamed.length)

@@ -2448,7 +2448,12 @@ gap; Svefaktura (2.6), Peppol Logistics T120 (1.7) and EHF order agreement (1.6)
 First finding (JFR, FACTUR-X 2.1 EXTENDED): the pattern `/` of the main template had no direct matcher, so every node
 the built-in rules walk in the default mode (`<xsl:apply-templates/>` per Schematron pattern) allocated a
 `PathSearch` (46.7 million in one run). `PatternMatcher.getDirectPath` now takes the absolute path without steps;
-FACTUR-X 2.1 EXTENDED went from 1,103 to 976 ms per round (Saxon 1,022 ms).
+FACTUR-X 2.1 EXTENDED went from 1,103 to 976 ms per round (Saxon 1,022 ms). Second finding (JFR, Svefaktura): every node was tested against all rules of
+the mode that name no element or attribute (an element against `text()` and `/` in the default mode, against `text()`
+in each pattern mode), each test fetching the pattern context first. `Mode` now keeps these rules also by the node
+kinds their patterns can match (`XsltPattern.getNodeKinds`): FACTUR-X 2.1 EXTENDED 849 to 887 ms (Saxon 1,062 to
+1,075), Svefaktura 10.0 to 10.6 ms (before 11.4 to 11.6, Saxon 8.1 to 8.3), EHF order agreement 4.3 to 4.7 ms (before
+5.0 to 5.5, Saxon 4.3).
 
 The 221 XSLTs by rule family. The times are median rounds summed over the family; the last column is the largest
 factor of a single XSLT.

@@ -17,6 +17,7 @@
 package com.helger.phoxtrot.xpath.pattern;
 
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -31,6 +32,7 @@ import com.helger.annotation.style.ReturnsMutableCopy;
 import com.helger.base.enforce.ValueEnforcer;
 import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.ICommonsList;
+import com.helger.phoxtrot.xdm.ENodeKind;
 import com.helger.phoxtrot.xdm.IXdmItem;
 import com.helger.phoxtrot.xdm.IXdmNode;
 import com.helger.phoxtrot.xdm.XdmQName;
@@ -79,6 +81,8 @@ public final class CompiledXsltPattern implements XsltPattern
   private final PatternMatcher.DirectPath [] m_aDirectPaths;
   // See getFinalNames; null if not every path ends in an exact name test
   private final PatternFinalNames m_aFinalNames;
+  // See getNodeKinds; null if a path is not decided by its last step
+  private final Set <ENodeKind> m_aNodeKinds;
 
   /**
    * Compile the expressions of a pattern that the matcher evaluates (the predicate pattern
@@ -170,6 +174,7 @@ public final class CompiledXsltPattern implements XsltPattern
       }
     }
     m_aFinalNames = m_aUnionPaths == null ? null : _getFinalNames (m_aUnionPaths);
+    m_aNodeKinds = m_aUnionPaths == null ? null : _getNodeKinds (m_aUnionPaths, m_aLastSteps);
     final Map <IExpr, AbstractCompiledExpr> aCompiled = new IdentityHashMap <> ();
     _compileEvaluated (aExpr, aStaticCtx, aCompiled);
     if (m_aUnionPaths != null)
@@ -283,6 +288,39 @@ public final class CompiledXsltPattern implements XsltPattern
           return null;
     }
     return Collections.unmodifiableList (ret);
+  }
+
+  /**
+   * The node kinds the paths of a union pattern can match (see {@link #getNodeKinds()}): the kinds
+   * the last step of each path can select, and for the path <code>/</code> the document node.
+   *
+   * @param aPaths
+   *        The paths of a union pattern.
+   * @param aLastSteps
+   *        Parallel to the paths: their last steps, <code>null</code> for a path without one.
+   * @return The kinds (unmodifiable), or <code>null</code> if a path other than <code>/</code> has
+   *         no last step.
+   */
+  @Nullable
+  private static Set <ENodeKind> _getNodeKinds (@NonNull final List <IExpr.PathExpr> aPaths,
+                                                final PatternMatcher.@NonNull LastStep [] aLastSteps)
+  {
+    final EnumSet <ENodeKind> ret = EnumSet.noneOf (ENodeKind.class);
+    for (int i = 0; i < aLastSteps.length; ++i)
+    {
+      final PatternMatcher.LastStep aLast = aLastSteps[i];
+      if (aLast != null)
+        ret.addAll (aLast.getSelectableKinds ());
+      else
+      {
+        final IExpr.PathExpr aPath = aPaths.get (i);
+        // "/" only matches a parentless document node
+        if (aPath.start () != null || !aPath.absolute () || !aPath.steps ().isEmpty ())
+          return null;
+        ret.add (ENodeKind.DOCUMENT);
+      }
+    }
+    return Collections.unmodifiableSet (ret);
   }
 
   /**
@@ -472,6 +510,18 @@ public final class CompiledXsltPattern implements XsltPattern
   public PatternFinalNames getFinalNames ()
   {
     return m_aFinalNames;
+  }
+
+  /**
+   * The kinds of the nodes a union pattern can match: the union of the kinds the last steps of its
+   * paths can select ({@link #canMatch(IXdmItem)} rejects every node of another kind). A union
+   * pattern matches no item that is not a node.
+   */
+  @Override
+  @Nullable
+  public Set <ENodeKind> getNodeKinds ()
+  {
+    return m_aNodeKinds;
   }
 
   /**

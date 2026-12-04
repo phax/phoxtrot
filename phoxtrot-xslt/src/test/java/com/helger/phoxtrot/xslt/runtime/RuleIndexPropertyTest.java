@@ -158,6 +158,72 @@ public final class RuleIndexPropertyTest
   }
 
   /**
+   * Patterns whose node kinds the index splits the unnamed rules by, each with
+   * a predicate pattern that matches the same nodes and has no node kinds.
+   */
+  private static final String [] [] KIND_PATTERNS = { { "/", ".[. instance of document-node()]" },
+                                                      { "text()", ".[. instance of text()]" },
+                                                      { "comment()", ".[. instance of comment()]" },
+                                                      { "processing-instruction()", ".[. instance of processing-instruction()]" },
+                                                      { "@*", ".[. instance of attribute()]" },
+                                                      { "*", ".[. instance of element()]" },
+                                                      { "node()",
+                                                        ".[. instance of element() or . instance of text() or . instance of comment() or . instance of processing-instruction()]" },
+                                                      { "document-node()", ".[. instance of document-node()]" },
+                                                      { "element()", ".[. instance of element()]" },
+                                                      { "attribute()", ".[. instance of attribute()]" },
+                                                      { "@* | node()", ".[not(. instance of document-node())]" },
+                                                      { "text() | comment()", ".[. instance of text() or . instance of comment()]" },
+                                                      { "/ | text()", ".[. instance of document-node() or . instance of text()]" },
+                                                      { "//text()", ".[. instance of text()]" } };
+
+  private static final IGenerator <Rule> KIND_RULES = aChoices -> {
+    final String [] aPair = KIND_PATTERNS[(int) aChoices.draw (KIND_PATTERNS.length - 1)];
+    return new Rule (aPair[0], aPair[1], PRIORITIES.generate (aChoices), aChoices.draw (1) == 1);
+  };
+
+  @NonNull
+  private static String _kindSheet (@NonNull final List <Rule> aRules, final boolean bPredicates)
+  {
+    final StringBuilder aSB = new StringBuilder (XsltTestHelper.SHEET);
+    aSB.append ("<xsl:output method='text'/><xsl:mode name='m' on-no-match='deep-skip'/>")
+       .append ("<xsl:template match='/'>")
+       .append ("<xsl:for-each select='. | //node() | //@*'><xsl:apply-templates select='.' mode='m'/>|</xsl:for-each>")
+       .append ("</xsl:template>");
+    for (int i = 0; i < aRules.size (); ++i)
+    {
+      final Rule aRule = aRules.get (i);
+      aSB.append ("<xsl:template mode='m' match=\"")
+         .append (bPredicates ? aRule.unnamedPattern () : aRule.pattern ())
+         .append ("\" priority='")
+         .append (aRule.priority ())
+         .append ("'>")
+         .append (i)
+         .append (';');
+      if (aRule.nextMatch ())
+        aSB.append ("<xsl:next-match/>");
+      aSB.append ("</xsl:template>");
+    }
+    return aSB.append (XsltTestHelper.END).toString ();
+  }
+
+  /**
+   * For every node of a generated document, the document node included, the
+   * same rules are chosen (the first one and those reached by xsl:next-match)
+   * whether the unnamed rules of the index are split by the node kinds of their
+   * patterns or not (predicate patterns have no node kinds).
+   */
+  @Test
+  public void testRulesByNodeKindMatchPredicateRules ()
+  {
+    new PropertyChecker ().setTries (1000)
+                          .forAll (Generators.lists (KIND_RULES, 2, 10),
+                                   DOCUMENTS,
+                                   (aRules, sSource) -> assertEquals (_run (_kindSheet (aRules, true), sSource),
+                                                                      _run (_kindSheet (aRules, false), sSource)));
+  }
+
+  /**
    * For every node of a generated document, the same rules are chosen (the
    * first one and those reached by xsl:next-match) whether the patterns name
    * their elements and attributes or not.

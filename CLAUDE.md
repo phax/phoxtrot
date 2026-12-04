@@ -527,7 +527,9 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   gets the caller's context; the context with the candidate as current item is only created for a path that needs it.
 - Template rules: `Mode.sortRules` also builds a rule index (modes with at least `Mode.MIN_INDEXED_RULES` rules, 2
   by measurement): the rule positions by the final element/attribute names of their patterns (`getFinalNames`) and
-  the positions of all other rules. `Engine._findRule` merges the named candidates of the item with the other rules
+  the positions of all other rules, these also by the node kinds their patterns can match (`XsltPattern.getNodeKinds`,
+  from the last steps of the union paths via `PatternMatcher.getSelectableKinds`, which must stay in line with
+  `_canAxisSelect`; `/` gives the document node; an item that is no node gets all of them). `Engine._findRule` merges the named candidates of the item with the other rules
   in rule order, so precedence, priority, xsl:next-match, xsl:apply-imports and the multiple-match check (which still
   scans the following rules of the full list) are unchanged. A rule added to a mode after `sortRules` would not be in
   the index; rules are only added at compile time.

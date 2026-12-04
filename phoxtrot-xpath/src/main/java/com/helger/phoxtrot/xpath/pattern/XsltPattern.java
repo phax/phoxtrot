@@ -16,11 +16,14 @@
  */
 package com.helger.phoxtrot.xpath.pattern;
 
+import java.util.Set;
+
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
 import com.helger.annotation.style.ReturnsMutableCopy;
 import com.helger.collection.commons.ICommonsList;
+import com.helger.phoxtrot.xdm.ENodeKind;
 import com.helger.phoxtrot.xdm.IXdmItem;
 import com.helger.phoxtrot.xpath.context.DynamicContext;
 
@@ -92,6 +95,19 @@ public interface XsltPattern
    */
   @Nullable
   default PatternFinalNames getFinalNames ()
+  {
+    return null;
+  }
+
+  /**
+   * The kinds of the nodes this pattern can match: every item it matches is a node of one of these
+   * kinds, so a host may skip the pattern for any other item (a rule index by node kind).
+   *
+   * @return The node kinds (do not modify), or <code>null</code> if the pattern can match items of
+   *         any kind, also items that are no nodes.
+   */
+  @Nullable
+  default Set <ENodeKind> getNodeKinds ()
   {
     return null;
   }

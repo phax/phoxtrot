@@ -23,6 +23,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.util.ArrayDeque;
+import java.util.EnumSet;
 import java.util.List;
 
 import org.jspecify.annotations.NonNull;
@@ -30,6 +31,7 @@ import org.junit.Test;
 
 import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.ICommonsList;
+import com.helger.phoxtrot.xdm.ENodeKind;
 import com.helger.phoxtrot.xdm.IXdmNode;
 import com.helger.phoxtrot.xdm.XdmParser;
 import com.helger.phoxtrot.xdm.XdmQName;
@@ -194,6 +196,46 @@ public final class PatternQuickRejectTest
                           Boolean.TRUE,
                           Boolean.valueOf (aNode.isElement () ? aFinal.elementNames ().contains (aNode.getName ())
                                                               : aFinal.attributeNames ().contains (aNode.getName ())));
+    }
+  }
+
+  /**
+   * The node kinds of a union pattern are those its last steps can select, <code>/</code> gives
+   * the document node, and every node a pattern matches has one of its kinds.
+   */
+  @Test
+  public void testNodeKinds () throws Exception
+  {
+    final IXdmNode aDoc = new XdmParser ().parse (DOC);
+    final ICommonsList <IXdmNode> aNodes = _collectNodes (aDoc);
+    final StaticContext aSC = new StaticContext ().declareNamespace ("p", "urn:p");
+    final DynamicContext aCtx = new DynamicContext (aSC);
+    final EnumSet <ENodeKind> aChildKinds = EnumSet.of (ENodeKind.ELEMENT,
+                                                       ENodeKind.TEXT,
+                                                       ENodeKind.COMMENT,
+                                                       ENodeKind.PROCESSING_INSTRUCTION);
+    assertEquals (EnumSet.of (ENodeKind.DOCUMENT), XsltPatternParser.parse ("/", aSC).getNodeKinds ());
+    assertEquals (EnumSet.of (ENodeKind.DOCUMENT), XsltPatternParser.parse ("document-node()", aSC).getNodeKinds ());
+    assertEquals (EnumSet.of (ENodeKind.TEXT), XsltPatternParser.parse ("text()", aSC).getNodeKinds ());
+    assertEquals (EnumSet.of (ENodeKind.TEXT), XsltPatternParser.parse ("//text()", aSC).getNodeKinds ());
+    assertEquals (EnumSet.of (ENodeKind.ELEMENT), XsltPatternParser.parse ("*", aSC).getNodeKinds ());
+    assertEquals (EnumSet.of (ENodeKind.ELEMENT), XsltPatternParser.parse ("a/p:b[1]", aSC).getNodeKinds ());
+    assertEquals (EnumSet.of (ENodeKind.ATTRIBUTE), XsltPatternParser.parse ("@*", aSC).getNodeKinds ());
+    assertEquals (aChildKinds, XsltPatternParser.parse ("node()", aSC).getNodeKinds ());
+    final EnumSet <ENodeKind> aChildAndAttr = EnumSet.copyOf (aChildKinds);
+    aChildAndAttr.add (ENodeKind.ATTRIBUTE);
+    assertEquals (aChildAndAttr, XsltPatternParser.parse ("@* | node()", aSC).getNodeKinds ());
+    assertEquals (EnumSet.of (ENodeKind.DOCUMENT, ENodeKind.TEXT), XsltPatternParser.parse ("/ | text()", aSC).getNodeKinds ());
+    // No union of paths, or a path ending in a parenthesised step
+    for (final String s : new String [] { ".", ".[. instance of text()]", "(a)/(b)", "b except b[1]", "(a | b)[1]" })
+      assertNull (s, XsltPatternParser.parse (s, aSC).getNodeKinds ());
+    for (final String [] aCase : CASES)
+    {
+      final XsltPattern aPattern = XsltPatternParser.parse (aCase[0], aSC);
+      if (aPattern.getNodeKinds () != null)
+        for (final IXdmNode aNode : aNodes)
+          if (aPattern.matches (aNode, aCtx))
+            assertTrue (aCase[0], aPattern.getNodeKinds ().contains (aNode.getKind ()));
     }
   }
 
