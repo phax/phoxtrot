@@ -318,15 +318,18 @@ basis of this project. See [NOTICE](NOTICE).
 # News and noteworthy
 
 v0.5.2 - 2026-12-05
-* The pattern `/` is decided without the general path search (a parentless document node). Every node that the built-in rules of a mode with a `match="/"` template walk is tested against it, as in every Schematron XSLT (`<xsl:apply-templates/>` per pattern); FACTUR-X 2.1 EXTENDED of phive-rules runs about 12 % faster
-* A template rule whose pattern cannot match a node of a kind (`text()`, `/`, `@*`) is no longer tested for such nodes: the rules of a mode that name no element or attribute are also kept by node kind. The walk of the built-in rules (an element tested against `text()` and `/`) gets cheaper; FACTUR-X 2.1 EXTENDED of phive-rules runs another 10 to 20 % faster, Svefaktura and the EHF order agreement about 10 %
+* The pattern `/` is decided without the general path search (a parentless document node).
+  Every node that the built-in rules of a mode with a `match="/"` template walk is tested against it, as in every Schematron XSLT (`<xsl:apply-templates/>` per pattern); FACTUR-X 2.1 EXTENDED of phive-rules runs about 12 % faster
+* A template rule whose pattern cannot match a node of a kind (`text()`, `/`, `@*`) is no longer tested for such nodes: the rules of a mode that name no element or attribute are also kept by node kind.
+  The walk of the built-in rules (an element tested against `text()` and `/`) gets cheaper; FACTUR-X 2.1 EXTENDED of phive-rules runs another 10 to 20 % faster, Svefaktura and the EHF order agreement about 10 %
 * `some $code in $codes satisfies $code = @unitCode` (the code list checks of Schematron) is evaluated as one general comparison, with `@unitCode` evaluated once instead of once per code; Peppol Logistics T120 of phive-rules runs about 30 % faster
 * Template rules whose pattern names the parent of the nodes it matches (`/ubl:OrderResponse/cbc:Note/*`, the checks for unknown elements of Schematron) are only tested for nodes with such a parent
 * A path pattern with a descendant step (`a//*[b]`) tests the predicates of its last step before it searches the ancestors, without allocating a search for a node they reject, in one context per candidate (new `DynamicContext.withFocusAndCurrentItem`) and by their effective boolean value where they cannot be a number
 * `exists(@a)`, `[b]`, `empty(text())` and the like (a single attribute or child step without predicates) look at the attributes or children directly instead of collecting them; the `schematron`/`descendant` benchmark allocates 70 % less and runs 20 % faster
 * Less allocation per template invocation: the start state of the templates an `xsl:apply-templates` invokes is kept, a rule that invokes itself keeps its state, and the context of a built-in rule is created in one step (Svefaktura of phive-rules allocates a third less)
 * `XdmToDom` creates the map of namespace declarations of an element only when the element declares one
-* New benchmark workload `schematron` (`phoxtrot-xslt-benchmark`) with stylesheets of the shape of the ISO Schematron skeleton: rules on exact names, code list checks, rules for the children of a named parent and rules with a descendant step. Against 0.5.1 they run 1.4 to 11 times faster
+* New benchmark workload `schematron` (`phoxtrot-xslt-benchmark`) with stylesheets of the shape of the ISO Schematron skeleton: rules on exact names, code list checks, rules for the children of a named parent and rules with a descendant step.
+  Against 0.5.1 they run 1.4 to 11 times faster
 * New document `docs/PERFORMANCE-GUIDELINES.md`: how to use the API and how to write XPath expressions, match patterns and stylesheets that phoxtrot runs efficiently
 * Fixed the result check of the benchmark case `compile`/`xslt` (13 stylesheets since `muenchian`); the benchmark POMs use the current snapshot version
 
@@ -492,7 +495,8 @@ v0.4.0 - 2026-11-26
   element that is unprefixed or declares the default namespace, for example a comment outside the document element)
 * New module `phoxtrot-cli`: a command line client (executable JAR) with `xslt check` (static errors, `--streamable`),
   `xslt run`, `xpath check` (static errors, static typing), `xpath streamability`, `xpath eval`, `xsd check` and
-  `xsd validate`. It reads only local files from the folders named on the command line unless `--allow-file-access`
+  `xsd validate`.
+  It reads only local files from the folders named on the command line unless `--allow-file-access`
   is given, and allows `xsl:result-document` with `href` only with `--result-documents`. With a Dockerfile
   (`phoxtrot-cli/Dockerfile`, `docker/build.sh`) and examples (`examples/basic`)
 * XSD: the xs:base64Binary lexical check uses a lookup table and a tight loop for the leading run of base64
