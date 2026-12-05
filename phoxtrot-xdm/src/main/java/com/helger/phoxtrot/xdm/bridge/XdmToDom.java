@@ -129,25 +129,36 @@ public final class XdmToDom
     final XdmQName aName = aNode.getName ();
     final Element ret = aDoc.createElementNS (_nullIfEmpty (aName.namespaceUri ()), aName.getLexicalName ());
     aScope.pushFrame ();
-    final ICommonsOrderedMap <String, String> aDecls = new CommonsLinkedHashMap <> ();
+    // Optimisation: created only for an element that declares a namespace (most elements of a
+    // result declare none)
+    ICommonsOrderedMap <String, String> aDecls = null;
     if (bOutermost)
     {
       for (final Map.Entry <String, String> aEntry : aNode.getInScopeNamespaces ().entrySet ())
         if (!XMLConstants.XML_NS_PREFIX.equals (aEntry.getKey ()) &&
             !aScope.isBoundTo (aEntry.getKey (), aEntry.getValue ()))
+        {
+          if (aDecls == null)
+            aDecls = new CommonsLinkedHashMap <> ();
           aDecls.put (aEntry.getKey (), aEntry.getValue ());
+        }
     }
     else
       if (aNode.hasDeclaredNamespaces ())
       {
-        // Declarations that repeat the binding in scope are not written
+        // Declarations that repeat the binding in scope are not written, nor one of "xml"
         for (final Map.Entry <String, String> aEntry : aNode.declaredNamespaces ().entrySet ())
-          if (!aScope.isBoundTo (aEntry.getKey (), aEntry.getValue ()))
+          if (!XMLConstants.XML_NS_PREFIX.equals (aEntry.getKey ()) &&
+              !aScope.isBoundTo (aEntry.getKey (), aEntry.getValue ()))
+          {
+            if (aDecls == null)
+              aDecls = new CommonsLinkedHashMap <> ();
             aDecls.put (aEntry.getKey (), aEntry.getValue ());
+          }
       }
-    aDecls.remove (XMLConstants.XML_NS_PREFIX);
-    for (final Map.Entry <String, String> aEntry : aDecls.entrySet ())
-      _declare (ret, aEntry.getKey (), aEntry.getValue (), aScope);
+    if (aDecls != null)
+      for (final Map.Entry <String, String> aEntry : aDecls.entrySet ())
+        _declare (ret, aEntry.getKey (), aEntry.getValue (), aScope);
     if (!XMLConstants.XML_NS_PREFIX.equals (aName.prefix ()) &&
         !aScope.isBoundTo (aName.prefix (), aName.namespaceUri ()))
       _declare (ret, aName.prefix (), aName.namespaceUri (), aScope);
@@ -161,6 +172,8 @@ public final class XdmToDom
         // Only element with a namespace URI, different from "xml"
         if (!aAttrName.hasPrefix () || !aScope.isBoundTo (aAttrName.prefix (), aAttrName.namespaceUri ()))
         {
+          if (aDecls == null)
+            aDecls = new CommonsLinkedHashMap <> ();
           String sPrefix = aAttrName.prefix ();
           if (sPrefix.isEmpty () || aScope.lookup (sPrefix) != null)
             sPrefix = aScope.createPrefix (aDecls);

@@ -2463,8 +2463,11 @@ predicates of its last step before a `PathSearch` is allocated; `XsltState.forTe
 rule's context is derived in one step (Svefaktura allocates 27.4 instead of 40.5 MB per round). The gap table measured
 again with these changes (report `docs/benchmarks/2026-12-05-s62-gap-table.md`): 8 of the 11 XSLTs are now faster on
 phoxtrot (factors 0.65 to 0.85); Svefaktura 1.06, ZATCA 1.07 and EN 16931 CII 1.0.0 1.21 remain. The whole benchmark on
-`8ea2054` with warm-up: 0.69 of Saxon's time, Saxon more than 5 % faster on 109 XSLTs (before 221). Not done yet:
-generated workloads in `phoxtrot-xslt-benchmark` for the findings, the conformance gates and `compare.sh`.
+`8ea2054` with warm-up: 0.69 of Saxon's time, Saxon more than 5 % faster on 109 XSLTs (before 221). Gates (2026-12-05, all S62 changes and the lazy
+declaration map of `XdmToDom`): `mvn install -Pconformance` green, QT3 0 fails, XSLT30 7 fails (`base-uri-052`,
+`collection-006`, `copy-1221`, `document-2401`, `document-2402`, `unparsed-text-2002`, `unparsed-text-2003`), the same 7
+with `-Dxslt30.writeTo=true`, xsd 256, native 5 / 4. Not done yet: generated workloads in `phoxtrot-xslt-benchmark`
+for the findings and `compare.sh`.
 
 The 221 XSLTs by rule family. The times are median rounds summed over the family; the last column is the largest
 factor of a single XSLT.

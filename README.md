@@ -318,6 +318,7 @@ v0.5.2 - work in progress
 * Template rules whose pattern names the parent of the nodes it matches (`/ubl:OrderResponse/cbc:Note/*`, the checks for unknown elements of Schematron) are only tested for nodes with such a parent
 * A path pattern with a descendant step (`a//*[b]`) tests the predicates of its last step before it searches the ancestors, without allocating a search for a node they reject
 * Less allocation per template invocation: the start state of the templates an `xsl:apply-templates` invokes is kept, a rule that invokes itself keeps its state, and the context of a built-in rule is created in one step (Svefaktura of phive-rules allocates a third less)
+* `XdmToDom` creates the map of namespace declarations of an element only when the element declares one
 
 v0.5.1 - 2026-12-02
 * The Docker image contains an AOT cache of JDK 25, created by a training run when the image is built, so that every run starts considerably faster
