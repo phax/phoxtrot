@@ -75,6 +75,10 @@ public final class Mode
   private int [] [] m_aUnnamedRulesByKind;
   // The unnamed rules whose patterns name the parent of the nodes they match, by that name
   private ICommonsMap <XdmQName, int []> m_aParentRules;
+  // The named rules of an element or attribute name merged with the unnamed rules of the node kind
+  // (see getCandidateRuleIndexes)
+  private ICommonsMap <XdmQName, int []> m_aElementCandidates;
+  private ICommonsMap <XdmQName, int []> m_aAttributeCandidates;
 
   /**
    * Create a mode without rules and with the default properties.
@@ -305,6 +309,37 @@ public final class Mode
   }
 
   /**
+   * @return The union of two ascending arrays without common values, ascending (a new array).
+   */
+  @NonNull
+  private static int [] _mergeDisjoint (@NonNull final int [] aA, @NonNull final int [] aB)
+  {
+    final int [] ret = new int [aA.length + aB.length];
+    int nA = 0;
+    int nB = 0;
+    int n = 0;
+    while (nA < aA.length || nB < aB.length)
+      if (nB >= aB.length || (nA < aA.length && aA[nA] < aB[nB]))
+        ret[n++] = aA[nA++];
+      else
+        ret[n++] = aB[nB++];
+    return ret;
+  }
+
+  /**
+   * @return Per name, the named rules merged with the unnamed rules of the kind.
+   */
+  @NonNull
+  private static ICommonsMap <XdmQName, int []> _getCandidates (@NonNull final ICommonsMap <XdmQName, int []> aNamed,
+                                                               @NonNull final int [] aUnnamedOfKind)
+  {
+    final ICommonsMap <XdmQName, int []> ret = new CommonsHashMap <> ();
+    for (final Map.Entry <XdmQName, int []> aEntry : aNamed.entrySet ())
+      ret.put (aEntry.getKey (), _mergeDisjoint (aEntry.getValue (), aUnnamedOfKind));
+    return ret;
+  }
+
+  /**
    * Build the rule index from the sorted rules: the positions of the rules
    * whose pattern names the elements or attributes it can match
    * ({@link com.helger.phoxtrot.xpath.pattern.XsltPattern#getFinalNames()}),
@@ -325,6 +360,8 @@ public final class Mode
     m_aUnnamedRules = null;
     m_aUnnamedRulesByKind = null;
     m_aParentRules = null;
+    m_aElementCandidates = null;
+    m_aAttributeCandidates = null;
     if (m_aRules.size () < MIN_INDEXED_RULES)
       return;
     final ICommonsMap <XdmQName, int []> aParentRules = new CommonsHashMap <> ();
@@ -372,6 +409,9 @@ public final class Mode
     m_aUnnamedRules = aUnnamedRules;
     m_aUnnamedRulesByKind = aUnnamedRulesByKind;
     m_aParentRules = aParentRules;
+    // Optimisation: the candidates of a name are merged once here instead of per rule search
+    m_aElementCandidates = _getCandidates (aElementRules, aUnnamedRulesByKind[ENodeKind.ELEMENT.ordinal ()]);
+    m_aAttributeCandidates = _getCandidates (aAttributeRules, aUnnamedRulesByKind[ENodeKind.ATTRIBUTE.ordinal ()]);
   }
 
   /**
@@ -493,6 +533,39 @@ public final class Mode
     if (aItem instanceof final IXdmNode aNode)
       return m_aUnnamedRulesByKind[aNode.getKind ().ordinal ()];
     return m_aUnnamedRules;
+  }
+
+  /**
+   * The rules of the index that can match the item, except those of
+   * {@link #getParentRuleIndexes(IXdmItem)}: the union of
+   * {@link #getNamedRuleIndexes(IXdmItem)} and
+   * {@link #getUnnamedRuleIndexes(IXdmItem)}, merged when the index was built.
+   *
+   * @param aItem
+   *        The item to find rules for.
+   * @return The positions (in {@link #rules()}) in ascending order (do not
+   *         modify), disjoint from those of
+   *         {@link #getParentRuleIndexes(IXdmItem)}; <code>null</code> if the
+   *         mode has no rule index.
+   */
+  @Nullable
+  public int [] getCandidateRuleIndexes (@NonNull final IXdmItem aItem)
+  {
+    if (m_aUnnamedRules == null)
+      return null;
+    if (!(aItem instanceof final IXdmNode aNode))
+      return m_aUnnamedRules;
+    final ENodeKind eKind = aNode.getKind ();
+    final ICommonsMap <XdmQName, int []> aMap = eKind == ENodeKind.ELEMENT ? m_aElementCandidates
+                                                                          : eKind == ENodeKind.ATTRIBUTE ? m_aAttributeCandidates
+                                                                                                         : null;
+    if (aMap != null)
+    {
+      final int [] ret = aMap.get (aNode.getName ());
+      if (ret != null)
+        return ret;
+    }
+    return m_aUnnamedRulesByKind[eKind.ordinal ()];
   }
 
   /** @return <code>true</code> if the ascending array contains the value. */

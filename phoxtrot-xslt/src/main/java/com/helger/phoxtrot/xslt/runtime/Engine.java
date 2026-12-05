@@ -754,8 +754,8 @@ public final class Engine
     final boolean bCheckMultiple = aAfter == null &&
                                    (aMode.isFailOnMultipleMatch () ||
                                     (aMode.isWarningOnMultipleMatch () && hasMessageListener ()));
-    final int [] aNamed = aMode.getNamedRuleIndexes (aItem);
-    if (aNamed == null)
+    final int [] aCandidates = aMode.getCandidateRuleIndexes (aItem);
+    if (aCandidates == null)
     {
       // No rule index: every rule in order
       final int nSize = aRules.size ();
@@ -768,28 +768,18 @@ public final class Engine
     // out cannot match the item. One cancellation check stands for those of the
     // matches skipped
     aCtx.getEngine ().getPatternContext ().checkInterrupt ();
-    final int [] aUnnamed = aMode.getUnnamedRuleIndexes (aItem);
     final int [] aParent = aMode.getParentRuleIndexes (aItem);
-    int nNamed = _getFirstIndexFrom (aNamed, nStart);
-    int nUnnamed = _getFirstIndexFrom (aUnnamed, nStart);
+    int nCandidate = _getFirstIndexFrom (aCandidates, nStart);
     int nParent = _getFirstIndexFrom (aParent, nStart);
-    // The three lists are disjoint and ascending: the smallest next position first
-    while (nNamed < aNamed.length || nUnnamed < aUnnamed.length || nParent < aParent.length)
+    // The two lists are disjoint and ascending (the named and kind rules of the name were merged
+    // when the index was built): the smaller next position first
+    while (nCandidate < aCandidates.length || nParent < aParent.length)
     {
-      int i = Integer.MAX_VALUE;
-      if (nNamed < aNamed.length)
-        i = aNamed[nNamed];
-      if (nUnnamed < aUnnamed.length && aUnnamed[nUnnamed] < i)
-        i = aUnnamed[nUnnamed];
-      if (nParent < aParent.length && aParent[nParent] < i)
-        i = aParent[nParent];
-      if (nNamed < aNamed.length && aNamed[nNamed] == i)
-        nNamed++;
+      final int i;
+      if (nParent >= aParent.length || (nCandidate < aCandidates.length && aCandidates[nCandidate] < aParent[nParent]))
+        i = aCandidates[nCandidate++];
       else
-        if (nUnnamed < aUnnamed.length && aUnnamed[nUnnamed] == i)
-          nUnnamed++;
-        else
-          nParent++;
+        i = aParent[nParent++];
       if (_isRuleMatch (aMode, i, aItem, aCtx, nMinPrecedence, nMaxPrecedence, bCheckMultiple))
         return aRules.get (i);
     }
