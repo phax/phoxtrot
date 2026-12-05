@@ -3613,6 +3613,55 @@ public final class XPathEvaluator
   }
 
   /**
+   * The node kinds a list of node tests accepts on an axis, if each test depends on the kind
+   * alone: <code>*</code> (the principal node kind), <code>node()</code>, <code>text()</code>,
+   * <code>comment()</code>, <code>processing-instruction()</code> without a target,
+   * <code>namespace-node()</code> and <code>document-node()</code>.
+   *
+   * @return The accepted kinds, indexed by the ordinal of the kind, or <code>null</code> if a
+   *         test also looks at the name, the type or the content of a node.
+   */
+  @Nullable
+  private static boolean [] _getKindMask (@NonNull final List <NodeTest> aTests, @NonNull final ENodeKind ePrincipal)
+  {
+    final boolean [] ret = new boolean [ENodeKind.values ().length];
+    for (final NodeTest aTest : aTests)
+      switch (aTest.kind ())
+      {
+        case NAME:
+          if (!aTest.anyName ())
+            return null;
+          ret[ePrincipal.ordinal ()] = true;
+          break;
+        case ANY_NODE:
+          Arrays.fill (ret, true);
+          break;
+        case TEXT:
+          ret[ENodeKind.TEXT.ordinal ()] = true;
+          break;
+        case COMMENT:
+          ret[ENodeKind.COMMENT.ordinal ()] = true;
+          break;
+        case PROCESSING_INSTRUCTION:
+          if (aTest.name () != null)
+            return null;
+          ret[ENodeKind.PROCESSING_INSTRUCTION.ordinal ()] = true;
+          break;
+        case NAMESPACE_NODE:
+          ret[ENodeKind.NAMESPACE.ordinal ()] = true;
+          break;
+        case DOCUMENT:
+          if (aTest.inner () != null)
+            return null;
+          ret[ENodeKind.DOCUMENT.ordinal ()] = true;
+          break;
+        default:
+          return null;
+      }
+    return ret;
+  }
+
+  /**
    * A union of attribute and child steps without predicates (see {@link IExpr.StepUnion}) from the
    * context node: the attributes that pass one of the attribute tests, then the children that pass
    * one of the child tests. Same result and errors as evaluating the operands.
@@ -3622,7 +3671,10 @@ public final class XPathEvaluator
    *         XPDY0002 if the context item is absent, XPTY0020 if it is not a node
    */
   @NonNull
-  private static XdmSequence _evalStepUnion (final IExpr.@NonNull StepUnion aUnion, @NonNull final DynamicContext aCtx)
+  private static XdmSequence _evalStepUnion (final IExpr.@NonNull StepUnion aUnion,
+                                             @Nullable final boolean [] aAttributeKinds,
+                                             @Nullable final boolean [] aChildKinds,
+                                             @NonNull final DynamicContext aCtx)
   {
     final IXdmItem aItem = _getContextItem (aCtx);
     if (!(aItem instanceof final IXdmNode aNode))
@@ -3635,7 +3687,9 @@ public final class XPathEvaluator
       for (int i = 0; i < nCount; ++i)
       {
         final IXdmNode aAttr = aNode.getAttributeAtIndex (i);
-        if (_matchesAny (aAttributeTests, aAttr, ENodeKind.ATTRIBUTE))
+        // Optimisation: tests that depend on the kind alone (@*, node()) are decided by the kind
+        if (aAttributeKinds != null ? aAttributeKinds[NodeTestMatcher.getKind (aAttr).ordinal ()]
+                                    : _matchesAny (aAttributeTests, aAttr, ENodeKind.ATTRIBUTE))
           aNodes.add (aAttr);
       }
     }
@@ -3646,7 +3700,10 @@ public final class XPathEvaluator
       for (int i = 0; i < nCount; ++i)
       {
         final IXdmNode aChild = aNode.getChildAtIndex (i);
-        if (_matchesAny (aChildTests, aChild, ENodeKind.ELEMENT))
+        // Optimisation: tests that depend on the kind alone (*|comment()|processing-instruction(),
+        // node()) are decided by one kind check instead of a test call per node test
+        if (aChildKinds != null ? aChildKinds[NodeTestMatcher.getKind (aChild).ordinal ()]
+                                : _matchesAny (aChildTests, aChild, ENodeKind.ELEMENT))
           aNodes.add (aChild);
       }
     }
@@ -3666,6 +3723,10 @@ public final class XPathEvaluator
     private final AbstractCompiledExpr m_aRight;
     // Null if the set expression is no union of single steps
     private final IExpr.StepUnion m_aStepUnion;
+    // The node kinds the attribute and child tests of the step union accept, if they depend on the
+    // kind alone; otherwise null
+    private final boolean [] m_aAttributeKinds;
+    private final boolean [] m_aChildKinds;
 
     SetNode (@NonNull final ExprCompiler aC, final IExpr.@NonNull SetExpr aExpr)
     {
@@ -3674,6 +3735,8 @@ public final class XPathEvaluator
       m_aLeft = aC.compile (aExpr.left ());
       m_aRight = aC.compile (aExpr.right ());
       m_aStepUnion = aExpr.stepUnion ();
+      m_aAttributeKinds = m_aStepUnion == null ? null : _getKindMask (m_aStepUnion.attributeTests (), ENodeKind.ATTRIBUTE);
+      m_aChildKinds = m_aStepUnion == null ? null : _getKindMask (m_aStepUnion.childTests (), ENodeKind.ELEMENT);
     }
 
     /**
@@ -3686,7 +3749,7 @@ public final class XPathEvaluator
     {
       // Optimisation for unions of single steps such as "@*|*|comment()": one scan per axis, no sort
       if (m_aStepUnion != null)
-        return _evalStepUnion (m_aStepUnion, aCtx);
+        return _evalStepUnion (m_aStepUnion, m_aAttributeKinds, m_aChildKinds, aCtx);
       final IExpr.SetExpr.ESetOp eOp = m_eOp;
       final XdmSequence aLeft = _checkNodes (m_aLeft.evaluate (aCtx), eOp);
       final XdmSequence aRight = _checkNodes (m_aRight.evaluate (aCtx), eOp);
@@ -3708,7 +3771,9 @@ public final class XPathEvaluator
     void explainContent (@NonNull final ExplainContext aEC, @NonNull final ExplainNode aNode)
     {
       if (m_aStepUnion != null)
-        aNode.setAttribute ("evaluation", "one pass per axis");
+        aNode.setAttribute ("evaluation",
+                            m_aChildKinds != null && m_aAttributeKinds != null ? "one pass per axis, tests by node kind"
+                                                                               : "one pass per axis");
       aEC.add (m_aLeft, aNode, null);
       aEC.add (m_aRight, aNode, null);
     }

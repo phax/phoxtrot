@@ -156,7 +156,8 @@ public final class ExplainTest
   {
     assertEquals ("one general comparison", _attr (_explain ("some $c in $list satisfies $c = @code"), "quantified", "evaluation"));
     assertNull (_attr (_explain ("some $c in $list satisfies $c = $c"), "quantified", "evaluation"));
-    assertEquals ("one pass per axis", _attr (_explain ("@*|node()"), "set", "evaluation"));
+    assertEquals ("one pass per axis, tests by node kind", _attr (_explain ("@*|node()"), "set", "evaluation"));
+    assertEquals ("one pass per axis", _attr (_explain ("@x|a"), "set", "evaluation"));
     assertEquals ("node identity (generate-id)", _attr (_explain ("generate-id(.) = generate-id(..)"), "comparison", "evaluation"));
     assertEquals ("first passing item", _attr (_explain ("$list[. > 1]"), "filter", "exists"));
     assertEquals ("$a", _attr (_explain ("let $a := 1 return function () { $a }"), "inline-function", "captures"));

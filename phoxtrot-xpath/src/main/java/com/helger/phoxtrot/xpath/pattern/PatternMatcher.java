@@ -36,9 +36,7 @@ import com.helger.collection.commons.ICommonsSet;
 import com.helger.phoxtrot.xdm.ENodeKind;
 import com.helger.phoxtrot.xdm.IXdmItem;
 import com.helger.phoxtrot.xdm.IXdmNode;
-import com.helger.phoxtrot.xdm.XdmAttributeNode;
 import com.helger.phoxtrot.xdm.XdmConstants;
-import com.helger.phoxtrot.xdm.XdmElementNode;
 import com.helger.phoxtrot.xdm.XdmQName;
 import com.helger.phoxtrot.xpath.ast.EAxis;
 import com.helger.phoxtrot.xpath.ast.ENodeTestKind;
@@ -393,9 +391,7 @@ final class PatternMatcher
   {
     // Optimisation: the kind of the common nodes by a type check instead of getKind (), an interface method over all
     // node classes (megamorphic); this test runs for every step of every pattern a node is matched against
-    final ENodeKind eKind = aNode instanceof XdmElementNode ? ENodeKind.ELEMENT
-                                                           : aNode instanceof XdmAttributeNode ? ENodeKind.ATTRIBUTE
-                                                                                               : aNode.getKind ();
+    final ENodeKind eKind = NodeTestMatcher.getKind (aNode);
     final boolean bAttrOrNs = eKind == ENodeKind.ATTRIBUTE || eKind == ENodeKind.NAMESPACE;
     switch (eAxis)
     {

@@ -29,6 +29,7 @@ import com.helger.phoxtrot.xdm.XdmConstants;
 import com.helger.phoxtrot.xdm.XdmElementNode;
 import com.helger.phoxtrot.xdm.XdmQName;
 import com.helger.phoxtrot.xdm.XdmSchemaType;
+import com.helger.phoxtrot.xdm.XdmTextNode;
 import com.helger.phoxtrot.xdm.schema.EXdmSimpleVariety;
 import com.helger.phoxtrot.xdm.schema.IXdmAttributeDeclaration;
 import com.helger.phoxtrot.xdm.schema.IXdmElementDeclaration;
@@ -294,6 +295,27 @@ public final class NodeTestMatcher
   }
 
   /**
+   * Get the kind of a node, for the common kinds by a type check on the engine's own node classes
+   * instead of {@link IXdmNode#getKind()}, an interface method that sees every node class
+   * (megamorphic) in the hot loops of steps and patterns.
+   *
+   * @param aNode
+   *        The node.
+   * @return Its kind. Never <code>null</code>.
+   */
+  @NonNull
+  public static ENodeKind getKind (@NonNull final IXdmNode aNode)
+  {
+    if (aNode instanceof XdmElementNode)
+      return ENodeKind.ELEMENT;
+    if (aNode instanceof XdmTextNode)
+      return ENodeKind.TEXT;
+    if (aNode instanceof XdmAttributeNode)
+      return ENodeKind.ATTRIBUTE;
+    return aNode.getKind ();
+  }
+
+  /**
    * Match a node test of an axis step.
    *
    * @param aTest
@@ -338,7 +360,7 @@ public final class NodeTestMatcher
    */
   public static boolean matchesKindTest (@NonNull final NodeTest aTest, @NonNull final IXdmNode aNode)
   {
-    final ENodeKind eKind = aNode.getKind ();
+    final ENodeKind eKind = getKind (aNode);
     switch (aTest.kind ())
     {
       case NAME:
