@@ -104,6 +104,16 @@ public final class ExplainTest
   }
 
   @Test
+  public void testLiteralStringComparison ()
+  {
+    final String sFast = "string comparison with literals (strings, untyped values; codepoint collation)";
+    assertEquals (sFast, _attr (_explain ("normalize-space(@x) = 'a'"), "comparison", "evaluation"));
+    assertEquals (sFast, _attr (_explain ("('a', 'b') != a"), "comparison", "evaluation"));
+    assertNull (_attr (_explain ("@x = 1"), "comparison", "evaluation"));
+    assertNull (_attr (_explain ("@x eq 'a'"), "comparison", "evaluation"));
+  }
+
+  @Test
   public void testHostFunctionKind ()
   {
     final FunctionLibrary aLib = FunctionLibrary.getDefault ().createChild ();

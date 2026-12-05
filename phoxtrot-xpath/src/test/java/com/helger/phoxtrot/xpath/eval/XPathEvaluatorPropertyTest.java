@@ -384,6 +384,31 @@ public final class XPathEvaluatorPropertyTest
 
   private static final String [] GENERATE_ID_OPERATORS = { " = ", " != ", " eq ", " ne ", " lt " };
 
+  /**
+   * Operands compared with string literals (see {@link #LITERAL_STRINGS}): strings, untyped values,
+   * nodes and values the string comparison must leave to the generic one.
+   */
+  private static final String [] LITERAL_OPERANDS = { "@x",
+                                                      "normalize-space(@x)",
+                                                      "upper-case(string(.))",
+                                                      "a",
+                                                      "*",
+                                                      "text()",
+                                                      ".",
+                                                      "$v",
+                                                      "$w",
+                                                      "(@x, 1)",
+                                                      "data(@x)",
+                                                      "xs:anyURI('a')",
+                                                      "xs:token(' a ')",
+                                                      "1",
+                                                      "()",
+                                                      "comment()",
+                                                      "error()" };
+
+  /** Literals of only xs:string items, compared with {@link #LITERAL_OPERANDS}. */
+  private static final String [] LITERAL_STRINGS = { "'a'", "'1'", "''", "' a '", "('a', 'b')", "('1', 'x', '')" };
+
   private static final String [] [] LOOP_INVARIANT_PAIRS = { { "let $a := //* return for $x in //* return count($a[@x = $x/@y])",
                                                                "let $a := //* return for $x in //* return count((function ($q) { $q })($a)[@x = $x/@y])" },
                                                              { "let $a := //@* return for $x in (1, 2) return string-join($a[. = $v] ! string(), ',')",
@@ -807,6 +832,39 @@ public final class XPathEvaluatorPropertyTest
                                                                  aDoc,
                                                                  aV,
                                                                  XdmSequence.EMPTY);
+                                   });
+  }
+
+  /**
+   * A general <code>=</code> or <code>!=</code> with string literals, which compares strings (see
+   * <code>XPathEvaluator.ComparisonNode</code>), gives the same result or error as the same
+   * comparison with the literals as a filter expression, which takes the generic comparison, at the
+   * top level and as a predicate over every node.
+   */
+  @Test
+  public void testLiteralStringComparison ()
+  {
+    new PropertyChecker ().setTries (300)
+                          .forAll (XPathPropertyTestHelper.DOCUMENTS,
+                                   Generators.lists (Generators.ints (0, 100), 4, 4),
+                                   NAME_VARIABLE_VALUES,
+                                   NAME_VARIABLE_VALUES,
+                                   (sXml, aChoice, aV, aW) -> {
+                                     final IXdmNode aDoc = XPathPropertyTestHelper.parse (sXml);
+                                     final String sOperand = LITERAL_OPERANDS[aChoice.get (0).intValue () % LITERAL_OPERANDS.length];
+                                     final String sLiteral = LITERAL_STRINGS[aChoice.get (1).intValue () % LITERAL_STRINGS.length];
+                                     final String sOp = aChoice.get (2).intValue () % 2 == 0 ? " = " : " != ";
+                                     final boolean bLiteralLeft = aChoice.get (3).intValue () % 2 == 0;
+                                     final String sReferenceLiteral = "(" + sLiteral + ")[true()]";
+                                     final String sExpr = bLiteralLeft ? sLiteral + sOp + sOperand : sOperand + sOp + sLiteral;
+                                     final String sReference = bLiteralLeft ? sReferenceLiteral + sOp + sOperand
+                                                                            : sOperand + sOp + sReferenceLiteral;
+                                     m_aHelper.assertEquivalent (sExpr, sReference, aDoc, aV, aW);
+                                     m_aHelper.assertEquivalent ("(//node(), //@*)[" + sExpr + "]",
+                                                                 "(//node(), //@*)[" + sReference + "]",
+                                                                 aDoc,
+                                                                 aV,
+                                                                 aW);
                                    });
   }
 
