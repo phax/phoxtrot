@@ -1,0 +1,211 @@
+import java.io.FileWriter;
+import java.io.PrintWriter;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+import com.helger.diagnostics.error.IError;
+import com.helger.phive.api.execute.ValidationContext;
+import com.helger.phive.api.executor.IValidationExecutor;
+import com.helger.phive.api.executorset.IValidationExecutorSet;
+import com.helger.phive.api.executorset.ValidationExecutorSetRegistry;
+import com.helger.phive.api.mock.PhiveTestFile;
+import com.helger.phive.xml.schematron.ValidationExecutorSchematron;
+import com.helger.phive.xml.schematron.ValidationExecutorSchematronBuilder;
+import com.helger.phive.xml.source.IValidationSourceXML;
+import com.helger.phive.xml.source.ValidationSourceXML;
+import com.helger.schematron.api.xslt.processor.ISchematronXsltProcessor;
+import com.helger.schematron.phoxtrot.PhoxtrotXsltProcessor;
+import com.helger.schematron.saxon.SaxonXsltProcessor;
+
+/**
+ * S62: the phive-rules benchmark of 2026-12-04 again, with a warm-up. args = module, CTestFiles class, out CSV,
+ * warm-up seconds per processor and XSLT. Same CSV columns as the original.
+ */
+public final class S62All
+{
+  private static final int MAX_FILES = 12;
+  private static final int ROUNDS = 5;
+
+  private static final class Entry
+  {
+    final ValidationExecutorSchematron m_aExec;
+    final List <IValidationSourceXML> m_aSources = new ArrayList <> ();
+    final List <String> m_aVESIDs = new ArrayList <> ();
+
+    Entry (final ValidationExecutorSchematron aExec)
+    {
+      m_aExec = aExec;
+    }
+  }
+
+  private static List <String> _results (final ValidationExecutorSchematron aExec,
+                                         final List <IValidationSourceXML> aSources,
+                                         final boolean bWithLocation)
+  {
+    final List <String> ret = new ArrayList <> ();
+    int i = 0;
+    for (final IValidationSourceXML aSrc : aSources)
+    {
+      final List <String> aOne = new ArrayList <> ();
+      for (final IError aErr : aExec.applyValidation (aSrc, ValidationContext.createDefault ()).getErrorList ())
+        aOne.add (i +
+                  "|" +
+                  aErr.getErrorLevel ().getNumericLevel () +
+                  "|" +
+                  aErr.getErrorID () +
+                  "|" +
+                  aErr.getErrorText (Locale.US) +
+                  (bWithLocation ? "|" + aErr.getErrorLocation ().getAsString () : ""));
+      Collections.sort (aOne);
+      ret.addAll (aOne);
+      i++;
+    }
+    return ret;
+  }
+
+  private static String _bench (final Entry aEntry,
+                                final ISchematronXsltProcessor aProc,
+                                final double dWarmSec,
+                                final List <String> aOutResults,
+                                final List <String> aOutResultsLoc)
+  {
+    try
+    {
+      final ValidationExecutorSchematron aExec = new ValidationExecutorSchematronBuilder (aEntry.m_aExec).xsltProcessor (aProc)
+                                                                                                        .build ();
+      long t = System.nanoTime ();
+      _results (aExec, aEntry.m_aSources.subList (0, 1), false);
+      final long nFirst = (System.nanoTime () - t) / 1_000_000;
+      final long nWarmEnd = System.nanoTime () + (long) (dWarmSec * 1e9);
+      int nWarm = 0;
+      while (nWarm < 3 || System.nanoTime () < nWarmEnd)
+      {
+        _results (aExec, aEntry.m_aSources, false);
+        nWarm++;
+      }
+      final List <Long> aRuns = new ArrayList <> ();
+      for (int r = 0; r < ROUNDS; ++r)
+      {
+        t = System.nanoTime ();
+        final List <String> aRes = _results (aExec, aEntry.m_aSources, false);
+        aRuns.add (Long.valueOf ((System.nanoTime () - t) / 1_000));
+        if (r == 0)
+          aOutResults.addAll (aRes);
+      }
+      aOutResultsLoc.addAll (_results (aExec, aEntry.m_aSources, true));
+      Collections.sort (aRuns);
+      return nFirst + ";" + aRuns.get (aRuns.size () / 2);
+    }
+    catch (final Throwable ex)
+    {
+      return "EXC:" +
+             ex.getClass ().getSimpleName () +
+             ":" +
+             String.valueOf (ex.getMessage ()).replace ('\n', ' ').replace (';', ',') +
+             ";";
+    }
+  }
+
+  @SuppressWarnings ("unchecked")
+  public static void main (final String [] args) throws Exception
+  {
+    final String sModule = args[0];
+    final Class <?> aCTF = Class.forName (args[1]);
+    final String sOut = args[2];
+    final double dWarmSec = Double.parseDouble (args[3]);
+    final Method aGetAll = aCTF.getMethod ("getAllTestFiles");
+    final Field aRegF = aCTF.getField ("VES_REGISTRY");
+    final ValidationExecutorSetRegistry <IValidationSourceXML> aReg = (ValidationExecutorSetRegistry <IValidationSourceXML>) aRegF.get (null);
+
+    final Map <String, Entry> aMap = new LinkedHashMap <> ();
+    for (final Object o : (Iterable <?>) aGetAll.invoke (null))
+    {
+      final PhiveTestFile aTF = (PhiveTestFile) o;
+      final IValidationExecutorSet <IValidationSourceXML> aVES = aReg.getOfID (aTF.getVESID ());
+      if (aVES == null)
+        continue;
+      for (final IValidationExecutor <IValidationSourceXML> aVE : aVES)
+        if (aVE instanceof final ValidationExecutorSchematron aSch)
+        {
+          final String sKey = aSch.getValidationArtefact ().getRuleResourcePath ();
+          final Entry aEntry = aMap.computeIfAbsent (sKey, k -> new Entry (aSch));
+          if (aEntry.m_aSources.size () < MAX_FILES)
+          {
+            aEntry.m_aSources.add (ValidationSourceXML.create (aTF.getResource ()));
+            final String sVESID = aTF.getVESID ().getAsSingleID ();
+            if (!aEntry.m_aVESIDs.contains (sVESID))
+              aEntry.m_aVESIDs.add (sVESID);
+          }
+        }
+    }
+
+    try (final PrintWriter aPW = new PrintWriter (new FileWriter (sOut, StandardCharsets.UTF_8, true)))
+    {
+      boolean bSaxonFirst = true;
+      for (final Map.Entry <String, Entry> e : aMap.entrySet ())
+      {
+        final Entry aEntry = e.getValue ();
+        final List <String> aResS = new ArrayList <> ();
+        final List <String> aResSLoc = new ArrayList <> ();
+        final List <String> aResP = new ArrayList <> ();
+        final List <String> aResPLoc = new ArrayList <> ();
+        final String sS;
+        final String sP;
+        if (bSaxonFirst)
+        {
+          sS = _bench (aEntry, new SaxonXsltProcessor (), dWarmSec, aResS, aResSLoc);
+          sP = _bench (aEntry, new PhoxtrotXsltProcessor (), dWarmSec, aResP, aResPLoc);
+        }
+        else
+        {
+          sP = _bench (aEntry, new PhoxtrotXsltProcessor (), dWarmSec, aResP, aResPLoc);
+          sS = _bench (aEntry, new SaxonXsltProcessor (), dWarmSec, aResS, aResSLoc);
+        }
+        bSaxonFirst = !bSaxonFirst;
+        String sDiff = "";
+        if (!aResS.equals (aResP))
+        {
+          final List <String> aOnlyS = new ArrayList <> (aResS);
+          aOnlyS.removeAll (aResP);
+          final List <String> aOnlyP = new ArrayList <> (aResP);
+          aOnlyP.removeAll (aResS);
+          sDiff = ("onlySaxon=" +
+                   aOnlyS.size () +
+                   " " +
+                   (aOnlyS.isEmpty () ? "" : aOnlyS.get (0)) +
+                   " / onlyPhoxtrot=" +
+                   aOnlyP.size () +
+                   " " +
+                   (aOnlyP.isEmpty () ? "" : aOnlyP.get (0))).replace ('\n', ' ').replace (';', ',');
+        }
+        aPW.println (sModule +
+                     ";" +
+                     e.getKey () +
+                     ";" +
+                     String.join (" ", aEntry.m_aVESIDs) +
+                     ";" +
+                     aEntry.m_aSources.size () +
+                     ";" +
+                     aResS.size () +
+                     ";" +
+                     sS +
+                     ";" +
+                     sP +
+                     ";" +
+                     (aResS.equals (aResP) ? "EQUAL" : "DIFF") +
+                     ";" +
+                     (aResSLoc.equals (aResPLoc) ? "LOC-EQUAL" : "LOC-DIFF") +
+                     ";" +
+                     sDiff);
+        aPW.flush ();
+      }
+    }
+  }
+}

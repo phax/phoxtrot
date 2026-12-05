@@ -2469,7 +2469,12 @@ declaration map of `XdmToDom`): `mvn install -Pconformance` green, QT3 0 fails, 
 with `-Dxslt30.writeTo=true`, xsd 256, native 5 / 4. Task 7 (2026-12-05): the findings are
 isolated in the benchmark group `schematron` (`SchematronWorkload`, four cases) and have their own items S63 to S66,
 each with its `compare.sh` result in both orders. Gates again on `c9edcdc` (S66, second step): the same results by
-name. Task 8 waits for the release.
+name. Task 8 (2026-12-05, report `docs/benchmarks/2026-12-05-phive-rules-0.5.2.md`): the whole benchmark with the released
+0.5.2 and the warm-up: 0.67 of Saxon's time (585 XSLTs), Saxon more than 5 % faster on 74 XSLTs (original run: 221);
+176 of the 221 are no longer faster on Saxon and are listed for phive-rules to switch, 45 still are (22 of them below
+1 ms per round), 29 are newly above the threshold (most of them close to it, 12 below 1 ms). The largest remaining
+gaps: FACTUR-X 2.5.2 MINIMUM (2.07, 1.9 against 0.9 ms), EN 16931 CII 1.1.0 (1.83), PINT JP NTR 1.1.1 (1.64), PINT MY
+1.3.1 self-billing (1.61).
 
 The 221 XSLTs by rule family. The times are median rounds summed over the family; the last column is the largest
 factor of a single XSLT.
