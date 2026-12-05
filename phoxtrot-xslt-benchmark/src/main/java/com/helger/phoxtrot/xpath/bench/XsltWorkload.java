@@ -53,7 +53,7 @@ public final class XsltWorkload implements IWorkload
     m_eCase = eCase;
     m_aData = BenchData.create (nLines, true);
     m_aDoc = BenchData.parse (m_aData.getBytes (), "urn:bench:invoice.xml");
-    m_aExecutable = XsltCompiler.compile (BenchResources.getText (eCase.getResourceName ()), new XsltCompileOptions ());
+    m_aExecutable = BenchExplain.apply (XsltCompiler.compile (BenchResources.getText (eCase.getResourceName ()), new XsltCompileOptions ()));
   }
 
   @NonNull

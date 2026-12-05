@@ -217,7 +217,7 @@ public final class ExpressionWorkload implements IWorkload
                          "</xsl:template>" +
                          (aCase.sTemplateBody () == null ? "" : "<xsl:template match=\"*\" mode=\"m\">" + aCase.sTemplateBody () + "</xsl:template>") +
                          "</xsl:stylesheet>";
-    m_aExecutable = XsltCompiler.compile (sXslt, new XsltCompileOptions ());
+    m_aExecutable = BenchExplain.apply (XsltCompiler.compile (sXslt, new XsltCompileOptions ()));
   }
 
   @Nullable

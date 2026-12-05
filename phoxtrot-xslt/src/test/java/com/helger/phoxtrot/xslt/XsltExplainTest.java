@@ -42,6 +42,8 @@ public final class XsltExplainTest
                                       "<xsl:variable name='codes' select=\"('1', '2')\"/>" +
                                       "<xsl:function name='f:pure' xmlns:f='urn:f'><xsl:param name='s'/>" +
                                       "<xsl:sequence select='upper-case($s)'/></xsl:function>" +
+                                      "<xsl:function name='f:loop' xmlns:f='urn:f'><xsl:param name='s'/>" +
+                                      "<xsl:for-each select='$s'><xsl:value-of select='.'/></xsl:for-each></xsl:function>" +
                                       "<xsl:template match='/'><r><xsl:apply-templates/></r></xsl:template>" +
                                       "<xsl:template match='a'><a n='{count(key(\"k\", \"1\"))}' xmlns:f='urn:f' u='{f:pure(name())}'>" +
                                       "<xsl:apply-templates select='@*|node()'/></a></xsl:template>" +
@@ -123,6 +125,10 @@ public final class XsltExplainTest
     assertEquals (sText, "true", aFunction.getAttribute ("pure"));
     assertEquals (sText, "true", aFunction.getAttribute ("run-independent"));
     assertEquals (sText, "upper-case($s)", aFunction.findFirst ("xpath").getAttribute ("source"));
+
+    final ExplainNode aLoop = _findAll (aRoot, "function").get (1);
+    assertEquals (sText, "false", aLoop.getAttribute ("pure"));
+    assertEquals (sText, "not explained (instructions other than those of a pure function)", aLoop.getAttribute ("body"));
 
     final ExplainNode aVar = aRoot.findFirst ("variable");
     assertEquals (sText, "codes", aVar.getAttribute ("name"));

@@ -273,7 +273,7 @@ public final class SchematronWorkload implements IWorkload
     m_aPatterns = aPatterns;
     m_aData = BenchData.create (nSize, true);
     m_aDoc = BenchData.parse (m_aData.getBytes (), "urn:bench:invoice.xml");
-    m_aExecutable = XsltCompiler.compile (_createStylesheet (aPatterns), new XsltCompileOptions ());
+    m_aExecutable = BenchExplain.apply (XsltCompiler.compile (_createStylesheet (aPatterns), new XsltCompileOptions ()));
   }
 
   /** @return The IDs of all cases in their order. Never <code>null</code>. */

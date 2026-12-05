@@ -77,11 +77,11 @@ public final class XPathRulesWorkload implements IWorkload
     m_aDoc = BenchData.parse (m_aData.getBytes (), "urn:bench:invoice.xml");
     // One static context for all expressions, as a Schematron schema has
     final StaticContext aSC = new StaticContext ();
-    m_aContext = XPathCompiler.compile (CONTEXT, aSC);
+    m_aContext = BenchExplain.apply (XPathCompiler.compile (CONTEXT, aSC));
     final String [] aRules = bAbsolute ? ABSOLUTE_RULES : RULES;
     m_aRules = new CompiledXPath [aRules.length];
     for (int i = 0; i < aRules.length; ++i)
-      m_aRules[i] = XPathCompiler.compile (aRules[i], aSC);
+      m_aRules[i] = BenchExplain.apply (XPathCompiler.compile (aRules[i], aSC));
   }
 
   @NonNull

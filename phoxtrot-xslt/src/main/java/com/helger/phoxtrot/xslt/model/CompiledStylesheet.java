@@ -19,6 +19,7 @@ package com.helger.phoxtrot.xslt.model;
 import java.io.OutputStream;
 import java.io.Writer;
 import java.util.Comparator;
+import java.util.List;
 
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
@@ -914,8 +915,15 @@ public final class CompiledStylesheet implements XsltExecutable
       aNode.setAttribute ("arity", Integer.toString (aFunction.getArity ()));
       aNode.setAttribute ("pure", Boolean.toString (aFunction.isDeterministic ()));
       aNode.setAttribute ("run-independent", Boolean.toString (aFunction.isRunIndependent ()));
-      for (final XPathExpr aExpr : aFunction.getBodyExpressions ())
-        aExpr.explain (aNode);
+      final List <XPathExpr> aBodyExprs = aFunction.getBodyExpressions ();
+      if (aBodyExprs == null)
+      {
+        // Only the expressions of a body of pure-function instructions are kept
+        aNode.setAttribute ("body", "not explained (instructions other than those of a pure function)");
+      }
+      else
+        for (final XPathExpr aExpr : aBodyExprs)
+          aExpr.explain (aNode);
     }
     for (final VariableDef aVar : m_aGlobals.values ())
     {

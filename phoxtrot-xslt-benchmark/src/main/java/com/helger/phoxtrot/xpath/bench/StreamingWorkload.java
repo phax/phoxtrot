@@ -123,7 +123,7 @@ public final class StreamingWorkload implements IWorkload
     m_aResolver = new BytesResolver (m_aData.getBytes ());
     final XsltCompileOptions aOptions = new XsltCompileOptions ().setStreamingClaim (bStreamed)
                                                                  .setEnforceStreamability (bStreamed);
-    m_aExecutable = XsltCompiler.compile (BenchResources.getText ("xsl/streaming.xsl"), aOptions);
+    m_aExecutable = BenchExplain.apply (XsltCompiler.compile (BenchResources.getText ("xsl/streaming.xsl"), aOptions));
   }
 
   @NonNull

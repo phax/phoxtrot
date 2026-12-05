@@ -163,16 +163,16 @@ public final class RoundingWorkload implements IWorkload
     switch (sCase)
     {
       case "functions-3.0":
-        aExecutable = XsltCompiler.compile (_getStylesheet ("rounding-modes.xsl", true, false), new XsltCompileOptions ());
+        aExecutable = BenchExplain.apply (XsltCompiler.compile (_getStylesheet ("rounding-modes.xsl", true, false), new XsltCompileOptions ()));
         break;
       case "templates-1.0":
-        aExecutable = XsltCompiler.compile (_getStylesheet ("rounding-modes-xslt1.xsl", false, false), new XsltCompileOptions ());
+        aExecutable = BenchExplain.apply (XsltCompiler.compile (_getStylesheet ("rounding-modes-xslt1.xsl", false, false), new XsltCompileOptions ()));
         break;
       case "templates-1.0-as-3.0":
       {
         final XsltCompileOptions aOptions = new XsltCompileOptions ();
         _setNoBackwardsCompatibility (aOptions);
-        aExecutable = XsltCompiler.compile (_getStylesheet ("rounding-modes-xslt1.xsl", false, true), aOptions);
+        aExecutable = BenchExplain.apply (XsltCompiler.compile (_getStylesheet ("rounding-modes-xslt1.xsl", false, true), aOptions));
         break;
       }
       case "templates-1.0-jdk":

@@ -339,6 +339,7 @@ v0.6.0 - work in progress
 * New CLI commands `xpath explain` and `xslt explain` (`--format text|xml`)
 * `XsltExecutable` has a new default method `explain ()` (throws `UnsupportedOperationException` for other implementations)
 * The modules are on version 0.6.0-SNAPSHOT (new public API)
+* Benchmark switch `-Dphoxtrot.bench.explain=true` (`phoxtrot-xslt-benchmark`): every workload explains its compiled stylesheet or expression before the measured runs
 
 v0.5.2 - 2026-12-05
 * The pattern `/` is decided without the general path search (a parentless document node).

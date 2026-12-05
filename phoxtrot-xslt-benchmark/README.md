@@ -143,6 +143,10 @@ classes are compiled once from the current checkout, so both commits need the en
 the package rename to `com.helger.phoxtrot` are rejected. Run both commits in the same session: absolute times depend on the machine
 and its load, compare ratios.
 
+`-jvmArgsAppend -Dphoxtrot.bench.explain=true` makes every workload call `explain ()` (0.6.0 and later) on its compiled
+stylesheet or expression before the measured runs (`BenchExplain`, by reflection: an older engine ignores it), to
+check that an explained stylesheet runs as fast as one that was never explained.
+
 ## Reports
 
 Absolute times depend on the machine and vary between runs; compare ratios measured in the same session.

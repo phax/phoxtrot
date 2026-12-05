@@ -64,8 +64,8 @@ public final class SmallTransformWorkload implements IWorkload
   {
     m_aData = BenchData.create (LINES, true);
     m_aDoc = BenchData.parse (m_aData.getBytes (), "urn:bench:invoice.xml");
-    m_aExecutable = XsltCompiler.compile (BenchResources.getText (EXsltCase.IDENTITY.getResourceName ()),
-                                          new XsltCompileOptions ());
+    m_aExecutable = BenchExplain.apply (XsltCompiler.compile (BenchResources.getText (EXsltCase.IDENTITY.getResourceName ()),
+                                          new XsltCompileOptions ()));
     final String sMode = switch (sCase)
     {
       case "new-thread" -> "NEW_THREAD";

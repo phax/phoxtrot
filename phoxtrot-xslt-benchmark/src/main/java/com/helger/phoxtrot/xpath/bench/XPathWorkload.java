@@ -53,7 +53,7 @@ public final class XPathWorkload implements IWorkload
     m_eCase = eCase;
     m_aData = BenchData.create (nLines, true);
     m_aDoc = BenchData.parse (m_aData.getBytes (), "urn:bench:invoice.xml");
-    m_aXPath = XPathCompiler.compile (eCase.getExpression (), new StaticContext ());
+    m_aXPath = BenchExplain.apply (XPathCompiler.compile (eCase.getExpression (), new StaticContext ()));
   }
 
   @NonNull

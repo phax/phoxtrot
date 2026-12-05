@@ -187,7 +187,7 @@ public final class PredicateFilterWorkload implements IWorkload
                          "<xsl:if test=\"$c\"><xsl:value-of select=\"$r\"/></xsl:if>" +
                          "</xsl:template>" +
                          "</xsl:stylesheet>";
-    m_aExecutable = XsltCompiler.compile (sXslt, new XsltCompileOptions ());
+    m_aExecutable = BenchExplain.apply (XsltCompiler.compile (sXslt, new XsltCompileOptions ()));
   }
 
   @Nullable
