@@ -80,6 +80,13 @@ public final class PatternDirectMatchTest
                                               { "(a//b | @x)[. != '1']", "(a//b | @x)[. != '1'][position() ge 1]" },
                                               { "(a | b)", "(a | b)[position() ge 1]" },
                                               { "(a/b | c/b)[$n]", "(a/b | c/b)[$n][position() ge 1]" },
+                                              // A descendant step: the predicates of the last step are a pre-test
+                                              { "a//b[@x]", "a//b[@x][position() ge 1]" },
+                                              { "//b[@x = '2']", "//b[@x = '2'][position() ge 1]" },
+                                              { "r//@x[. = '1']", "r//@x[. = '1'][position() ge 1]" },
+                                              { "a//b[$n]", "a//b[$n][position() ge 1]" },
+                                              { "d//a/b[not(@x)]", "d//a/b[not(@x)][position() ge 1]" },
+                                              { "r[a]//*[b]", "r[a]//*[b][position() ge 1]" },
                                               // "/" has a direct matcher, document-node() keeps the search
                                               { "/", "document-node()" },
                                               { "/ | b[@x]", "document-node() | b[@x][position() ge 1]" } };

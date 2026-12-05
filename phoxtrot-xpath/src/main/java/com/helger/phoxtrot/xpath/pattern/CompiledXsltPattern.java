@@ -37,6 +37,7 @@ import com.helger.phoxtrot.xdm.IXdmItem;
 import com.helger.phoxtrot.xdm.IXdmNode;
 import com.helger.phoxtrot.xdm.XdmQName;
 import com.helger.phoxtrot.xpath.XPathException;
+import com.helger.phoxtrot.xpath.ast.EAxis;
 import com.helger.phoxtrot.xpath.ast.ENodeTestKind;
 import com.helger.phoxtrot.xpath.ast.ExprWalker;
 import com.helger.phoxtrot.xpath.ast.IExpr;
@@ -79,10 +80,15 @@ public final class CompiledXsltPattern implements XsltPattern
   // Parallel to m_aUnionPaths: the direct matcher of each path, null for a
   // path that needs the general search
   private final PatternMatcher.DirectPath [] m_aDirectPaths;
+  // Parallel to m_aUnionPaths: the pre-test of the last step of a path without a direct matcher,
+  // null if it has none
+  private final PatternMatcher.LastStepPredicates [] m_aLastStepPredicates;
   // See getFinalNames; null if not every path ends in an exact name test
   private final PatternFinalNames m_aFinalNames;
   // See getNodeKinds; null if a path is not decided by its last step
   private final Set <ENodeKind> m_aNodeKinds;
+  // See getParentNames; null if not every path names the parent of the node
+  private final List <XdmQName> m_aParentNames;
 
   /**
    * Compile the expressions of a pattern that the matcher evaluates (the predicate pattern
@@ -162,19 +168,24 @@ public final class CompiledXsltPattern implements XsltPattern
     {
       m_aLastSteps = null;
       m_aDirectPaths = null;
+      m_aLastStepPredicates = null;
     }
     else
     {
       m_aLastSteps = new PatternMatcher.LastStep [m_aUnionPaths.size ()];
       m_aDirectPaths = new PatternMatcher.DirectPath [m_aUnionPaths.size ()];
+      m_aLastStepPredicates = new PatternMatcher.LastStepPredicates [m_aUnionPaths.size ()];
       for (int i = 0; i < m_aLastSteps.length; ++i)
       {
         m_aLastSteps[i] = PatternMatcher.getLastStep (m_aUnionPaths.get (i));
         m_aDirectPaths[i] = PatternMatcher.getDirectPath (m_aUnionPaths.get (i), aStaticCtx);
+        if (m_aDirectPaths[i] == null)
+          m_aLastStepPredicates[i] = PatternMatcher.getLastStepPredicates (m_aUnionPaths.get (i), aStaticCtx);
       }
     }
     m_aFinalNames = m_aUnionPaths == null ? null : _getFinalNames (m_aUnionPaths);
     m_aNodeKinds = m_aUnionPaths == null ? null : _getNodeKinds (m_aUnionPaths, m_aLastSteps);
+    m_aParentNames = m_aUnionPaths == null ? null : _getParentNames (m_aUnionPaths);
     final Map <IExpr, AbstractCompiledExpr> aCompiled = new IdentityHashMap <> ();
     _compileEvaluated (aExpr, aStaticCtx, aCompiled);
     if (m_aUnionPaths != null)
@@ -321,6 +332,46 @@ public final class CompiledXsltPattern implements XsltPattern
       }
     }
     return Collections.unmodifiableSet (ret);
+  }
+
+  /**
+   * The exact element names of the steps before the last steps of the paths (see
+   * {@link #getParentNames()}): each last step must be an axis step (not parenthesised) on the
+   * child or attribute axis, and the step before it an axis step on the child axis with a name
+   * test without wildcard. Then the node the last step selects is a child or attribute of the
+   * element that step selected.
+   *
+   * @param aPaths
+   *        The paths of a union pattern.
+   * @return The distinct names in order of appearance, or <code>null</code> if a path does not
+   *         have this shape.
+   */
+  @Nullable
+  private static List <XdmQName> _getParentNames (@NonNull final List <IExpr.PathExpr> aPaths)
+  {
+    final ICommonsList <XdmQName> ret = new CommonsArrayList <> ();
+    for (final IExpr.PathExpr aPath : aPaths)
+    {
+      final List <IExpr.StepExpr> aSteps = aPath.steps ();
+      if (aSteps.size () < 2)
+        return null;
+      final IExpr.StepExpr aLast = aSteps.get (aSteps.size () - 1);
+      if (aLast.postfix () != null || (aLast.axis () != EAxis.CHILD && aLast.axis () != EAxis.ATTRIBUTE))
+        return null;
+      final IExpr.StepExpr aParent = aSteps.get (aSteps.size () - 2);
+      if (aParent.postfix () != null || aParent.axis () != EAxis.CHILD)
+        return null;
+      final NodeTest aTest = aParent.test ();
+      if (aTest.kind () != ENodeTestKind.NAME ||
+          aTest.anyName () ||
+          aTest.anyNamespace () ||
+          aTest.anyLocalName () ||
+          aTest.name () == null)
+        return null;
+      if (!ret.contains (aTest.name ()))
+        ret.add (aTest.name ());
+    }
+    return Collections.unmodifiableList (ret);
   }
 
   /**
@@ -524,6 +575,13 @@ public final class CompiledXsltPattern implements XsltPattern
     return m_aNodeKinds;
   }
 
+  @Override
+  @Nullable
+  public List <XdmQName> getParentNames ()
+  {
+    return m_aParentNames;
+  }
+
   /**
    * Match a node against a pattern that is a union of paths, as <code>PatternMatcher.matchesNode</code> does: the
    * paths from left to right until one matches, each rejected by the pre-test of its precomputed last step before a
@@ -567,6 +625,13 @@ public final class CompiledXsltPattern implements XsltPattern
       }
       if (aNodeCtx == null)
         aNodeCtx = aCtx.withCurrentItem (aNode);
+      // Optimisation for paths with a descendant step (a//*[b]): the predicates of the last step,
+      // which the search would test first, reject most nodes without allocating a search
+      final PatternMatcher.LastStepPredicates aLastPreds = m_aLastStepPredicates[i];
+      if (aLastPreds != null &&
+          aNode.getParent () != null &&
+          aLastPreds.test (aNode, aNodeCtx) == PatternMatcher.EDirectMatch.NO_MATCH)
+        continue;
       if (aMatcher == null)
         aMatcher = new PatternMatcher (aNodeCtx, aNode, m_aPositionalPredicates, m_aCompiled, m_aStaticCtx);
       if (aMatcher.searchPath (m_aUnionPaths.get (i), aNode))

@@ -387,7 +387,11 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   one builder directly (no map per entry), any other map is merged, anything else is XTTE3375, a duplicate key
   XTDE3365, raised when the item arrives.
 - `XsltState.forFunctionCall` keeps the state of a stylesheet function body in the calling state (a volatile field,
-  computed once): the calls of a loop share it instead of filtering the slots per call.
+  computed once): the calls of a loop share it instead of filtering the slots per call. `forTemplateCall` keeps the
+  start state of the templates it invokes the same way, `_filterSlots` recognises a list that loses nothing without
+  allocating (`_isChangedByFilter`), and `withCurrentRule` returns the state itself for an unchanged rule and mode
+  (a rule invoking itself for the children, the built-in rules). The built-in rule's context is derived in one step
+  (`XsltContext.forCall` without a frame).
 - A single-node named child or descendant step whose result is a complete list of the name index
   (`AxisNavigator.getNamedIndexList`) takes the sequence of that list from the run memo
   (`XPathEvaluator._getIndexListSequence`) instead of copying it.
@@ -536,7 +540,10 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   by measurement): the rule positions by the final element/attribute names of their patterns (`getFinalNames`) and
   the positions of all other rules, these also by the node kinds their patterns can match (`XsltPattern.getNodeKinds`,
   from the last steps of the union paths via `PatternMatcher.getSelectableKinds`, which must stay in line with
-  `_canAxisSelect`; `/` gives the document node; an item that is no node gets all of them). `Engine._findRule` merges the named candidates of the item with the other rules
+  `_canAxisSelect`; `/` gives the document node; an item that is no node gets all of them), except for nodes the rules
+  whose patterns name the parent of their nodes (`XsltPattern.getParentNames`: every path ends in a child or attribute
+  step after a child step with an exact name, `a/b/*`), which are kept by that name (`Mode.getParentRuleIndexes`).
+  `Engine._findRule` merges the three disjoint lists (named, parent, other rules)
   in rule order, so precedence, priority, xsl:next-match, xsl:apply-imports and the multiple-match check (which still
   scans the following rules of the full list) are unchanged. A rule added to a mode after `sortRules` would not be in
   the index; rules are only added at compile time.

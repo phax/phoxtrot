@@ -185,7 +185,8 @@ public final class RuleIndexPropertyTest
   @NonNull
   private static String _kindSheet (@NonNull final List <Rule> aRules, final boolean bPredicates)
   {
-    final StringBuilder aSB = new StringBuilder (XsltTestHelper.SHEET);
+    final StringBuilder aSB = new StringBuilder (XsltTestHelper.SHEET.replace ("<xsl:stylesheet ",
+                                                                               "<xsl:stylesheet xmlns:p='urn:p' xmlns:q='urn:q' xmlns:d='urn:d' "));
     aSB.append ("<xsl:output method='text'/><xsl:mode name='m' on-no-match='deep-skip'/>")
        .append ("<xsl:template match='/'>")
        .append ("<xsl:for-each select='. | //node() | //@*'><xsl:apply-templates select='.' mode='m'/>|</xsl:for-each>")
@@ -205,6 +206,44 @@ public final class RuleIndexPropertyTest
       aSB.append ("</xsl:template>");
     }
     return aSB.append (XsltTestHelper.END).toString ();
+  }
+
+  /**
+   * Patterns that name the parent of the nodes they match (an exact name goes
+   * to the parent part of the index), each with a predicate pattern that
+   * matches the same nodes and names no parent.
+   */
+  private static final IGenerator <Rule> PARENT_RULES = aChoices -> {
+    final NameTest aN = ELEMENT_NAMES.generate (aChoices);
+    final NameTest aM = ELEMENT_NAMES.generate (aChoices);
+    final String sN = aN.test ();
+    final String sPN = "parent::*[" + aN.predicate () + "]";
+    final String [] aPair = switch ((int) aChoices.draw (4))
+    {
+      case 0 -> new String [] { sN + "/*", "*[" + sPN + "]" };
+      case 1 -> new String [] { sN + "/@*", "@*[" + sPN + "]" };
+      case 2 -> new String [] { sN + "/text()", "text()[" + sPN + "]" };
+      case 3 -> new String [] { sN + "/node()", "node()[" + sPN + "]" };
+      default -> new String [] { aM.test () + "/" + sN + "/*",
+                                 "*[parent::*[" + aN.predicate () + "][parent::*[" + aM.predicate () + "]]]" };
+    };
+    return new Rule (aPair[0], aPair[1], PRIORITIES.generate (aChoices), aChoices.draw (1) == 1);
+  };
+
+  /**
+   * For every node of a generated document, the same rules are chosen (the
+   * first one and those reached by xsl:next-match) whether rules that name the
+   * parent of their nodes are tested only for nodes with such a parent or not;
+   * mixed with rules of the other parts of the index.
+   */
+  @Test
+  public void testRulesByParentNameMatchPredicateRules ()
+  {
+    new PropertyChecker ().setTries (1000)
+                          .forAll (Generators.lists (Generators.oneOf (PARENT_RULES, KIND_RULES, RULES), 2, 10),
+                                   DOCUMENTS,
+                                   (aRules, sSource) -> assertEquals (_run (_kindSheet (aRules, true), sSource),
+                                                                      _run (_kindSheet (aRules, false), sSource)));
   }
 
   /**

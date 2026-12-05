@@ -769,15 +769,27 @@ public final class Engine
     // matches skipped
     aCtx.getEngine ().getPatternContext ().checkInterrupt ();
     final int [] aUnnamed = aMode.getUnnamedRuleIndexes (aItem);
+    final int [] aParent = aMode.getParentRuleIndexes (aItem);
     int nNamed = _getFirstIndexFrom (aNamed, nStart);
     int nUnnamed = _getFirstIndexFrom (aUnnamed, nStart);
-    while (nNamed < aNamed.length || nUnnamed < aUnnamed.length)
+    int nParent = _getFirstIndexFrom (aParent, nStart);
+    // The three lists are disjoint and ascending: the smallest next position first
+    while (nNamed < aNamed.length || nUnnamed < aUnnamed.length || nParent < aParent.length)
     {
-      final int i;
-      if (nUnnamed >= aUnnamed.length || (nNamed < aNamed.length && aNamed[nNamed] < aUnnamed[nUnnamed]))
-        i = aNamed[nNamed++];
+      int i = Integer.MAX_VALUE;
+      if (nNamed < aNamed.length)
+        i = aNamed[nNamed];
+      if (nUnnamed < aUnnamed.length && aUnnamed[nUnnamed] < i)
+        i = aUnnamed[nUnnamed];
+      if (nParent < aParent.length && aParent[nParent] < i)
+        i = aParent[nParent];
+      if (nNamed < aNamed.length && aNamed[nNamed] == i)
+        nNamed++;
       else
-        i = aUnnamed[nUnnamed++];
+        if (nUnnamed < aUnnamed.length && aUnnamed[nUnnamed] == i)
+          nUnnamed++;
+        else
+          nParent++;
       if (_isRuleMatch (aMode, i, aItem, aCtx, nMinPrecedence, nMaxPrecedence, bCheckMultiple))
         return aRules.get (i);
     }
@@ -1090,11 +1102,14 @@ public final class Engine
                                  @NonNull final List <ParamValue> aParams,
                                  @NonNull final IXsltOutput aOut)
   {
-    final XdmSequence.Builder aItems = new XdmSequence.Builder ();
-    if (bAttributes)
-      for (int i = 0; i < aNode.getAttributeCount (); ++i)
-        aItems.add (aNode.getAttributeAtIndex (i));
-    for (int i = 0; i < aNode.getChildCount (); ++i)
+    final int nAttributes = bAttributes ? aNode.getAttributeCount () : 0;
+    final int nChildren = aNode.getChildCount ();
+    // Optimisation: sized exactly, so the buffer neither grows nor is copied when the sequence is
+    // built (the walk of the built-in rules runs this for every element)
+    final XdmSequence.Builder aItems = new XdmSequence.Builder (nAttributes + nChildren);
+    for (int i = 0; i < nAttributes; ++i)
+      aItems.add (aNode.getAttributeAtIndex (i));
+    for (int i = 0; i < nChildren; ++i)
       aItems.add (aNode.getChildAtIndex (i));
     applyTemplates (aCtx, aItems.build (), aMode, aParams, aOut);
   }
@@ -1335,10 +1350,13 @@ public final class Engine
                     "No template rule matches the item in mode " +
                                              aMode.getName ().getEQName () +
                                              "; the built-in rule (on-no-match) is used");
-      // The built-in rule runs with the focus on the item and keeps the mode
-      final XsltContext aCtx = aCaller.withoutFocusAndVariables ()
-                                      .withFocus (aItem, nPosition, nSize)
-                                      .withState (aCaller.getState ().withCurrentRule (null, aMode));
+      // The built-in rule runs with the focus on the item and keeps the mode. Optimisation: derived
+      // in one step, as withoutFocusAndVariables ().withFocus (...).withState (...) would give it
+      final XsltContext aCtx = aCaller.forCall (aItem,
+                                                nPosition,
+                                                nSize,
+                                                aCaller.getState ().withCurrentRule (null, aMode),
+                                                null);
       enterDepth ();
       try
       {

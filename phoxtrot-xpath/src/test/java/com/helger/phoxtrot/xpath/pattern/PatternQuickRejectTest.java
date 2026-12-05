@@ -239,6 +239,39 @@ public final class PatternQuickRejectTest
     }
   }
 
+  /**
+   * The parent names are given only where every alternative ends in a child or attribute step after
+   * a child step with an exact name, and the parent of every matching node has one of them.
+   */
+  @Test
+  public void testParentNames () throws Exception
+  {
+    final IXdmNode aDoc = new XdmParser ().parse (DOC);
+    final ICommonsList <IXdmNode> aNodes = _collectNodes (aDoc);
+    final StaticContext aSC = new StaticContext ().declareNamespace ("p", "urn:p");
+    final DynamicContext aCtx = new DynamicContext (aSC);
+    final XdmQName aA = new XdmQName ("a");
+    final XdmQName aX = new XdmQName ("x");
+    assertEquals (List.of (aA), XsltPatternParser.parse ("a/*", aSC).getParentNames ());
+    assertEquals (List.of (aA), XsltPatternParser.parse ("/r/a/@*", aSC).getParentNames ());
+    assertEquals (List.of (aA, aX), XsltPatternParser.parse ("a/text() | //x/* | a[1]/b", aSC).getParentNames ());
+    assertEquals (List.of (new XdmQName ("urn:p", "c")), XsltPatternParser.parse ("p:c/node()", aSC).getParentNames ());
+    for (final String s : new String [] { "*", "a", "/a", "a//b", "a/descendant::b", "*/b", "p:*/b", "*:a/b", "a/(b)", "(a)/b", "a/self::b", "a | b/c", "/" })
+      assertNull (s, XsltPatternParser.parse (s, aSC).getParentNames ());
+    for (final String [] aCase : CASES)
+    {
+      final XsltPattern aPattern = XsltPatternParser.parse (aCase[0], aSC);
+      if (aPattern.getParentNames () != null)
+        for (final IXdmNode aNode : aNodes)
+          if (aPattern.matches (aNode, aCtx))
+          {
+            final IXdmNode aParent = aNode.getParent ();
+            assertTrue (aCase[0],
+                        aParent != null && aParent.isElement () && aPattern.getParentNames ().contains (aParent.getName ()));
+          }
+    }
+  }
+
   /** The union paths of a pattern from left to right, or an empty list for any other pattern. */
   @NonNull
   private static ICommonsList <IExpr.PathExpr> _getUnionPaths (@NonNull final IExpr aPattern)

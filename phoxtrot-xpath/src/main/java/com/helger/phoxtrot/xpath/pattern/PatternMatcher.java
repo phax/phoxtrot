@@ -736,6 +736,82 @@ final class PatternMatcher
     return new DirectPath (aPath.absolute (), aSteps, aStaticCtx);
   }
 
+  /**
+   * The predicates of the last step of a path pattern that needs the general search, tested on the
+   * candidate before a search is allocated (see {@link PatternMatcher#getLastStepPredicates(IExpr.PathExpr,
+   * StaticContext)}). The search evaluates them first too, for the node with its parent as context node; since they
+   * read no position, a value that is no number does not depend on it. Immutable, so a compiled pattern can share it
+   * between threads.
+   */
+  @Immutable
+  static final class LastStepPredicates
+  {
+    private final AbstractCompiledExpr [] m_aPredicates;
+
+    LastStepPredicates (@NonNull final List <IExpr> aPredicates, @Nullable final StaticContext aStaticCtx)
+    {
+      m_aPredicates = new AbstractCompiledExpr [aPredicates.size ()];
+      for (int i = 0; i < m_aPredicates.length; ++i)
+        m_aPredicates[i] = compile (aPredicates.get (i), aStaticCtx);
+    }
+
+    /**
+     * Test the predicates on a node with a parent, as the direct matcher does: with the node as context item at
+     * position 1 of 1.
+     *
+     * @param aNode
+     *        The candidate node, with a parent.
+     * @param aCtx
+     *        The context with the candidate as current item.
+     * @return {@link EDirectMatch#NO_MATCH} if a predicate is false (the path cannot match the node),
+     *         {@link EDirectMatch#UNDECIDED} if one returned a single number, {@link EDirectMatch#MATCH} if all are
+     *         true (the search decides).
+     */
+    @NonNull
+    EDirectMatch test (@NonNull final IXdmNode aNode, @NonNull final DynamicContext aCtx)
+    {
+      for (final AbstractCompiledExpr aPred : m_aPredicates)
+      {
+        final XdmSequence aValue = XPathEvaluator.evaluate (aPred, aCtx.withFocus (aNode, 1, 1));
+        if (_getNumericSingleton (aValue) != null)
+          return EDirectMatch.UNDECIDED;
+        if (!Atomizer.getEffectiveBooleanValue (aValue))
+          return EDirectMatch.NO_MATCH;
+      }
+      return EDirectMatch.MATCH;
+    }
+  }
+
+  /**
+   * The pre-test of the last step of a path pattern, computed once for a path: only for a path with at least two steps
+   * (so the last one is not the first step of a relative path) whose last step is an axis step on the
+   * <code>child</code> or <code>attribute</code> axis with predicates that call neither <code>fn:position</code>,
+   * <code>fn:last</code> nor <code>fn:function-lookup</code>.
+   *
+   * @param aPath
+   *        A path pattern.
+   * @param aStaticCtx
+   *        The static context of the pattern. May be <code>null</code>.
+   * @return The pre-test, or <code>null</code> if the path has none.
+   */
+  @Nullable
+  static LastStepPredicates getLastStepPredicates (final IExpr.@NonNull PathExpr aPath,
+                                                   @Nullable final StaticContext aStaticCtx)
+  {
+    final List <StepExpr> aSteps = aPath.steps ();
+    if (aSteps.size () < 2)
+      return null;
+    final StepExpr aLast = aSteps.getLast ();
+    if (aLast.postfix () != null ||
+        aLast.predicates ().isEmpty () ||
+        (aLast.axis () != EAxis.CHILD && aLast.axis () != EAxis.ATTRIBUTE))
+      return null;
+    for (final IExpr aPred : aLast.predicates ())
+      if (ExprWalker.containsFunction (aPred, PatternMatcher::_isPositionFunction))
+        return null;
+    return new LastStepPredicates (aLast.predicates (), aStaticCtx);
+  }
+
   /** The search of one path for one candidate. */
   @NotThreadSafe
   private final class PathSearch

@@ -60,6 +60,8 @@ public final class XsltState
   private final Slot m_aSlots;
   // The state of a stylesheet function called in this state, computed on first use; immutable
   private volatile XsltState m_aFunctionCallState;
+  // The state at the start of a template invoked in this state, computed on first use; immutable
+  private volatile XsltState m_aTemplateCallState;
 
   private XsltState (@Nullable final TemplateRule aCurrentRule,
                      @Nullable final Mode aCurrentMode,
@@ -72,6 +74,26 @@ public final class XsltState
     m_aTunnel = aTunnel;
     m_aRegexGroups = aRegexGroups;
     m_aSlots = aSlots;
+  }
+
+  /**
+   * @return <code>true</code> if {@link #_filterSlots(Slot, boolean)} drops a slot of the list: one
+   *         whose scope does not survive the call, or a binding of a key that an inner slot binds
+   *         too. Allocates nothing.
+   */
+  private static boolean _isChangedByFilter (@NonNull final Slot aSlots, final boolean bTemplateCall)
+  {
+    for (Slot aCur = aSlots; aCur != null; aCur = aCur.next ())
+    {
+      final XsltStateKey.EScope eScope = aCur.key ().getScope ();
+      if (eScope != XsltStateKey.EScope.KEPT && !(bTemplateCall && eScope == XsltStateKey.EScope.CLEARED_IN_FUNCTIONS))
+        return true;
+      // All slots before this one are kept, so a key among them shadows this binding
+      for (Slot aPrev = aSlots; aPrev != aCur; aPrev = aPrev.next ())
+        if (aPrev.key () == aCur.key ())
+          return true;
+    }
+    return false;
   }
 
   /**
@@ -97,6 +119,10 @@ public final class XsltState
     // Iterative: keep the innermost binding of each key that survives the call
     if (aSlots == null)
       return null;
+    // Optimisation: a list that loses nothing (the slots of a template already filtered when it
+    // was invoked) is recognised without allocating anything
+    if (!_isChangedByFilter (aSlots, bTemplateCall))
+      return aSlots;
     final ICommonsList <Slot> aKept = new CommonsArrayList <> ();
     boolean bChanged = false;
     for (Slot aCur = aSlots; aCur != null; aCur = aCur.next ())
@@ -159,11 +185,15 @@ public final class XsltState
    *        The new current template rule. May be <code>null</code>.
    * @param aMode
    *        The new current mode. May be <code>null</code>.
-   * @return The derived state.
+   * @return The derived state; this state if it has that rule and mode.
    */
   @NonNull
   public XsltState withCurrentRule (@Nullable final TemplateRule aRule, @Nullable final Mode aMode)
   {
+    // Optimisation: a template rule that invokes itself for the children (the built-in rules,
+    // "@*|node()" of a Schematron pattern) keeps its state
+    if (aRule == m_aCurrentRule && aMode == m_aCurrentMode)
+      return this;
     return new XsltState (aRule, aMode, m_aTunnel, m_aRegexGroups, m_aSlots);
   }
 
@@ -333,10 +363,19 @@ public final class XsltState
   @NonNull
   public XsltState forTemplateCall ()
   {
-    final Slot aSlots = _filterSlots (m_aSlots, true);
-    if (aSlots == m_aSlots)
-      return this;
-    return new XsltState (m_aCurrentRule, m_aCurrentMode, m_aTunnel, m_aRegexGroups, aSlots);
+    // Optimisation: the templates an xsl:apply-templates invokes for its items start in the same
+    // state, which keeps that start state instead of filtering the slots per invocation
+    XsltState ret = m_aTemplateCallState;
+    if (ret == null)
+    {
+      final Slot aSlots = _filterSlots (m_aSlots, true);
+      if (aSlots == m_aSlots)
+        ret = this;
+      else
+        ret = new XsltState (m_aCurrentRule, m_aCurrentMode, m_aTunnel, m_aRegexGroups, aSlots);
+      m_aTemplateCallState = ret;
+    }
+    return ret;
   }
 
   /**

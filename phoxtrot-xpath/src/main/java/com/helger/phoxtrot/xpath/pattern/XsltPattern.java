@@ -16,6 +16,7 @@
  */
 package com.helger.phoxtrot.xpath.pattern;
 
+import java.util.List;
 import java.util.Set;
 
 import org.jspecify.annotations.NonNull;
@@ -25,6 +26,7 @@ import com.helger.annotation.style.ReturnsMutableCopy;
 import com.helger.collection.commons.ICommonsList;
 import com.helger.phoxtrot.xdm.ENodeKind;
 import com.helger.phoxtrot.xdm.IXdmItem;
+import com.helger.phoxtrot.xdm.XdmQName;
 import com.helger.phoxtrot.xpath.context.DynamicContext;
 
 /**
@@ -108,6 +110,22 @@ public interface XsltPattern
    */
   @Nullable
   default Set <ENodeKind> getNodeKinds ()
+  {
+    return null;
+  }
+
+  /**
+   * The names the parent of a node this pattern matches must have: if every alternative of the
+   * pattern is a path whose last step takes the child or attribute axis (without parentheses) and
+   * whose step before it is a child step with an exact element name test (<code>a/b/*</code>,
+   * <code>a/@*</code>), every matching node is a child or attribute of an element with one of
+   * these names. A host may then test the pattern only for nodes with such a parent.
+   *
+   * @return The distinct names (do not modify), or <code>null</code> if the pattern can match
+   *         other nodes.
+   */
+  @Nullable
+  default List <XdmQName> getParentNames ()
   {
     return null;
   }

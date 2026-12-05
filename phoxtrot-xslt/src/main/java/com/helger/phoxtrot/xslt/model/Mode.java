@@ -18,6 +18,7 @@ package com.helger.phoxtrot.xslt.model;
 
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Set;
 
 import org.jspecify.annotations.NonNull;
@@ -68,6 +69,8 @@ public final class Mode
   private int [] m_aUnnamedRules;
   // The unnamed rules that can match a node, by the ordinal of its kind
   private int [] [] m_aUnnamedRulesByKind;
+  // The unnamed rules whose patterns name the parent of the nodes they match, by that name
+  private ICommonsMap <XdmQName, int []> m_aParentRules;
 
   /**
    * Create a mode without rules and with the default properties.
@@ -301,8 +304,10 @@ public final class Mode
    * Build the rule index from the sorted rules: the positions of the rules
    * whose pattern names the elements or attributes it can match
    * ({@link com.helger.phoxtrot.xpath.pattern.XsltPattern#getFinalNames()}),
-   * by these names, and the positions of all other rules, also split by the
-   * node kinds their patterns can match
+   * by these names, and the positions of all other rules: for nodes those whose
+   * pattern names the parent of the nodes it matches
+   * ({@link com.helger.phoxtrot.xpath.pattern.XsltPattern#getParentNames()})
+   * by these names, the rest split by the node kinds their patterns can match
    * ({@link com.helger.phoxtrot.xpath.pattern.XsltPattern#getNodeKinds()}).
    * Every array is in ascending order. A mode with fewer than
    * {@link #MIN_INDEXED_RULES} rules gets no index.
@@ -315,8 +320,10 @@ public final class Mode
     m_aAttributeRules = null;
     m_aUnnamedRules = null;
     m_aUnnamedRulesByKind = null;
+    m_aParentRules = null;
     if (m_aRules.size () < MIN_INDEXED_RULES)
       return;
+    final ICommonsMap <XdmQName, int []> aParentRules = new CommonsHashMap <> ();
     final ICommonsMap <XdmQName, int []> aElementRules = new CommonsHashMap <> ();
     final ICommonsMap <XdmQName, int []> aAttributeRules = new CommonsHashMap <> ();
     int [] aUnnamedRules = NO_RULES;
@@ -329,6 +336,17 @@ public final class Mode
       if (aNames == null)
       {
         aUnnamedRules = _append (aUnnamedRules, i);
+        // Optimisation: a rule whose pattern names the parent of the nodes it matches
+        // ("/ubl:Invoice/cbc:Note/*", the unknown element checks of Schematron) is only tested for
+        // nodes with such a parent
+        final List <XdmQName> aParentNames = m_aRules.get (i).getPattern ().pattern ().getParentNames ();
+        if (aParentNames != null)
+        {
+          // The name list is distinct, so a rule is added once per name
+          for (final XdmQName aName : aParentNames)
+            aParentRules.put (aName, _append (aParentRules.get (aName), i));
+          continue;
+        }
         // Optimisation: a rule whose pattern cannot match a node of a kind (text(), "/") is not
         // tested for such nodes; the walk of the built-in rules otherwise tests them on every node
         final Set <ENodeKind> aKinds = m_aRules.get (i).getPattern ().pattern ().getNodeKinds ();
@@ -349,6 +367,7 @@ public final class Mode
     m_aAttributeRules = aAttributeRules;
     m_aUnnamedRules = aUnnamedRules;
     m_aUnnamedRulesByKind = aUnnamedRulesByKind;
+    m_aParentRules = aParentRules;
   }
 
   /**
@@ -396,7 +415,7 @@ public final class Mode
    * attribute the positions (in {@link #rules()}) of the rules whose pattern
    * can match only elements or attributes of the given names and names that
    * of the item; empty for any other item. Together with
-   * {@link #getUnnamedRuleIndexes(IXdmItem)} they are all rules that can match the
+   * {@link #getUnnamedRuleIndexes(IXdmItem)} and {@link #getParentRuleIndexes(IXdmItem)} they are all rules that can match the
    * item.
    *
    * @param aItem
@@ -425,9 +444,36 @@ public final class Mode
   }
 
   /**
+   * The rules of the index whose pattern names no element or attribute but the
+   * parent of the nodes it matches, and names the parent of the item.
+   *
+   * @param aItem
+   *        The item to find rules for.
+   * @return The positions (in {@link #rules()}) in ascending order (do not
+   *         modify); empty for an item that is no node or has no element
+   *         parent; <code>null</code> if the mode has no rule index (see
+   *         {@link #getNamedRuleIndexes(IXdmItem)}).
+   */
+  @Nullable
+  public int [] getParentRuleIndexes (@NonNull final IXdmItem aItem)
+  {
+    if (m_aUnnamedRules == null)
+      return null;
+    if (m_aParentRules.isEmpty () || !(aItem instanceof final IXdmNode aNode))
+      return NO_RULES;
+    final IXdmNode aParent = aNode.getParent ();
+    if (aParent == null || !aParent.isElement ())
+      return NO_RULES;
+    final int [] ret = m_aParentRules.get (aParent.getName ());
+    return ret != null ? ret : NO_RULES;
+  }
+
+  /**
    * Get the rules of the index whose pattern names no element or attribute and
    * can match the item: for a node those whose pattern can match a node of its
-   * kind, for any other item all of them.
+   * kind and names no parent
+   * ({@link #getParentRuleIndexes(IXdmItem)}), for any other item all of
+   * them.
    *
    * @param aItem
    *        The item to find rules for.
