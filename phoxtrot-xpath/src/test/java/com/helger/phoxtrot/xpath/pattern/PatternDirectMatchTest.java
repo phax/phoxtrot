@@ -60,6 +60,13 @@ public final class PatternDirectMatchTest
                                               { "a/b[@x = '2']", "a/b[@x = '2'][position() ge 1]" },
                                               { "a/b[1]", "a/b[1][position() ge 1]" },
                                               { "a/b[$n]", "a/b[$n][position() ge 1]" },
+                                              // Predicates on several steps, by their effective boolean value or by value
+                                              { "a[b]/b[@x]", "a[b]/b[@x][position() ge 1]" },
+                                              { "/r/a[@x = '1']/c/b", "/r/a[@x = '1']/c/b[position() ge 1]" },
+                                              { "a[c][not(b/@x = '9')]/b", "a[c][not(b/@x = '9')]/b[position() ge 1]" },
+                                              { "a[b/@x = ('2', '4')][c]/c/b", "a[b/@x = ('2', '4')][c]/c/b[position() ge 1]" },
+                                              { "a['s']/b[@x]", "a['s']/b[@x][position() ge 1]" },
+                                              { "a[()]/b", "a[()]/b[position() ge 1]" },
                                               { "/r/a/b", "/r/a/b[position() ge 1]" },
                                               { "/r/b/a", "/r/b/a[position() ge 1]" },
                                               { "/b", "/b[position() ge 1]" },

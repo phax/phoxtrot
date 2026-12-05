@@ -620,7 +620,8 @@ public final class CompiledXsltPattern implements XsltPattern
         // the node as current item
         if (aNodeCtx == null && aDirect.hasPredicates ())
           aNodeCtx = aCtx.withCurrentItem (aNode);
-        final PatternMatcher.EDirectMatch eMatch = aDirect.match (aNode, aDirect.hasPredicates () ? aNodeCtx : aCtx);
+        // The last step passed _canLastStepSelect above (a direct path always has a last step)
+        final PatternMatcher.EDirectMatch eMatch = aDirect.match (aNode, aDirect.hasPredicates () ? aNodeCtx : aCtx, true);
         if (eMatch == PatternMatcher.EDirectMatch.MATCH)
           return true;
         if (eMatch == PatternMatcher.EDirectMatch.NO_MATCH)
@@ -735,6 +736,17 @@ public final class CompiledXsltPattern implements XsltPattern
   }
 
   /**
+   * @return <code>true</code> if a step of the path has a predicate.
+   */
+  private static boolean _hasPredicates (final IExpr.@NonNull PathExpr aPath)
+  {
+    for (final IExpr.StepExpr aStep : aPath.steps ())
+      if (!aStep.predicates ().isEmpty ())
+        return true;
+    return false;
+  }
+
+  /**
    * @return <code>true</code> if a predicate of a step of the path may give a number, which the
    *         direct matcher cannot decide (see {@link ExprWalker#isFocusFreeBoolean(IExpr)}).
    */
@@ -841,6 +853,10 @@ public final class CompiledXsltPattern implements XsltPattern
         else
           sMatcher = m_aLastStepPredicates[i] != null ? "search, last step pre-tested" : "search";
         aPathNode.setAttribute ("matcher", sMatcher);
+        if (m_aDirectPaths[i] != null && _hasPredicates (aPath))
+          aPathNode.setAttribute ("predicates",
+                                  _hasPossiblyNumericPredicate (aPath) ? "effective boolean value where they cannot be a number, else by value"
+                                                                       : "effective boolean value (early exit)");
         _explainPredicates (aPath, aPathNode);
       }
     return ret;

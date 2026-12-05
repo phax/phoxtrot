@@ -36,7 +36,9 @@ import com.helger.collection.commons.ICommonsSet;
 import com.helger.phoxtrot.xdm.ENodeKind;
 import com.helger.phoxtrot.xdm.IXdmItem;
 import com.helger.phoxtrot.xdm.IXdmNode;
+import com.helger.phoxtrot.xdm.XdmAttributeNode;
 import com.helger.phoxtrot.xdm.XdmConstants;
+import com.helger.phoxtrot.xdm.XdmElementNode;
 import com.helger.phoxtrot.xdm.XdmQName;
 import com.helger.phoxtrot.xpath.ast.EAxis;
 import com.helger.phoxtrot.xpath.ast.ENodeTestKind;
@@ -389,7 +391,11 @@ final class PatternMatcher
                                          @NonNull final ENodeKind ePrincipalKind,
                                          @NonNull final IXdmNode aNode)
   {
-    final ENodeKind eKind = aNode.getKind ();
+    // Optimisation: the kind of the common nodes by a type check instead of getKind (), an interface method over all
+    // node classes (megamorphic); this test runs for every step of every pattern a node is matched against
+    final ENodeKind eKind = aNode instanceof XdmElementNode ? ENodeKind.ELEMENT
+                                                           : aNode instanceof XdmAttributeNode ? ENodeKind.ATTRIBUTE
+                                                                                               : aNode.getKind ();
     final boolean bAttrOrNs = eKind == ENodeKind.ATTRIBUTE || eKind == ENodeKind.NAMESPACE;
     switch (eAxis)
     {
@@ -612,6 +618,8 @@ final class PatternMatcher
     private final boolean m_bHasPredicates;
     // The compiled predicates per step
     private final AbstractCompiledExpr [] [] m_aPredicates;
+    // Per step and predicate: true if it can only be a boolean or nodes (ExprWalker.isFocusFreeBoolean)
+    private final boolean [] [] m_aNeverNumeric;
 
     DirectPath (final boolean bAbsolute, @NonNull final List <StepExpr> aSteps, @Nullable final StaticContext aStaticCtx)
     {
@@ -619,6 +627,7 @@ final class PatternMatcher
       m_aSteps = aSteps;
       m_aPrincipalKinds = new ENodeKind [aSteps.size ()];
       m_aPredicates = new AbstractCompiledExpr [aSteps.size ()] [];
+      m_aNeverNumeric = new boolean [aSteps.size ()] [];
       boolean bHasPredicates = false;
       for (int i = 0; i < m_aPrincipalKinds.length; ++i)
       {
@@ -627,8 +636,12 @@ final class PatternMatcher
         if (!aPreds.isEmpty ())
           bHasPredicates = true;
         m_aPredicates[i] = new AbstractCompiledExpr [aPreds.size ()];
+        m_aNeverNumeric[i] = new boolean [aPreds.size ()];
         for (int j = 0; j < aPreds.size (); ++j)
+        {
           m_aPredicates[i][j] = compile (aPreds.get (j), aStaticCtx);
+          m_aNeverNumeric[i][j] = ExprWalker.isFocusFreeBoolean (aPreds.get (j));
+        }
       }
       m_bHasPredicates = bHasPredicates;
     }
@@ -654,11 +667,14 @@ final class PatternMatcher
      *        The candidate node.
      * @param aCtx
      *        The context, with the current item set to the candidate if the path has predicates.
+     * @param bLastStepTested
+     *        <code>true</code> if the caller already tested the node kind and node test of the last step on the
+     *        candidate (with the {@link LastStep} of the path, which is the same test for a direct path).
      * @return {@link EDirectMatch#UNDECIDED} if a predicate returned a single number (its value then depends on the
      *         position), else whether the path matches.
      */
     @NonNull
-    EDirectMatch match (@NonNull final IXdmNode aNode, @NonNull final DynamicContext aCtx)
+    EDirectMatch match (@NonNull final IXdmNode aNode, @NonNull final DynamicContext aCtx, final boolean bLastStepTested)
     {
       if (m_aSteps.isEmpty ())
       {
@@ -672,7 +688,9 @@ final class PatternMatcher
       {
         aCtx.checkInterrupt ();
         final StepExpr aStep = m_aSteps.get (i);
-        if (!_canAxisSelect (aStep.axis (), aStep.test (), m_aPrincipalKinds[i], aCur))
+        // Optimisation: the last step was tested on the candidate by the caller's pre-test
+        if ((!bLastStepTested || i < m_aSteps.size () - 1) &&
+            !_canAxisSelect (aStep.axis (), aStep.test (), m_aPrincipalKinds[i], aCur))
           return EDirectMatch.NO_MATCH;
         IXdmNode aContext = aCur.getParent ();
         if (aContext == null)
@@ -684,13 +702,27 @@ final class PatternMatcher
         }
         // Position 1 of 1 is enough: no predicate reads the position, and a number (which would be
         // read as a position) hands the path back to the search
-        for (final AbstractCompiledExpr aPred : m_aPredicates[i])
+        final AbstractCompiledExpr [] aPreds = m_aPredicates[i];
+        if (aPreds.length > 0)
         {
-          final XdmSequence aValue = XPathEvaluator.evaluate (aPred, aCtx.withFocus (aCur, 1, 1));
-          if (_getNumericSingleton (aValue) != null)
-            return EDirectMatch.UNDECIDED;
-          if (!Atomizer.getEffectiveBooleanValue (aValue))
-            return EDirectMatch.NO_MATCH;
+          // Optimisation: one context with the node as focus for all predicates of the step
+          final DynamicContext aFocusCtx = aCtx.withFocus (aCur, 1, 1);
+          for (int j = 0; j < aPreds.length; ++j)
+          {
+            if (m_aNeverNumeric[i][j])
+            {
+              // Optimisation: a predicate that cannot be a number ([b], [@x = '1']) is decided by its
+              // effective boolean value, which stops at the first node instead of building the sequence
+              if (!XPathEvaluator.evaluateEffectiveBooleanValue (aPreds[j], aFocusCtx))
+                return EDirectMatch.NO_MATCH;
+              continue;
+            }
+            final XdmSequence aValue = XPathEvaluator.evaluate (aPreds[j], aFocusCtx);
+            if (_getNumericSingleton (aValue) != null)
+              return EDirectMatch.UNDECIDED;
+            if (!Atomizer.getEffectiveBooleanValue (aValue))
+              return EDirectMatch.NO_MATCH;
+          }
         }
         aCur = aContext;
       }
