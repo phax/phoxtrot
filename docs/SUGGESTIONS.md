@@ -2466,8 +2466,9 @@ phoxtrot (factors 0.65 to 0.85); Svefaktura 1.06, ZATCA 1.07 and EN 16931 CII 1.
 `8ea2054` with warm-up: 0.69 of Saxon's time, Saxon more than 5 % faster on 109 XSLTs (before 221). Gates (2026-12-05, all S62 changes and the lazy
 declaration map of `XdmToDom`): `mvn install -Pconformance` green, QT3 0 fails, XSLT30 7 fails (`base-uri-052`,
 `collection-006`, `copy-1221`, `document-2401`, `document-2402`, `unparsed-text-2002`, `unparsed-text-2003`), the same 7
-with `-Dxslt30.writeTo=true`, xsd 256, native 5 / 4. Not done yet: generated workloads in `phoxtrot-xslt-benchmark`
-for the findings and `compare.sh`.
+with `-Dxslt30.writeTo=true`, xsd 256, native 5 / 4. Task 7 (2026-12-05): the findings are
+isolated in the benchmark group `schematron` (`SchematronWorkload`, four cases) and have their own items S63 to S66,
+each with its `compare.sh` result in both orders. Task 8 waits for the release.
 
 The 221 XSLTs by rule family. The times are median rounds summed over the family; the last column is the largest
 factor of a single XSLT.
@@ -2531,3 +2532,123 @@ Tasks:
 8. **Run the phive-rules benchmark again** with the next phoxtrot release (copy the harness into the phive-rules
    modules, see its Javadoc). Report which XSLTs are no longer faster on Saxon, so that phive-rules can switch them to
    phoxtrot.
+
+### S63 - The pattern `/` and rules that name no element or attribute (from S62)
+
+Status: done (2026-12-05, `cd05fc2`, `de23ffa`, `4a94bf7`). The ISO Schematron skeleton applies every pattern mode to
+the document node, and the built-in rules and the `@*|node()` rule of each mode walk the whole tree. Every node was
+tested against the pattern `/` with a general path search, and against all rules of the mode that name no element or
+attribute. Fixes: `/` is matched by `PatternMatcher.DirectPath`; `Mode` keeps those rules also by the node kinds
+their patterns can match; less allocation per template invocation (`XsltState.forTemplateCall` kept, `_filterSlots`
+and `withCurrentRule` without allocation for an unchanged state). Workload `schematron`/`skeleton` (200 lines), median
+of 5 iterations, `compare.sh` 0.5.1 (`eccbae2`) against `2e9f4f3`: 2.09 to 1.56 ms (0.75; other order 1.36), 6.5 to
+3.5 MB per run.
+
+### S64 - Code list checks as one general comparison (from S62)
+
+Status: done (2026-12-05, `8ea2054`). `some $c in $list satisfies $c = @code` bound every code and evaluated `@code`
+per code; `XPathEvaluator.QuantifiedNode` evaluates it as one general comparison (`E op $c` as one comparison per
+item, so that errors come from the same pair). Workload `schematron`/`codelist` (lists of about 150 codes):
+1.49 to 1.01 ms (0.68; other order 1.42), 5.2 to 2.3 MB per run.
+
+### S65 - Rules for the children of a named parent (from S62)
+
+Status: done (2026-12-05, `4a94bf7`). Rules such as `/ubl:OrderResponse/cac:X/*` (the unknown element checks, 208 of
+them in the EHF order agreement) name no element, so every element was tested against all of them. `Mode` keeps them
+by the parent name (`XsltPattern.getParentNames`, `Mode.getParentRuleIndexes`). Workload `schematron`/`parent` (60
+rules `x{i}/*` and 60 rules `x{i}/@*` for parents the document does not contain, besides the real ones): 5.93 to
+0.53 ms (0.09; other order 10.6).
+
+### S66 - Rules with a descendant step (from S62)
+
+Status: done (2026-12-05, `4a94bf7`). Patterns such as `cac:X//*[cbc:Y]` (ISDOC) cannot be matched along the parents;
+every candidate allocated a `PathSearch`. The predicates of the last step are now tested first
+(`PatternMatcher.LastStepPredicates`). Workload `schematron`/`descendant` (60 rules `x{i}//*[@y]` for names the
+document does not contain, besides the real ones): 7.80 to 3.15 ms (0.40; other order 2.33), 44 to 23 MB per run.
+
+## Suggestions from the S62 follow-up (2026-12-05)
+
+### S67 - Benchmarks beyond the warm single-thread workloads
+
+Status: proposed (2026-12-05). Every workload of `phoxtrot-xslt-benchmark` measures a warm JVM, one thread, documents
+of up to 100,000 lines and the engine API with XDM input. The phive-rules benchmark (S62) showed that the cases that
+decide in practice are elsewhere: the first calls after start-up, the DOM conversion of a JAXP host, many threads. The
+first of the seven proposed benchmarks, generated workloads for the S62 findings, is the group `schematron` (S62 task
+7). The other six, in the proposed order:
+
+1. **I/O paths** (new group `io`). The same transformation (the `schematron` stylesheet `skeleton`, and `identity`)
+   with every input and output a host can choose: bytes to `OutputStream`, `IXdmNode` to `principalSerialized ()`,
+   JAXP `StreamSource`/`StreamResult`, `DOMSource`/`DOMResult`, `SAXResult`; plus `DomToXdm.convert` and `XdmToDom`
+   alone. Check: all paths give the same serialised result. On EN 16931 CII the DOM conversion was about 11 % of a
+   run (S62), so this is the closest to what ph-schematron and phive pay.
+2. **Cold start** (new group `cold`, JMH `Mode.SingleShotTime`, no warm-up, 20 forks): compile plus the first run,
+   and the first 10 and 100 runs (`batchSize`), for `identity`, the `schematron` cases and a compiled XPath. The S62
+   gap table showed that about half of the original gaps came from the warm-up; phive validates many document types
+   once each. Run it with and without the JDK 25 AOT cache of the Docker image (item 6).
+3. **Concurrent throughput** (extend the group `small`, `Mode.Throughput`): 1, 2, 4, 8 and 16 threads (`-t`), the
+   three `EThreading` modes, a tiny transformation (`identity` with 3 lines) and a medium one (`schematron`
+   `skeleton` with 50 lines). Report per thread count; the result depends on the core count (the development machine
+   has 4 performance and 6 efficiency cores), so a report names the machine.
+4. **Large documents** (new sizes, `-Xmx8g`, `Mode.SingleShotTime` with 3 forks): 1 and 5 million lines (10 and 50
+   million elements) for `parse`, `xpath`/`rules`, `xslt`/`identity` and `schematron`/`skeleton`, with
+   `gc.alloc.rate.norm`. Check that time and allocation per line stay constant across sizes; a growing ratio is a
+   superlinear path (as `xsl:number` was).
+5. **Memory and compile time of compiled stylesheets** (in `phoxtrot-xdm-memory-benchmark`, JOL): the retained heap
+   of an `XsltExecutable` and its compile time for generated Schematron stylesheets of 100, 1,000 and 5,000 rules
+   (the shape of the `schematron` group), and of a `CompiledXPath`. phive keeps several hundred compiled XSLTs in
+   memory; nothing measures their size today.
+6. **JDK 25** as an option of `compare.sh` (e.g. `BENCH_JAVA_VERSION=25`, default 21) and a full run of all groups on
+   JDK 21 and 25 with the same commit. Only for benchmarks: the gates stay on JDK 21.
+
+Per item: the workload with its check against a value computed in Java, the case IDs in
+`EWorkloadGroup.getAllCaseIDs` and the `@Param` lists, a README row in `phoxtrot-xslt-benchmark`, a first report in
+`docs/benchmarks/`. Findings become their own items.
+
+### S68 - Explain: show how phoxtrot compiled an expression or a stylesheet
+
+Status: proposed (2026-12-05), after the 0.5.2 release. Saxon's `-explain` prints the expression tree after
+optimisation. phoxtrot makes most of its decisions when it compiles (the node classes of `XPathEvaluator`, the rule
+index of `Mode`, `PatternMatcher.DirectPath`, `FunctionPurity`), but they are invisible: whether a rule uses the index,
+whether a pattern has a direct matcher, whether a quantifier runs as one comparison, whether a function is pure. The
+guidelines (`docs/PERFORMANCE-GUIDELINES.md`) tell a stylesheet author what to write; explain would show whether it
+worked.
+
+Requirement: no cost at run time. Explain reads what compilation already stored and adds nothing to the evaluation
+paths:
+
+- No new field on a run-time path and no flag tested during a run. Every explain method is a separate virtual method
+  (`AbstractCompiledExpr.explain (ExplainBuilder)`, `CompiledXsltPattern`, `Mode`, the instruction classes), never
+  called by evaluation, so it changes neither the inlining of `evaluate` nor the size of the objects.
+- A decision that is made at run time and not stored (the resolution of a function call site, the memo plan of a
+  call, the position range of a predicate) is computed again by the explain method from the static context and the
+  compiled node, without writing to the caches of the run. Where that is not possible, explain says "decided at run
+  time" instead of adding a field to record it.
+- No explain data is kept per compilation. The source text of each XPath expression is already kept
+  (`CompiledXPath.getSource`, the XSLT `XPathExpr`); the AST is printed back by a new `ExprPrinter` (there is none
+  today), used only by explain.
+- Gate: `compare.sh` over all groups before and after shows no difference beyond noise, and the retained heap of a
+  compiled stylesheet (S67 item 5) is unchanged.
+
+Content:
+
+1. **XPath** (`CompiledXPath.explain ()`): the compiled node tree, one line per node with its kind and its decisions:
+   early exit, depth-first existence, the name of the name index check, focus-independent and candidate predicates,
+   position ranges, the quantified comparison, `CallMemo` eligibility, a run-independent call, literal sequences
+   built once, slot or name lookup of each variable.
+2. **Patterns**: per union path the matcher (direct path, search, the last-step pre-test), the final names, the parent
+   names and the node kinds.
+3. **Modes**: the rules in precedence order with priority, import precedence and the index bucket they are in (by
+   name, by parent, by node kind, unindexed), so that a rule that is tested against every node is visible.
+4. **Stylesheet**: per function its purity and run independence, per variable whether it is invariant, constant or
+   run-independent, per key whether its index is built from the name index, whether the principal result can be
+   written while it is built, and the streamability verdicts when the claim is on.
+5. **Output**: a model of nodes with name, attributes and children (`ExplainNode`), written as indented text or as
+   XML. Public API `CompiledXPath.explain ()` and `XsltExecutable.explain ()`; CLI `xpath explain` and
+   `xslt explain`. New public types, so the version after 0.5.2 becomes 0.6.0.
+6. **Tests**: expected explain output for small stylesheets covering each decision, and a property test that a
+   stylesheet run after `explain ()` gives the same result as one without (explain must not change state that a run
+   reads).
+
+Out of scope for the first version: run-time counters (rule hits, memo hits and misses). They would need counting on
+the hot paths and belong behind the trace listener (`IXsltTraceListener`), which already costs nothing when it is
+null.

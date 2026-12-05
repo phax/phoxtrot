@@ -54,7 +54,9 @@ public enum EWorkloadGroup implements IHasID <String>
   /** A recursive function over a parameter list: {@link RecursionWorkload}. */
   RECURSION ("recursion"),
   /** Single test expressions per element: {@link ExpressionWorkload}. */
-  EXPRESSION ("expr");
+  EXPRESSION ("expr"),
+  /** Stylesheets of the shape of the ISO Schematron skeleton: {@link SchematronWorkload}. */
+  SCHEMATRON ("schematron");
 
   /** The case of the XPath group that runs the rule set. */
   public static final String XPATH_RULES = "rules";
@@ -126,6 +128,9 @@ public enum EWorkloadGroup implements IHasID <String>
       case EXPRESSION:
         ret.addAll (ExpressionWorkload.getAllCaseIDs ());
         break;
+      case SCHEMATRON:
+        ret.addAll (SchematronWorkload.getAllCaseIDs ());
+        break;
     }
     return ret;
   }
@@ -171,6 +176,8 @@ public enum EWorkloadGroup implements IHasID <String>
         return new RecursionWorkload (sCase, nSize);
       case EXPRESSION:
         return new ExpressionWorkload (sCase, nSize);
+      case SCHEMATRON:
+        return new SchematronWorkload (sCase, nSize);
     }
     throw new IllegalArgumentException ("Unknown case '" + sCase + "' of group '" + m_sID + "'");
   }

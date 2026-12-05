@@ -295,6 +295,12 @@ release of the tag `phoxtrot-parent-pom-<version>`. A local build is never used,
 Pushing needs a `docker login` first. The image contains an AOT cache of JDK 25 (classes loaded and linked ahead of time), created when the image is built
 by a training run (an XSLT transformation of `examples/basic` of the release) - every run starts considerably faster.
 
+## Performance
+
+[docs/PERFORMANCE-GUIDELINES.md](docs/PERFORMANCE-GUIDELINES.md) describes how to use the API and how to write XPath
+expressions, match patterns and stylesheets that phoxtrot compiles and runs efficiently, and which patterns defeat
+its optimisations. The JMH workloads are in `phoxtrot-xslt-benchmark`, the reports in `docs/benchmarks/`.
+
 ## Implementation-dependent values
 
 * `fn:generate-id` returns `d`, the number of the node's tree in the run, `n` and the number of the node in that tree,
@@ -319,6 +325,9 @@ v0.5.2 - work in progress
 * A path pattern with a descendant step (`a//*[b]`) tests the predicates of its last step before it searches the ancestors, without allocating a search for a node they reject
 * Less allocation per template invocation: the start state of the templates an `xsl:apply-templates` invokes is kept, a rule that invokes itself keeps its state, and the context of a built-in rule is created in one step (Svefaktura of phive-rules allocates a third less)
 * `XdmToDom` creates the map of namespace declarations of an element only when the element declares one
+* New benchmark workload `schematron` (`phoxtrot-xslt-benchmark`) with stylesheets of the shape of the ISO Schematron skeleton: rules on exact names, code list checks, rules for the children of a named parent and rules with a descendant step. Against 0.5.1 they run 1.4 to 11 times faster
+* New document `docs/PERFORMANCE-GUIDELINES.md`: how to use the API and how to write XPath expressions, match patterns and stylesheets that phoxtrot runs efficiently
+* Fixed the result check of the benchmark case `compile`/`xslt` (13 stylesheets since `muenchian`); the benchmark POMs use the current snapshot version
 
 v0.5.1 - 2026-12-02
 * The Docker image contains an AOT cache of JDK 25, created by a training run when the image is built, so that every run starts considerably faster

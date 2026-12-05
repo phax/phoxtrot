@@ -198,6 +198,8 @@ for the architecture). Roadmap: `docs/PLAN.md`.
 - All harnesses: `not` passes only if its child was evaluated and is false (an error result, an expression that does
   not evaluate or a skipped child fail it); an accepted-failures file accepts only backticked names in a heading line or
   on a line that is nothing but a list of backticked names, never a name in prose.
+- `docs/PERFORMANCE-GUIDELINES.md` (linked from README "Performance") tells users which shapes the fast paths cover;
+  a change that adds, widens or removes a fast path updates it in the same change.
 - Keep `README.md` in sync like a wiki page: status figures, the module table and the setup sections are updated in the
   same change that makes them wrong.
 - Schema documents are never read from the network. `IXdmSchemaProvider.compile (sources, bReadReferencedFiles)`

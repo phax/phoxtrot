@@ -1,0 +1,117 @@
+# Writing XPath and XSLT that phoxtrot runs fast
+
+These guidelines describe what lets phoxtrot compile and run XPath 3.1 and XSLT 3.0 efficiently, and which patterns
+defeat its optimisations. Each rule names the engine mechanism behind it, so that it can be checked against the code.
+All of them are optimisations of a correct result: a stylesheet that ignores them gives the same output, only slower.
+
+The rules come from profiling real rule sets (Schematron XSLTs of phive-rules, SchXslt and SchXslt2, ph-schematron)
+and from the workloads of `phoxtrot-xslt-benchmark`. They describe phoxtrot as of version 0.5.2; other processors
+optimise differently.
+
+## API usage
+
+| Do | Why |
+| -- | --- |
+| Compile once, run many times: keep the `XsltExecutable` (JAXP: `Templates`) or the `CompiledXPath` and share it between threads | Compiled artefacts are immutable and thread-safe. Values that are the same for every run (results of pure functions with atomic arguments, invariant variables that reference no global variable or parameter) are kept by the compiled stylesheet across runs |
+| For many small transformations, use `EThreading.THREAD_POOL` (`XsltTransformRequest.setThreading`, `XsltCompileOptions.setThreading`, JAXP `PhoxtrotTransformerFactory.ATTR_THREADING`), or `CALLING_THREAD` if the calling thread has a large enough stack | The default `NEW_THREAD` starts a thread with a 2 GB stack per call, which costs as much as a tiny transformation (benchmark group `small`) |
+| Give the engine bytes or an `IXdmNode` (`XdmParser`), not a W3C DOM | A DOM source is converted to XDM first (`DomToXdm`), and a DOM result is converted back (`XdmToDom`). On the EN 16931 CII rules this conversion was about 11 % of the run |
+| Write the result to an `OutputStream`, a `Writer` or a `SAXResult` when nobody needs the tree | `XsltExecutable.transform (request, OutputStream\|Writer)` and the SAX path write the result while it is built, where the stylesheet allows it (no `xsl:result-document`, not schema-aware, an explicit output method) |
+| Leave node locations, tracing and streaming off unless they are needed | Every reader parses without line and column numbers by default (`XdmParser.setRecordLocations`); a trace listener and the streaming claim are off by default and add work on the hot paths when switched on |
+| Bind only the variables an expression uses (`CompiledXPath.getFreeVariables ()`) | Unused bindings are wasted work per evaluation |
+
+## Template rules and match patterns
+
+phoxtrot finds the rule for a node through an index (`Mode.sortRules`, modes with at least 2 rules): by the exact
+element or attribute name the pattern ends in, by the exact name of the parent (`a/b/*`, `a/@*`), and for every other
+rule by the node kinds it can match. A pattern that fits none of these is tested against every node of a matching
+kind.
+
+Do:
+
+- **End patterns in an exact name**: `cbc:ID`, `cac:Party/cbc:Name`, `@currencyID`. These rules are only tested
+  against nodes of that name.
+- **For wildcards, name the parent**: `cac:TaxTotal/*` or `cac:Party/@*` is only tested against the children or
+  attributes of `cac:TaxTotal` or `cac:Party`. A bare `*`, `node()` or `@*` rule is tested against every node of that
+  kind.
+- **Use child and attribute steps** (`/ubl:Invoice/cac:AccountingSupplierParty/cac:Party`). They are matched bottom
+  up with one candidate per step (`PatternMatcher.DirectPath`), including the pattern `/`.
+- **Keep predicates in patterns positional-free and focus-free**: `cac:TaxSubtotal[cbc:Percent = 0]` is fine; the
+  predicates of the last step are tested before anything else.
+
+Avoid:
+
+- **`//` and other descendant steps in patterns where a child path is known**: `cac:InvoiceLine//cbc:Amount` needs a
+  search over the ancestors (`PathSearch`) for every candidate; `cac:InvoiceLine/cac:Price/cbc:Amount` does not. If
+  `//` is needed, a predicate on the last step (`cac:InvoiceLine//*[cbc:Amount]`) at least rejects most candidates
+  before the search.
+- **Positional predicates in patterns** (`cac:InvoiceLine[1]`, `*[last()]`, `[position() = 2]`): they need the
+  sibling list and hand the path back to the search.
+- **Many rules without a final name or a named parent** in one mode: each of them is tested against every node of
+  the kinds it can match.
+- **`xsl:apply-templates` over the whole tree once per rule group** when one walk would do (the ISO Schematron
+  skeleton walks the tree once per pattern). Fewer Schematron patterns with more rules each are cheaper than many
+  patterns with one rule.
+
+## XPath expressions
+
+Do:
+
+- **Ask for existence, not for counts**: `exists(cac:TaxTotal)`, `empty(...)`, `boolean(...)`, `not(...)`, and
+  predicates stop at the first item; `count(...) > 0` evaluates the whole sequence.
+- **Use name tests and child or attribute steps**: a path whose last child or descendant step names an element that
+  does not occur in the document is empty without evaluation (the document's name index); `//cbc:ID` and named
+  `preceding::`/`following::` steps use the name index too.
+- **Use keys for repeated lookups**: `key('k', $v)` builds the index once per transformation (from the name index if
+  the `match` ends in exact names) and returns the nodes of a value without copying.
+- **Write code list checks as `some $c in $list satisfies $c = @code`** (or simply `@code = $list`): with one binding
+  without `as`, a general comparison and an operand that does not reference the variable, phoxtrot evaluates it as
+  one comparison instead of a loop over the list.
+- **Keep code lists and other constants in global variables or in variables with a literal `select`**: a variable
+  bound to a literal is the same object on every binding, and invariant local variables are computed once per run.
+- **Keep repeated sub-expressions in a variable outside the loop**, or rely on the memo of loop-invariant calls and
+  filters: `count($all[@name])` inside an `xsl:for-each` is computed once while `$all` keeps its binding. The memo
+  gives up on an expression that misses several times in a row.
+- **Use plain search strings with `fn:matches`, `fn:replace` and `fn:tokenize`** where a regular expression is not
+  needed (no metacharacters, or the flag `q`): they are answered by a string search.
+- **Compare a candidate with a value of the same type**: `[@name = $s]`, `[local-name() = 'ID']` and
+  `[string(@a) = current()/@b]` with string or untyped values are compared as strings without the generic comparison
+  machinery; `[@a]` and `[a]` look at the attributes or children directly.
+- **Use `position()` comparisons with a focus-independent operand** (`[position() > 1]`, `[position() = 2 to 5]`):
+  the matching range of positions is computed once.
+
+Avoid:
+
+- **`//` at the start of expressions that run per node** (`//cac:TaxTotal` inside a rule that fires for every line):
+  it is a search from the document root on every evaluation. Navigate relative to the context, or bind the result once
+  in a global variable or a key.
+- **`preceding::*` and `following::*` without a name**: they walk the axis node by node, which visits most of the document. With an exact
+  name, `preceding::` and `following::` use the name index.
+- **`count(preceding-sibling::x) + 1` for positions**: use `position()` where the context allows it, or `xsl:number`,
+  which counts from the document's name index for patterns of exact names (`level="any"`, and `single`/`multiple`
+  for parents with many children).
+- **Values typed differently from the comparison**: a candidate predicate that compares a number with a string, or a
+  typed node, falls back to the generic comparison.
+
+## Stylesheets
+
+- **Declare `version="2.0"` or `"3.0"`**: an element with an effective version below 2.0 runs with XPath 1.0
+  compatibility mode under the backwards compatibility claim, which disables some fast paths (quantified comparisons,
+  position ranges with `to`) and converts values according to the XPath 1.0 rules.
+- **Write functions without side effects and with literal or atomic arguments**: a stylesheet function whose body has
+  only `xsl:sequence`, `xsl:variable` with `select`, `xsl:choose`/`xsl:if` and calls of listed built-ins or other such
+  functions is pure (`FunctionPurity`): its calls are kept by their arguments for the run, and across runs if it reads
+  no global variable or parameter and gets only atomic arguments.
+- **Declare exact `as` types** on parameters and variables: a node sequence that passed a kind test once carries the
+  item type, so a recursion over `$params[position() > 1]` checks its parameter once.
+- **Sort a sequence with `xsl:for-each` + `xsl:sort` + `<xsl:sequence select="."/>`** and nothing else in the body:
+  this shape is recognised and appends the sorted items at once.
+- **Keep `xsl:result-document` out of stylesheets whose principal result should be streamed**: its presence switches
+  off writing the result while it is built.
+
+## Measuring
+
+`phoxtrot-xslt-benchmark` (JMH) has workloads for most of these rules, e.g. the groups `schematron` (rule index,
+pattern shapes, code lists), `filter` (candidate predicates), `recursion` (position predicates), `expr` (function
+calls, the preceding axis) and `small` (threading modes). To find what dominates a real stylesheet, profile it with
+Java Flight Recorder as described in the benchmark's README; template rules, functions and instructions show up as
+`Engine._invokeRule`, `UserFunction._invoke` and the nested node classes of `XPathEvaluator`.
