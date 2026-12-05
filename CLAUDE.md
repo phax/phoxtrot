@@ -96,7 +96,10 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   just opened, before opening one inside.
 - A union of predicate-free single `attribute::`/`child::` steps (`*|comment()`, `@*|node()`) carries its node tests in
   `IExpr.SetExpr.stepUnion ()` (derived by the 3-argument constructor) and is evaluated by
-  `XPathEvaluator._evalStepUnion` in one pass per axis; any other set expression evaluates its operands.
+  `XPathEvaluator._evalStepUnion` in one pass per axis (tests that depend on the node kind alone, `*`, `node()`,
+  `text()`, `comment()`, `processing-instruction()` without a target, are decided by one kind check per node,
+  `SetNode` kind masks); any other set expression evaluates its operands. `NodeTestMatcher.getKind` gives the kind of
+  elements, text and attribute nodes by type checks (megamorphic `getKind ()` otherwise); use it in hot loops.
 - Threads: `compile` and `transform` run on the thread `EThreading` selects (`XsltCompileOptions.setThreading`,
   `XsltTransformRequest.setThreading`; JAXP: factory attribute `ATTR_THREADING`, `PhoxtrotTransformer.setThreading`),
   through `LargeStackRunner` (both in `phoxtrot-xpath`, package `com.helger.phoxtrot.xpath`, so plain XPath callers
@@ -585,8 +588,9 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   `_canAxisSelect`; `/` gives the document node; an item that is no node gets all of them), except for nodes the rules
   whose patterns name the parent of their nodes (`XsltPattern.getParentNames`: every path ends in a child or attribute
   step after a child step with an exact name, `a/b/*`), which are kept by that name (`Mode.getParentRuleIndexes`).
-  `Engine._findRule` merges the three disjoint lists (named, parent, other rules)
-  in rule order, so precedence, priority, xsl:next-match, xsl:apply-imports and the multiple-match check (which still
+  The named rules of an element or attribute name and the other rules of its node kind are merged into one list per
+  name when the index is built (`Mode.getCandidateRuleIndexes`); `Engine._findRule` merges it with the parent rules
+  (disjoint) in rule order, so precedence, priority, xsl:next-match, xsl:apply-imports and the multiple-match check (which still
   scans the following rules of the full list) are unchanged. A rule added to a mode after `sortRules` would not be in
   the index; rules are only added at compile time.
 - `xsl:for-each` whose body is only `<xsl:sequence select="."/>` (`ControlInstructions.ContextItemSequenceBody`, the

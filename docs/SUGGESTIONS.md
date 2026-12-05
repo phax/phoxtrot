@@ -2727,6 +2727,36 @@ allocation is the steady signal: `xpath`/`rules` and `rules-absolute` (1,000 and
 `samepath` 0.77) but the runs of this machine differed by up to 50 % in workloads the change does not touch (`regex`,
 `descendant`), so single figures are not reliable. Gates on `f31bf10`: QT3 0 fails, XSLT30 the 7 known fails by name, xsd native 5 / 4.
 
+Step 5 done (`077893a`): `compare.sh 8dddf28 077893a -f 2` in both orders, `samepath` 0.94 and 0.94, `codelist`
+0.94 and 0.93, the other cases within the noise. Step 6 done (`fd0ba2e`), as a mask of node kinds per step union
+instead of specialised axis loops (child name steps already take `collectNamedChildren`; the profile showed the
+step union of the skeleton's `@*|*|comment()|processing-instruction()`, which tested every whitespace text node
+against three node tests): `compare.sh 077893a fd0ba2e -f 2` in both orders, `skeleton` 0.85 and 0.88, `parent` 0.84
+and 0.88, `codelist` 0.89 and 0.94, `descendant` 0.97, `samepath` within the noise. Step 4 not done: after the other
+steps the structural test of the direct paths is a few percent of `samepath` (`DirectPath.match` lines of the steps
+about 7 % self time with the predicates), less in real rule sets, and sharing it would change the rule search for
+every rule. The profiles of `skeleton` and `samepath` are now flat (the instruction loop of `SequenceConstructor`,
+step counting, context creation); what is left needs a design of its own (step 7). Gates on `fd0ba2e`: QT3 0 fails, XSLT30 the 7 known fails by name, xsd native 5 / 4.
+
+Step 7, measured against Saxon (2026-12-05). Standalone JAXP harness (S62; 2 s rounds, `DOMResult` as
+ph-schematron), mean of three rounds per processor, Saxon 13.1 / phoxtrot 0.6.0 / `fd0ba2e` in ms:
+
+| XSLT | File input | DOM input (parsed once, as phive passes it) |
+| ---- | ---------: | ------------------------------------------: |
+| Peppol ViDA TDD 1.1 (26 files) | 2.87 / 4.41 / 4.30 | 2.45 / 3.47 / 3.39 |
+| PINT MY self-billing 1.3.1 (13 files) | 2.55 / 3.15 / 3.12 | 2.82 / 2.48 / 2.45 |
+| PINT JP NTR 1.1.1 | 5.20 / 2.89 / 2.84 | 7.50 / 2.39 / 2.32 |
+| Peppol SG Billing 2026.6 | 4.12 / 4.56 / 4.59 | 12.18 / 3.86 / 3.80 |
+| FACTUR-X 2.5.2 MINIMUM | 0.84 / 0.016 / 0.016 | 0.77 / 0.016 / 0.016 |
+
+Through the phive harness (2 forks, 10 s warm-up, phoxtrot 0.6.0), the 15 XSLTs that the 0.5.2 benchmark had more
+than 10 % faster on Saxon: Saxon is still more than 10 % faster only on EHF T17 2018-11 (0.09 against 0.105 ms),
+Peppol AE TDD 1.0.4 (0.55 / 0.67) and SG Billing 2026.6 (2.90 / 3.24); PINT JP NTR (5.91 / 3.14), EN 16931 CII 1.1.0
+(7.58 / 6.78), SI G-account 1.0.3 (0.73 / 0.38) and seven more are faster on phoxtrot, PINT MY 1.3.1 and ISDOC 6.0.2
+within 7 %. The single-run figures of the whole benchmark (S62 task 8) were not reliable for these; phive-rules keeps
+those 12 on phoxtrot. Of the XSLTs measured, only ViDA keeps a clear gap (1.38 to 1.50); what is left in its profile
+is the general cost of the instruction loop, the context creation and the result conversion.
+
 New step 4a, before 4: **general comparisons of a string with a string literal.** A general comparison `=`/`!=`
 of a static call of a built-in that returns `xs:string` (`normalize-space`, `string`, `upper-case`, `lower-case`,
 `concat`, `substring`, ...; resolved to the default implementation) or of an attribute or child of untyped value

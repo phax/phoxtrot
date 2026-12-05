@@ -335,6 +335,9 @@ v0.6.1 - work in progress
   (early exit) with one focus context per step
 * A general comparison `=`/`!=` with string literals (`normalize-space(@code) = 'S'`, `@type = ('A', 'B')`) compares
   strings directly when the other operand gives strings, untyped atomic values or untyped nodes (codepoint collation)
+* The template rule search takes one candidate list per element or attribute name, merged when the rule index is
+  built, and a step union whose tests depend on the node kind alone (`@*|*|comment()|processing-instruction()`, the
+  walk of every Schematron pattern) decides each node by one kind check
 * Benchmark case `schematron`/`samepath`: rules with the same steps and different predicates
 
 v0.6.0 - 2026-12-05
