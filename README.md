@@ -317,7 +317,7 @@ basis of this project. See [NOTICE](NOTICE).
 
 # News and noteworthy
 
-v0.5.2 - work in progress
+v0.5.2 - 2026-12-05
 * The pattern `/` is decided without the general path search (a parentless document node). Every node that the built-in rules of a mode with a `match="/"` template walk is tested against it, as in every Schematron XSLT (`<xsl:apply-templates/>` per pattern); FACTUR-X 2.1 EXTENDED of phive-rules runs about 12 % faster
 * A template rule whose pattern cannot match a node of a kind (`text()`, `/`, `@*`) is no longer tested for such nodes: the rules of a mode that name no element or attribute are also kept by node kind. The walk of the built-in rules (an element tested against `text()` and `/`) gets cheaper; FACTUR-X 2.1 EXTENDED of phive-rules runs another 10 to 20 % faster, Svefaktura and the EHF order agreement about 10 %
 * `some $code in $codes satisfies $code = @unitCode` (the code list checks of Schematron) is evaluated as one general comparison, with `@unitCode` evaluated once instead of once per code; Peppol Logistics T120 of phive-rules runs about 30 % faster
