@@ -2712,7 +2712,8 @@ null.
 
 ### S69 - Faster rule matching and path evaluation
 
-Status: in progress (2026-12-05). Benchmark case `schematron`/`samepath` added (`a8844bb`). Steps 1 to 3 done
+Status: done (2026-12-06): steps 1 to 3, 4a, 5 and 6 implemented, step 4 dropped, step 7 measured (see below); the
+next larger option is S70. Benchmark case `schematron`/`samepath` added (`a8844bb`). Steps 1 to 3 done
 (`c89af1a`): `compare.sh a8844bb c89af1a` with 3 forks in both orders, `samepath` 1.10 to 1.00 ms and 0.99 to 0.98 ms
 (0.91 and 1.00), `skeleton` 2.08 to 1.61 ms and 1.66 to 1.60 ms, 4 to 6 % less allocation for both; single forks
 differed by up to 20 % between the orders, so the gain is small and close to the noise. Gates on `c89af1a`: QT3 0 fails, XSLT30 the 7 known fails by name, xsd native 5 / 4. A JFR profile of
@@ -2820,3 +2821,25 @@ it.
 Workloads: the `schematron` group already has `skeleton`, `codelist`, `parent` and `descendant`. Steps 1 to 5 need a
 new case `samepath` (many rules with the same steps and different predicates, a document where most nodes reach the
 catch-all rule); step 6 is covered by the `xpath` and `expr` groups.
+
+### S70 - Integer name codes for name tests
+
+Status: proposed (2026-12-06). After S69, the profile of Peppol ViDA TDD 1.1 (the only measured phive-rules XSLT that
+is still clearly faster on Saxon, 1.38 with DOM input) has `XdmQName.equals` at 14 % of the samples, nearly all from
+name tests: the ancestor steps of direct pattern paths (`PatternMatcher.DirectPath.match`, the many rules per element
+name with different parent paths of a Schematron rule set), axis steps with a name test and the rule index lookup.
+Equal names are decided by identity (interned strings), but most tests compare different names, which reads the hash
+codes of both local names (`XdmQName.equals`, line of the hash comparison). Saxon compares integer name codes.
+
+Proposal: give every interned name an integer code from one global, thread-safe name pool, and compare codes where
+both names carry one. `XdmQName` is a public record (`phoxtrot-xdm`), so a code cannot be an extra component without
+an API change; options, to be measured first:
+
+1. Turn `XdmQName` into a final class with the same constructors, accessors (`namespaceUri ()`, `localName ()`,
+   `prefix ()`), `equals`/`hashCode` and a private code field set by `getInterned ()` (source compatible except for
+   record patterns, which are unlikely in user code; check the dependants ph-schematron, ph-sch2java, XMLPerm).
+2. Keep the record and let `NodeTest` and the tree builders hold the code next to the name (the node classes would
+   need a field: memory per node, measure with `phoxtrot-xdm-memory-benchmark`).
+
+Workload: a `schematron` case with many rules per element name and different parent paths (the ViDA shape); check
+the gain on ViDA with the standalone harness and DOM input.
