@@ -2441,7 +2441,8 @@ and then 5 rounds over all files, and kept the median round.
 
 ### S62 - Rule sets that run faster on Saxon
 
-Status: in progress (2026-12-05). Task 1: the 11 XSLTs of the table below measured standalone through phive's
+Status: done (2026-12-05). The remaining gaps have no dominant expression; the general speed-up of rule matching
+and path evaluation continues in S69. Task 1: the 11 XSLTs of the table below measured standalone through phive's
 executor (one JVM per processor, 3 forks, 10 s warm-up, median of 10 rounds). About half of the gaps came from the
 warm-up of the original run (5 rounds right after compiling): PINT, AUNZ, ZATCA, EN 16931 CII and XRechnung show no
 gap; Svefaktura (2.6), Peppol Logistics T120 (1.7) and EHF order agreement (1.6) keep theirs, FACTUR-X 6 to 18 %.
@@ -2706,3 +2707,63 @@ Content:
 Out of scope for the first version: run-time counters (rule hits, memo hits and misses). They would need counting on
 the hot paths and belong behind the trace listener (`IXsltTraceListener`), which already costs nothing when it is
 null.
+
+## Suggestions from the close of S62 (2026-12-05)
+
+### S69 - Faster rule matching and path evaluation
+
+Status: proposed (2026-12-05). After S62 to S66, the Schematron XSLTs that still run faster on Saxon (PINT MY 1.3.1
+self-billing 1.2, Peppol ViDA TDD 1.1 1.42) have no dominant expression: the profiles spread the time over finding the
+template rule (`Engine._findRule`, `CompiledXsltPattern._matchesUnionPaths`, `PatternMatcher.DirectPath.match`, about
+15 to 25 % of the samples), axis steps (`XPathEvaluator._collectAxisCandidates`, `AxisNavigator.collect`,
+`_evalStepUnion` for `@*|node()`) and the name tests below both (`NodeTestMatcher.matches`, the hottest self frame).
+The ISO Schematron skeleton walks every node of the document once per pattern mode (`@*|node()` rule), so every node
+goes through `_findRule` several times per run, and most of the rules a node meets test the same structure again.
+
+The proposals below are ordered by expected gain per effort. Each is a separate step, as in S62 task 7: a generated
+workload in the `schematron` group (or a new case there) with its check against a value computed in Java, the change,
+`compare.sh` in both orders, and the gates (QT3, XSLT30 and `-Dxslt30.writeTo=true` fail lists unchanged by name).
+Every new fast path gets its line in the explanation (S68) and a differential property against a form that defeats
+it.
+
+1. **Do not test the last step twice.** `_matchesUnionPaths` rejects a node with `_canLastStepSelect` and then
+   `DirectPath.match` tests the same last step (kind and node test) again with `_canAxisSelect`. Start the direct
+   match at the parent when the pre-test passed. Small, safe, every match.
+2. **Node kind by type check in the pattern matcher.** `_canAxisSelect` calls `getKind ()` on every node of every
+   step (an interface method over all node classes, megamorphic), as `NodeTestMatcher.matches` did before `35496b1`.
+   Decide the axis condition and the kind with type checks on the engine's own node classes, falling back to
+   `getKind ()` for other `IXdmNode` implementations. The same for `AxisNavigator` and the step union.
+3. **Predicates of a direct path by their effective boolean value.** `DirectPath.match` evaluates every predicate to a
+   sequence (to see whether it is a number) and allocates a focus context per predicate and node
+   (`withFocus (aCur, 1, 1)`). A predicate that `ExprWalker.isFocusFreeBoolean` accepts can never be a number:
+   evaluate it with `evaluateEffectiveBooleanValue` (early exit, no sequence), as `LastStepPredicates` already does,
+   and create the focus context once per step. Schematron rule contexts such as
+   `cac:TaxCategory[normalize-space(cbc:ID) = 'SA'][cac:TaxScheme/...]` are this shape.
+4. **Share the structural test of rules with the same path.** Schematron rule sets often have many rules for one
+   element with the same steps and different predicates (PINT MY: 7 rules
+   `/*/cac:TaxTotal/cac:TaxSubtotal/cac:TaxCategory[...]`, ViDA: up to 13 rules for `cbc:ID` under different parents).
+   Each walks the same ancestors again. At `Mode.sortRules`, group the direct paths of a mode by their steps without
+   predicates (axis and node test per step); in `_findRule` decide the structure once per node and group, and test only
+   the predicates per rule. The result of the structure may only be kept within one `_findRule` call (no run cache:
+   it depends on nothing but the node and the steps, so it is not wrong to keep it longer, but a per-node map would
+   cost more than it saves).
+5. **One candidate list per name.** `_findRule` looks up three lists per node (`getNamedRuleIndexes`,
+   `getUnnamedRuleIndexes`, `getParentRuleIndexes`, each a hash lookup by `XdmQName`) and merges them per call. Build
+   the merged list per element or attribute name at `sortRules` (named rules plus the rules by node kind; the rules by
+   parent name stay a separate small list, as they depend on the parent), and look it up by the identity of the name
+   (`XdmQName` instances are shared per document) with an equality lookup as fallback. A name with only the catch-all
+   rules then gets a constant list.
+6. **Axis steps without the lambda.** `_collectAxisCandidates` passes the node test as a lambda
+   (`x -> NodeTestMatcher.matches (aTest, x, ePrincipal)`) to `AxisNavigator.collect`, which calls it per node through
+   a megamorphic `Predicate`. Specialise the common axes (child, attribute, descendant) for a name test and for
+   `node()`/`*`: a loop over the children or attributes with the type check and an identity compare of the interned
+   local name.
+7. **Measure what is left against Saxon.** After 1 to 6, measure PINT MY and ViDA again with the standalone JAXP
+   harness (S62) and the whole phive-rules benchmark, and profile what remains before proposing more. Larger
+   options that need a design of their own: a decision tree per mode over the element name and the parent name
+   (compiled rule dispatch), and keeping the node kind in a field of `AbstractXdmNode` (memory per node, measure with
+   `phoxtrot-xdm-memory-benchmark` first).
+
+Workloads: the `schematron` group already has `skeleton`, `codelist`, `parent` and `descendant`. Steps 1 to 5 need a
+new case `samepath` (many rules with the same steps and different predicates, a document where most nodes reach the
+catch-all rule); step 6 is covered by the `xpath` and `expr` groups.
