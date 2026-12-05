@@ -264,6 +264,22 @@ public final class DynamicContext
   }
 
   /**
+   * Create a derived context whose context item and XSLT current item are both the given item, at
+   * position 1 of 1, as a pattern predicate is evaluated for a candidate. Equivalent to
+   * <code>withCurrentItem (aItem).withFocus (aItem, 1, 1)</code> with one context instead of two.
+   *
+   * @param aItem
+   *        The new context item and current item. May not be <code>null</code>.
+   * @return A derived context with that focus and current item. Variables, host state and run
+   *         state are kept.
+   */
+  @NonNull
+  public DynamicContext withFocusAndCurrentItem (@NonNull final IXdmItem aItem)
+  {
+    return new DynamicContext (m_aStatic, m_aRun, aItem, aItem, 1, 1, m_aHostState, m_aVars, m_aFrame);
+  }
+
+  /**
    * Create a derived context with one more variable binding.
    *
    * @param aName

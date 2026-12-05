@@ -304,7 +304,9 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   distinct nodes for distinct context nodes, so the walk needs no sort or deduplication; do not admit an axis that can
   give the same node twice (descendant, ancestor, following, ...), the walk would repeat work. Predicates of a step
   that `ExprWalker.isFocusFreeBoolean` accepts are tested on each node the walk visits, others on the whole step
-  result per context node. Any other shape falls
+  result per context node. A single step from the context item starts from that node without a sequence, and a
+  last attribute or child step without predicates is answered from the attributes or children without collecting
+  them (`_selectsFromNode`, as `_isExistencePredicateTrue` for `[@a]`/`[a]`). Any other shape falls
   back to the complete evaluation. `and`/`or` operands stay left to right. A path whose last child/descendant step
   names an element the document's index does not contain is empty without evaluating its prefix
   (`XPathEvaluator._isEmptyByNameIndex`, the name decided once per path in `PathNode`, also in the complete evaluation), but only for prefixes that cannot raise an
@@ -538,6 +540,11 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   (one candidate per step, no `PathSearch`); a
   predicate that returns a number hands the path back to the search. One without predicates evaluates nothing and
   gets the caller's context; the context with the candidate as current item is only created for a path that needs it.
+  A path with a descendant step tests the predicates of its last step first (`PatternMatcher.LastStepPredicates`,
+  child or attribute axis, no `position`/`last`/`function-lookup`), in one context with the candidate as focus and
+  current item (`DynamicContext.withFocusAndCurrentItem`) shared by the paths of the union; a predicate that
+  `ExprWalker.isFocusFreeBoolean` accepts by its effective boolean value (early exit), any other one by its value (a
+  number hands the path to the search).
 - Template rules: `Mode.sortRules` also builds a rule index (modes with at least `Mode.MIN_INDEXED_RULES` rules, 2
   by measurement): the rule positions by the final element/attribute names of their patterns (`getFinalNames`) and
   the positions of all other rules, these also by the node kinds their patterns can match (`XsltPattern.getNodeKinds`,

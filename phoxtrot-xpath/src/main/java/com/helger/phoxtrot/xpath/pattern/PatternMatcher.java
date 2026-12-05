@@ -747,32 +747,46 @@ final class PatternMatcher
   static final class LastStepPredicates
   {
     private final AbstractCompiledExpr [] m_aPredicates;
+    // Per predicate: true if it can only be a boolean or nodes (ExprWalker.isFocusFreeBoolean)
+    private final boolean [] m_aNeverNumeric;
 
     LastStepPredicates (@NonNull final List <IExpr> aPredicates, @Nullable final StaticContext aStaticCtx)
     {
       m_aPredicates = new AbstractCompiledExpr [aPredicates.size ()];
+      m_aNeverNumeric = new boolean [m_aPredicates.length];
       for (int i = 0; i < m_aPredicates.length; ++i)
+      {
         m_aPredicates[i] = compile (aPredicates.get (i), aStaticCtx);
+        m_aNeverNumeric[i] = ExprWalker.isFocusFreeBoolean (aPredicates.get (i));
+      }
     }
 
     /**
      * Test the predicates on a node with a parent, as the direct matcher does: with the node as context item at
      * position 1 of 1.
      *
-     * @param aNode
-     *        The candidate node, with a parent.
-     * @param aCtx
-     *        The context with the candidate as current item.
+     * @param aFocusCtx
+     *        The context with the candidate (a node with a parent) as context item at position 1 of 1 and as
+     *        current item ({@link DynamicContext#withFocusAndCurrentItem(IXdmItem)}).
      * @return {@link EDirectMatch#NO_MATCH} if a predicate is false (the path cannot match the node),
      *         {@link EDirectMatch#UNDECIDED} if one returned a single number, {@link EDirectMatch#MATCH} if all are
      *         true (the search decides).
      */
     @NonNull
-    EDirectMatch test (@NonNull final IXdmNode aNode, @NonNull final DynamicContext aCtx)
+    EDirectMatch test (@NonNull final DynamicContext aFocusCtx)
     {
-      for (final AbstractCompiledExpr aPred : m_aPredicates)
+      for (int i = 0; i < m_aPredicates.length; ++i)
       {
-        final XdmSequence aValue = XPathEvaluator.evaluate (aPred, aCtx.withFocus (aNode, 1, 1));
+        final AbstractCompiledExpr aPred = m_aPredicates[i];
+        if (m_aNeverNumeric[i])
+        {
+          // Optimisation: a predicate that cannot be a number ([b], [@x = '1']) is decided by its
+          // effective boolean value, which stops at the first node instead of building the sequence
+          if (!XPathEvaluator.evaluateEffectiveBooleanValue (aPred, aFocusCtx))
+            return EDirectMatch.NO_MATCH;
+          continue;
+        }
+        final XdmSequence aValue = XPathEvaluator.evaluate (aPred, aFocusCtx);
         if (_getNumericSingleton (aValue) != null)
           return EDirectMatch.UNDECIDED;
         if (!Atomizer.getEffectiveBooleanValue (aValue))

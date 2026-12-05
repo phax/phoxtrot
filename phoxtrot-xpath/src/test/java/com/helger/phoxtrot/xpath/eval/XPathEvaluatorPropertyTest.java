@@ -53,7 +53,18 @@ import com.helger.unittest.property.PropertyChecker;
 public final class XPathEvaluatorPropertyTest
 {
   /** Relative and absolute paths, with and without predicates */
-  private static final String [] PATHS = { "//a",
+  private static final String [] PATHS = { "@x",
+                                           "@*",
+                                           "@p:x",
+                                           "@zz",
+                                           "attribute::node()",
+                                           "b",
+                                           "p:a",
+                                           "text()",
+                                           "comment()",
+                                           "node()",
+                                           "self::a",
+                                           "//a",
                                            "//b",
                                            "//p:a",
                                            "//d:a",

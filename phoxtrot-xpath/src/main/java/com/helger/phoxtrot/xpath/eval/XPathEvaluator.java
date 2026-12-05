@@ -1565,6 +1565,24 @@ public final class XPathEvaluator
                                                          aNode,
                                                          aTest == null ? null : x -> NodeTestMatcher.matches (aTest, x, ePrincipal));
     }
+    if (aStep.m_aPostfix == null && aStep.m_aPredicates.length == 0)
+    {
+      // Optimisation: exists(@a), [b] and the like look at the attributes or children directly,
+      // without collecting them
+      final NodeTest aTest = aStep.m_aStep.test ();
+      if (eAxis == EAxis.ATTRIBUTE)
+        return aTest == null ? aNode.getAttributeCount () > 0 : _findAttribute (aNode, aTest) != null;
+      if (eAxis == EAxis.CHILD)
+      {
+        final int nCount = aNode.getChildCount ();
+        if (aTest == null)
+          return nCount > 0;
+        for (int i = 0; i < nCount; ++i)
+          if (NodeTestMatcher.matches (aTest, aNode.getChildAtIndex (i), ENodeKind.ELEMENT))
+            return true;
+        return false;
+      }
+    }
     return _hasPassingItem (_collectAxisCandidates (aStep, aNode, aCtx), aStep.m_aPredicates, aCtx);
   }
 
@@ -1928,8 +1946,16 @@ public final class XPathEvaluator
       // first node of the last step instead of evaluating all steps before it completely
       if (m_aDepthFirstSteps != null)
         return Boolean.valueOf (_existsDepthFirst (aCtx));
-      final XdmSequence aCurrent = _evalPrefix (aCtx, m_nPrefix);
       final boolean bFromContextItem = m_aStart == null && !m_aPath.absolute () && m_nPrefix == 0;
+      if (bFromContextItem)
+      {
+        // Optimisation: a single step from the context item ([@a], exists(b)) starts from that
+        // node, without a sequence of it; the same checks as _existsInStep for one item
+        final IXdmNode aNode = _getStepContextNode (_getContextItem (aCtx), "XPTY0020");
+        aCtx.checkInterrupt ();
+        return Boolean.valueOf (_selectsFromNode (m_aLast, aNode, aCtx));
+      }
+      final XdmSequence aCurrent = _evalPrefix (aCtx, m_nPrefix);
       return Boolean.valueOf (_existsInStep (m_aLast, aCurrent, aCtx, bFromContextItem ? "XPTY0020" : "XPTY0019"));
     }
 

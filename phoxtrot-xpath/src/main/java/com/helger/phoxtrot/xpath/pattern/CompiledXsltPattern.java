@@ -598,6 +598,7 @@ public final class CompiledXsltPattern implements XsltPattern
   private boolean _matchesUnionPaths (@NonNull final IXdmNode aNode, @NonNull final DynamicContext aCtx)
   {
     DynamicContext aNodeCtx = null;
+    DynamicContext aFocusCtx = null;
     PatternMatcher aMatcher = null;
     for (int i = 0; i < m_aLastSteps.length; ++i)
     {
@@ -623,15 +624,20 @@ public final class CompiledXsltPattern implements XsltPattern
           continue;
         // UNDECIDED: a numeric predicate, the general search decides
       }
+      // Optimisation for paths with a descendant step (a//*[b]): the predicates of the last step,
+      // which the search would test first, reject most nodes without allocating a search; their
+      // context (focus and current item) is created once for all paths, the context for the search
+      // only for a node they do not reject
+      final PatternMatcher.LastStepPredicates aLastPreds = m_aLastStepPredicates[i];
+      if (aLastPreds != null && aNode.getParent () != null)
+      {
+        if (aFocusCtx == null)
+          aFocusCtx = aCtx.withFocusAndCurrentItem (aNode);
+        if (aLastPreds.test (aFocusCtx) == PatternMatcher.EDirectMatch.NO_MATCH)
+          continue;
+      }
       if (aNodeCtx == null)
         aNodeCtx = aCtx.withCurrentItem (aNode);
-      // Optimisation for paths with a descendant step (a//*[b]): the predicates of the last step,
-      // which the search would test first, reject most nodes without allocating a search
-      final PatternMatcher.LastStepPredicates aLastPreds = m_aLastStepPredicates[i];
-      if (aLastPreds != null &&
-          aNode.getParent () != null &&
-          aLastPreds.test (aNode, aNodeCtx) == PatternMatcher.EDirectMatch.NO_MATCH)
-        continue;
       if (aMatcher == null)
         aMatcher = new PatternMatcher (aNodeCtx, aNode, m_aPositionalPredicates, m_aCompiled, m_aStaticCtx);
       if (aMatcher.searchPath (m_aUnionPaths.get (i), aNode))
