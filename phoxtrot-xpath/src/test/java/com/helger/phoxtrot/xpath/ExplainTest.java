@@ -21,11 +21,18 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import java.util.List;
+
 import org.jspecify.annotations.NonNull;
 import org.junit.Test;
 
 import com.helger.phoxtrot.xdm.XdmQName;
+import com.helger.phoxtrot.xpath.context.DynamicContext;
 import com.helger.phoxtrot.xpath.context.StaticContext;
+import com.helger.phoxtrot.xpath.fn.FunctionLibrary;
+import com.helger.phoxtrot.xpath.fn.IXPathFunction;
+import com.helger.phoxtrot.xpath.value.XdmAtomic;
+import com.helger.phoxtrot.xpath.value.XdmSequence;
 
 /**
  * Test class for {@link CompiledXPath#explain()} and {@link ExplainNode}: each decision of the
@@ -94,6 +101,31 @@ public final class ExplainTest
     assertEquals ("early exit", _attr (aExists, "function-call", "evaluation"));
     assertEquals ("per run", _attr (_explain ("count($list[. = 1])"), "function-call", "memo"));
     assertEquals ("function item", _attr (_explain ("abs#1"), "named-function-ref", "kept"));
+  }
+
+  @Test
+  public void testHostFunctionKind ()
+  {
+    final FunctionLibrary aLib = FunctionLibrary.getDefault ().createChild ();
+    aLib.register ("urn:x", "plain", "() as xs:integer", (aCtx, aArgs) -> XdmSequence.of (XdmAtomic.integer (1)));
+    aLib.register ("urn:x", "named", "() as xs:integer", new IXPathFunction ()
+    {
+      public XdmSequence call (@NonNull final DynamicContext aCtx, @NonNull final List <XdmSequence> aArgs)
+      {
+        return XdmSequence.of (XdmAtomic.integer (2));
+      }
+
+      @Override
+      public String getExplainKind ()
+      {
+        return "custom";
+      }
+    });
+    final StaticContext aSC = new StaticContext ();
+    aSC.setFunctionLibrary (aLib);
+    aSC.declareNamespace ("x", "urn:x");
+    assertEquals ("host", _attr (XPathCompiler.compile ("x:plain()", aSC).explain (), "function-call", "function"));
+    assertEquals ("custom", _attr (XPathCompiler.compile ("x:named()", aSC).explain (), "function-call", "function"));
   }
 
   @Test

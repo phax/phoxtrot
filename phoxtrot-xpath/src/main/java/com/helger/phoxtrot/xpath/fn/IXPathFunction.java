@@ -117,4 +117,21 @@ public interface IXPathFunction
   {
     return false;
   }
+
+  /**
+   * The kind of function an explanation names for a call of this function that is no built-in
+   * function (attribute <code>function</code>, see
+   * {@link com.helger.phoxtrot.xpath.CompiledXPath#explain()}). Only read by the explanation, never
+   * by an evaluation. This default is <code>host</code>: a function the host registered (an
+   * extension function).
+   *
+   * @return The kind, e.g. <code>host</code> or <code>stylesheet</code>. Neither
+   *         <code>null</code> nor empty.
+   * @since 0.6.0
+   */
+  @NonNull
+  default String getExplainKind ()
+  {
+    return "host";
+  }
 }

@@ -1259,7 +1259,7 @@ public final class XPathEvaluator
     }
     final FunctionDef aDefault = FunctionLibrary.getDefault ().getFunction (aName, nArity);
     final boolean bBuiltIn = aDefault != null && aDefault.getImpl () == aDef.getImpl ();
-    aNode.setAttribute ("function", bBuiltIn ? "built-in" : "host");
+    aNode.setAttribute ("function", bBuiltIn ? "built-in" : aDef.getImpl ().getExplainKind ());
     if (aDef.getImpl ().isDeterministic ())
       aNode.setAttribute ("pure", "true");
     return aDef;

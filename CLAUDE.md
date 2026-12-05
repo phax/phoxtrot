@@ -209,7 +209,8 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   `Mode.explain` (read from the built rule index), `CompiledStylesheet.explain`; no field or flag on an evaluation path
   and no explain data kept per compilation. A decision made at run time is computed again from the static context
   (`XPathEvaluator._getPredicateEvaluation`, `_isPositionRangePredicate`, the memo plan through the plan creator, the
-  function through `FunctionLibrary.getFunction`), never read from or written to a run cache; only the resolution cache
+  function through `FunctionLibrary.getFunction`, labelled built-in or by `IXPathFunction.getExplainKind ()`: `host`,
+  `stylesheet` for `UserFunction`), never read from or written to a run cache; only the resolution cache
   of a call site may be filled (the memo plan creator does), with the value every evaluation fills it with. A new fast
   path gets its line in the explanation; `ExprPrinter` (package `ast`, internal) prints expressions back as XPath text
   (`XPathEvaluatorPropertyTest.testPrintedExpressionMeansTheSame`), and `testExplainChangesNothing` (xpath, xslt)

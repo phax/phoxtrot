@@ -272,6 +272,16 @@ public final class UserFunction implements IXPathFunction
   }
 
   /**
+   * A stylesheet function (<code>xsl:function</code>) is named as such in an explanation.
+   */
+  @Override
+  @NonNull
+  public String getExplainKind ()
+  {
+    return "stylesheet";
+  }
+
+  /**
    * Set whether the results of the function are cached.
    *
    * @param bMemoize

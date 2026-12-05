@@ -172,6 +172,17 @@ public final class XsltExplainTest
     assertEquals (sText, "count(key(\"k\", \"1\"))", aInstrA.findFirst ("xpath").getAttribute ("source"));
     assertEquals (sText, "xsl:apply-templates", aBodyA.getAllChildren ().getLast ().getAttribute ("name"));
     assertEquals (sText, "@*|node()", aBodyA.getAllChildren ().getLast ().findFirst ("xpath").getAttribute ("source"));
+    // A stylesheet function is named as such, an XSLT function as registered by the host
+    String sPureCall = null;
+    String sKeyCall = null;
+    for (final ExplainNode aCall : _findAll (aBodyA, "function-call"))
+      if ("f:pure(name())".equals (aCall.getAttribute ("expr")))
+        sPureCall = aCall.getAttribute ("function");
+      else
+        if ("key('k', '1')".equals (aCall.getAttribute ("expr")))
+          sKeyCall = aCall.getAttribute ("function");
+    assertEquals (sText, "stylesheet", sPureCall);
+    assertEquals (sText, "host", sKeyCall);
 
     // A function that is not pure: its instructions in the order they were compiled
     final ExplainNode aLoop = _findAll (aRoot, "function").get (1);

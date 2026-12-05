@@ -348,6 +348,8 @@ v0.6.0 - work in progress
 * New CLI commands `xpath explain` and `xslt explain` (`--format text|xml`); `xslt explain` always lists the bodies,
   `--streamed` claims streaming for the verdicts
 * `XsltExecutable` has a new default method `explain ()` (throws `UnsupportedOperationException` for other implementations)
+* `IXPathFunction` has a new default method `getExplainKind ()`: the kind of function an explanation names for a call
+  that is no built-in function (`function="host"` by default, `"stylesheet"` for `xsl:function`)
 * The modules are on version 0.6.0-SNAPSHOT (new public API)
 * New: the system property `phoxtrot.stack.size` (`LargeStackRunner.SYSTEM_PROPERTY_STACK_SIZE`, in bytes, at least
   16 MB) sets the stack size of the large-stack worker threads (default 2 GB, `LargeStackRunner.getStackSize ()`).
