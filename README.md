@@ -329,7 +329,7 @@ basis of this project. See [NOTICE](NOTICE).
 
 # News and noteworthy
 
-v0.6.0 - work in progress
+v0.6.0 - 2026-12-05
 * New: explain how an expression or a stylesheet was compiled. `CompiledXPath.explain ()` and
   `XsltExecutable.explain ()` return an `ExplainNode` tree (new public type, written as indented text or XML) with,
   per compiled node of an expression, the fast paths it takes (early exit and how existence is decided, the name
