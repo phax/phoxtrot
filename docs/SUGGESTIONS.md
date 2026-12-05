@@ -2824,7 +2824,18 @@ catch-all rule); step 6 is covered by the `xpath` and `expr` groups.
 
 ### S70 - Integer name codes for name tests
 
-Status: proposed (2026-12-06). After S69, the profile of Peppol ViDA TDD 1.1 (the only measured phive-rules XSLT that
+Status: closed (2026-12-06), not implemented. Option 1 was built (`XdmQName` as a final class with a name code from
+a global pool capped at 2^20 codes, assigned by `getInterned ()`, compared in `equals` when both names have one; all
+tests green) and measured with the standalone harness and DOM input: ViDA 3.37 against 3.36 ms, PINT MY within the
+noise. A profile with `-XX:+UnlockDiagnosticVMOptions -XX:+DebugNonSafepoints` showed `XdmQName.equals` at 0.9 %
+of the samples: the 14 % below came from a profile without these options, which attributes the time of inlined
+code to the wrong frames. The same profile put 6.2 % on the declaration loop of `XdmToDom._createElement`, which a
+counter showed to run once per document (the S62 shortcut skips it for every other element), so line-level
+profiles of ViDA are not reliable enough to choose micro-optimisations. The change was reverted. Lesson for the
+profiles in these suggestions: always record with `DebugNonSafepoints` (as the benchmark README does) and confirm a
+hot spot with a counter or a microbenchmark before building on it.
+
+The original proposal: after S69, the profile of Peppol ViDA TDD 1.1 (the only measured phive-rules XSLT that
 is still clearly faster on Saxon, 1.38 with DOM input) has `XdmQName.equals` at 14 % of the samples, nearly all from
 name tests: the ancestor steps of direct pattern paths (`PatternMatcher.DirectPath.match`, the many rules per element
 name with different parent paths of a Schematron rule set), axis steps with a name test and the rule index lookup.
