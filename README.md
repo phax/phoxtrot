@@ -329,6 +329,12 @@ basis of this project. See [NOTICE](NOTICE).
 
 # News and noteworthy
 
+v0.6.1 - work in progress
+* Faster template rule matching (suggestion S69): the direct pattern matcher no longer tests the last step twice,
+  decides node kinds by type checks, and evaluates predicates that cannot be a number by their effective boolean value
+  (early exit) with one focus context per step
+* Benchmark case `schematron`/`samepath`: rules with the same steps and different predicates
+
 v0.6.0 - 2026-12-05
 * New: explain how an expression or a stylesheet was compiled. `CompiledXPath.explain ()` and
   `XsltExecutable.explain ()` return an `ExplainNode` tree (new public type, written as indented text or XML) with,

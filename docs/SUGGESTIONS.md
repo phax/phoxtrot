@@ -2712,7 +2712,24 @@ null.
 
 ### S69 - Faster rule matching and path evaluation
 
-Status: proposed (2026-12-05). After S62 to S66, the Schematron XSLTs that still run faster on Saxon (PINT MY 1.3.1
+Status: in progress (2026-12-05). Benchmark case `schematron`/`samepath` added (`a8844bb`). Steps 1 to 3 done
+(`c89af1a`): `compare.sh a8844bb c89af1a` with 3 forks in both orders, `samepath` 1.10 to 1.00 ms and 0.99 to 0.98 ms
+(0.91 and 1.00), `skeleton` 2.08 to 1.61 ms and 1.66 to 1.60 ms, 4 to 6 % less allocation for both; single forks
+differed by up to 20 % between the orders, so the gain is small and close to the noise. Gates on `c89af1a`: QT3 0 fails, XSLT30 the 7 known fails by name, xsd native 5 / 4. A JFR profile of
+`samepath` after the three steps: `DirectPath.match` 17 % of the samples, of which the predicate comparisons
+(`normalize-space(@rate) = 'R1'` through `XPathOperators.generalCompare`/`AtomicComparator`, 13 % in all) are most;
+the structural test is only a small part, so step 4 promises little and moves behind the new step 4a. The step
+union of `xsl:apply-templates select="@*|*|comment()|processing-instruction()"` (`_evalStepUnion`) is 12 %.
+
+New step 4a, before 4: **general comparisons of a string with a string literal.** A general comparison `=`/`!=`
+of a static call of a built-in that returns `xs:string` (`normalize-space`, `string`, `upper-case`, `lower-case`,
+`concat`, `substring`, ...; resolved to the default implementation) or of an attribute or child of untyped value
+with a string literal (or a sequence of string literals) can be decided under the codepoint collation by comparing
+strings, without the atomisation into a sequence and the generic pair loop; anything else (typed nodes, XPath 1.0
+compatibility mode, another default collation) keeps the generic comparison. Differential property against the same
+comparison with the literal wrapped in a function that defeats the shape.
+
+After S62 to S66, the Schematron XSLTs that still run faster on Saxon (PINT MY 1.3.1
 self-billing 1.2, Peppol ViDA TDD 1.1 1.42) have no dominant expression: the profiles spread the time over finding the
 template rule (`Engine._findRule`, `CompiledXsltPattern._matchesUnionPaths`, `PatternMatcher.DirectPath.match`, about
 15 to 25 % of the samples), axis steps (`XPathEvaluator._collectAxisCandidates`, `AxisNavigator.collect`,

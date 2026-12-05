@@ -562,7 +562,9 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   (`(P1 | P2)[q]` is matched as `P1[q] | P2[q]`, the source, priority and alternatives unchanged), so it has union
   paths and final names. A union path of only `child`/`attribute` steps without `position`/`last`/`function-lookup`
   in its predicates (and the path `/`, a parentless document node) is matched bottom-up by `PatternMatcher.DirectPath`
-  (one candidate per step, no `PathSearch`); a
+  (one candidate per step, no `PathSearch`; the last step is not tested again after `_canLastStepSelect`, the node
+  kind of `_canAxisSelect` comes from a type check); a predicate that `ExprWalker.isFocusFreeBoolean` accepts is
+  decided by its effective boolean value, all predicates of a step share one focus context, and a
   predicate that returns a number hands the path back to the search. One without predicates evaluates nothing and
   gets the caller's context; the context with the candidate as current item is only created for a path that needs it.
   A path with a descendant step tests the predicates of its last step first (`PatternMatcher.LastStepPredicates`,

@@ -5,7 +5,7 @@ defeat its optimisations. Each rule names the engine mechanism behind it, so tha
 All of them are optimisations of a correct result: a stylesheet that ignores them gives the same output, only slower.
 
 The rules come from profiling real rule sets (Schematron XSLTs of phive-rules, SchXslt and SchXslt2, ph-schematron)
-and from the workloads of `phoxtrot-xslt-benchmark`. They describe phoxtrot as of version 0.5.2; other processors
+and from the workloads of `phoxtrot-xslt-benchmark`. They describe phoxtrot as of version 0.6.1; other processors
 optimise differently.
 
 ## API usage
@@ -36,7 +36,9 @@ Do:
 - **Use child and attribute steps** (`/ubl:Invoice/cac:AccountingSupplierParty/cac:Party`). They are matched bottom
   up with one candidate per step (`PatternMatcher.DirectPath`), including the pattern `/`.
 - **Keep predicates in patterns positional-free and focus-free**: `cac:TaxSubtotal[cbc:Percent = 0]` is fine; the
-  predicates of the last step are tested before anything else.
+  predicates of the last step are tested before anything else. Predicates that can only be a boolean or nodes
+  (comparisons, `[b]`, `not(...)`) stop at the first decisive item; one that may return a number (`[$n]`, a function
+  of unknown type) is evaluated completely and, if it is a number, hands the path to the general search.
 
 Avoid:
 
