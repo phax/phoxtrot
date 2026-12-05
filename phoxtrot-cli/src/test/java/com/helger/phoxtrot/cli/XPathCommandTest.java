@@ -193,4 +193,22 @@ public final class XPathCommandTest
     assertEquals (_output (aResult), PhoxtrotCli.EXIT_OK, aResult.exitCode ());
     assertEquals ("\"INV-1\"", aResult.out ().trim ());
   }
+
+  @Test
+  public void testExplain ()
+  {
+    CliResult aResult = CliRunner.run ("xpath", "explain", "--ns", NS, "-f", BASIC + "total-check.xpath", "exists(a/b/@c)");
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_OK, aResult.exitCode ());
+    assertTrue (aResult.out (), aResult.out ().contains ("xpath source=\"exists(a/b/@c)\""));
+    assertTrue (aResult.out (), aResult.out ().contains ("exists=\"depth-first walk, attributes directly\""));
+
+    aResult = CliRunner.run ("xpath", "explain", "--format", "xml", "--declare", "v", "$v[1]");
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_OK, aResult.exitCode ());
+    assertTrue (aResult.out (), aResult.out ().contains ("<xpath source=\"$v[1]\">"));
+    assertTrue (aResult.out (), aResult.out ().contains ("evaluation=\"position literal\""));
+
+    aResult = CliRunner.run ("xpath", "explain", "count(//a");
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_FAILURE, aResult.exitCode ());
+    assertTrue (aResult.err (), aResult.err ().contains ("XPST0003"));
+  }
 }

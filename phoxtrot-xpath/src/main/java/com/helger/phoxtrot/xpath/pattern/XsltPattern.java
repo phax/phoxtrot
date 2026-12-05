@@ -27,6 +27,7 @@ import com.helger.collection.commons.ICommonsList;
 import com.helger.phoxtrot.xdm.ENodeKind;
 import com.helger.phoxtrot.xdm.IXdmItem;
 import com.helger.phoxtrot.xdm.XdmQName;
+import com.helger.phoxtrot.xpath.ExplainNode;
 import com.helger.phoxtrot.xpath.context.DynamicContext;
 
 /**
@@ -150,4 +151,24 @@ public interface XsltPattern
   @NonNull
   @ReturnsMutableCopy
   ICommonsList <XsltPattern> getAlternatives ();
+
+  /**
+   * Explain how the pattern is matched: add a <code>pattern</code> node with the source and
+   * default priority to the parent. This implementation knows nothing about the matcher and says
+   * so (<code>matcher="general"</code>).
+   *
+   * @param aParent
+   *        The explanation node to add to.
+   * @return The new explanation node. Never <code>null</code>.
+   * @since 0.6.0
+   */
+  @NonNull
+  default ExplainNode explain (@NonNull final ExplainNode aParent)
+  {
+    final ExplainNode ret = aParent.addChild ("pattern");
+    ret.setAttribute ("source", getSource ());
+    ret.setAttribute ("default-priority", Double.toString (getDefaultPriority ()));
+    ret.setAttribute ("matcher", "general");
+    return ret;
+  }
 }

@@ -45,11 +45,13 @@ import com.helger.phoxtrot.xdm.IXdmNode;
 import com.helger.phoxtrot.xdm.XdmConstants;
 import com.helger.phoxtrot.xdm.XdmDocumentNode;
 import com.helger.phoxtrot.xdm.XdmQName;
+import com.helger.phoxtrot.xpath.ExplainNode;
 import com.helger.phoxtrot.xpath.XPathException;
 import com.helger.phoxtrot.xpath.ast.EAxis;
 import com.helger.phoxtrot.xpath.ast.EBinaryOp;
 import com.helger.phoxtrot.xpath.ast.EComparisonOp;
 import com.helger.phoxtrot.xpath.ast.ENodeTestKind;
+import com.helger.phoxtrot.xpath.ast.ExprPrinter;
 import com.helger.phoxtrot.xpath.ast.ExprWalker;
 import com.helger.phoxtrot.xpath.ast.IExpr;
 import com.helger.phoxtrot.xpath.ast.NodeTest;
@@ -830,6 +832,36 @@ public final class XPathEvaluator
   }
 
   /**
+   * @return <code>true</code> for a position comparison whose operand is a range
+   *         (<code>position() = $a to $b</code>), outside XPath 1.0 compatibility mode.
+   */
+  private static boolean _isPositionRangeOfRange (@NonNull final ComparisonNode aComparison, @NonNull final DynamicContext aCtx)
+  {
+    return aComparison.m_eOp == EComparisonOp.GENERAL_EQ &&
+           aComparison.m_aPositionBound instanceof RangeNode &&
+           !aCtx.getStaticContext ().isXPath10Compatibility ();
+  }
+
+  /**
+   * The part of {@link #_getPositionRange(AbstractCompiledExpr, XdmSequence, DynamicContext)} that
+   * depends only on the expression and the static context: is the predicate a comparison of the
+   * built-in <code>fn:position()</code> with a focus-independent operand of a shape that keeps one
+   * range of positions?
+   */
+  private static boolean _isPositionRangePredicate (@NonNull final AbstractCompiledExpr aPredicate,
+                                                    @NonNull final DynamicContext aCtx)
+  {
+    if (!(aPredicate instanceof final ComparisonNode aComparison) || aComparison.m_aPositionBound == null)
+      return false;
+    final AbstractCompiledExpr aBound = aComparison.m_aPositionBound;
+    // A range compared by ordering would be materialised: leave it to the generic evaluation
+    if (!_isPositionRangeOfRange (aComparison, aCtx) && (!_isOrderingOp (aComparison.m_eOp) || aBound instanceof RangeNode))
+      return false;
+    return _isDefaultImplementation (aComparison.m_aPositionCall, aCtx) &&
+           _isFocusIndependentExpr (aBound.getExpression (), aCtx);
+  }
+
+  /**
    * A position predicate compares the built-in <code>fn:position()</code> with an operand whose
    * value is the same for every item (see
    * {@link ExprWalker#isFocusIndependent(IExpr, java.util.function.Predicate)}):
@@ -859,19 +891,12 @@ public final class XPathEvaluator
                                                   @NonNull final XdmSequence aSeq,
                                                   @NonNull final DynamicContext aCtx)
   {
-    if (!(aPredicate instanceof final ComparisonNode aComparison) || aComparison.m_aPositionBound == null)
+    if (!_isPositionRangePredicate (aPredicate, aCtx))
       return null;
+    final ComparisonNode aComparison = (ComparisonNode) aPredicate;
     final EComparisonOp eOp = aComparison.m_eOp;
     final AbstractCompiledExpr aBound = aComparison.m_aPositionBound;
-    final boolean bRange = eOp == EComparisonOp.GENERAL_EQ &&
-                           aBound instanceof RangeNode &&
-                           !aCtx.getStaticContext ().isXPath10Compatibility ();
-    // A range compared by ordering would be materialised: leave it to the generic evaluation
-    if (!bRange && (!_isOrderingOp (eOp) || aBound instanceof RangeNode))
-      return null;
-    if (!_isDefaultImplementation (aComparison.m_aPositionCall, aCtx) ||
-        !_isFocusIndependentExpr (aBound.getExpression (), aCtx))
-      return null;
+    final boolean bRange = _isPositionRangeOfRange (aComparison, aCtx);
     final int nSize = aSeq.size ();
     aCtx.checkInterrupt ();
     final DynamicContext aFocus = aCtx.withFocus (aSeq.get (0), 1, nSize);
@@ -1118,6 +1143,168 @@ public final class XPathEvaluator
     if (eAxis != EAxis.DESCENDANT && eAxis != EAxis.DESCENDANT_OR_SELF)
       return null;
     return _getExactName (aStep.test ());
+  }
+
+  /**
+   * For the explanation: how a predicate is applied to a sequence of two or more items, as
+   * {@link #_applyPredicate(XdmSequence, AbstractCompiledExpr, DynamicContext)} decides it.
+   */
+  @NonNull
+  private static String _getPredicateEvaluation (@NonNull final AbstractCompiledExpr aPredicate,
+                                                 @NonNull final DynamicContext aCtx)
+  {
+    if (_getNumericLiteral (aPredicate) != null)
+      return "position literal";
+    if (_isPositionRangePredicate (aPredicate, aCtx))
+      return "position range";
+    if (_isFocusIndependentPredicate (aPredicate, aCtx))
+      return "once for all items";
+    if (_getCandidateComparisons (aPredicate, aCtx) != null)
+      return "candidate comparison";
+    if (_getExistenceStep (aPredicate) != null)
+      return "attribute or child test";
+    return "per item";
+  }
+
+  /** For the explanation: the predicates of a step or filter, each with its evaluation. */
+  private static void _explainPredicates (@NonNull final ExplainContext aEC,
+                                          @NonNull final AbstractCompiledExpr [] aPredicates,
+                                          @NonNull final ExplainNode aNode)
+  {
+    for (final AbstractCompiledExpr aPredicate : aPredicates)
+    {
+      final ExplainNode aChild = aEC.add (aPredicate, aNode, "predicate");
+      aChild.setAttribute ("evaluation", _getPredicateEvaluation (aPredicate, aEC.getDynamicContext ()));
+    }
+  }
+
+  /**
+   * For the explanation: how the existence of the result of a last step is decided from one context
+   * node, as {@link #_selectsFromNode(CompiledStep, IXdmNode, DynamicContext)} does it.
+   */
+  @NonNull
+  private static String _getLastStepExistence (@NonNull final CompiledStep aStep)
+  {
+    final EAxis eAxis = aStep.m_aStep.axis ();
+    if (aStep.m_aPostfix == null && aStep.m_aPredicates.length == 0)
+    {
+      if (aStep.m_aOrderAxisName == null && (eAxis == EAxis.PRECEDING || eAxis == EAxis.FOLLOWING))
+        return "first node of the axis";
+      if (eAxis == EAxis.ATTRIBUTE)
+        return "attributes directly";
+      if (eAxis == EAxis.CHILD)
+        return "children directly";
+      return "first node";
+    }
+    return "first passing node";
+  }
+
+  /** For the explanation: one step of a path. */
+  private static void _explainStep (@NonNull final ExplainContext aEC,
+                                    @NonNull final CompiledStep aStep,
+                                    @NonNull final ExplainNode aParent,
+                                    final boolean bDepthFirst)
+  {
+    final ExplainNode aNode = aParent.addChild ("step");
+    if (aStep.m_aPostfix != null)
+      aEC.add (aStep.m_aPostfix, aNode, "postfix");
+    else
+    {
+      aNode.setAttribute ("axis", aStep.m_aStep.axis ().getName ());
+      aNode.setAttribute ("test", ExprPrinter.getAsString (aStep.m_aStep.test ()));
+    }
+    if (aStep.m_aIndexName != null)
+      aNode.setAttribute ("name-index", aStep.m_aIndexName.getEQName ());
+    if (aStep.m_aChildName != null)
+      aNode.setAttribute ("child-index", aStep.m_aChildName.getEQName () + " (parents with many children)");
+    if (aStep.m_aOrderAxisName != null)
+      aNode.setAttribute ("name-index", aStep.m_aOrderAxisName.getEQName ());
+    if (aStep.m_aFused != null)
+      aNode.setAttribute ("fused", "descendant::" + ExprPrinter.getAsString (aStep.m_aFused.m_aStep.test ()));
+    if (bDepthFirst && aStep.m_aPredicates.length > 0)
+      aNode.setAttribute ("predicates", aStep.m_bFocusFreePredicates ? "per node of the walk" : "per context node");
+    _explainPredicates (aEC, aStep.m_aPredicates, aNode);
+  }
+
+  /**
+   * For the explanation: the memo of a call or filter expression, from its plan for the function
+   * library of the static context (computed again, not taken from the plan holder of the run).
+   */
+  private static void _explainMemo (@NonNull final Function <FunctionLibrary, Object> aPlanCreator,
+                                    @NonNull final DynamicContext aCtx,
+                                    @NonNull final ExplainNode aNode)
+  {
+    final CallMemo.Plan aPlan = (CallMemo.Plan) aPlanCreator.apply (aCtx.getStaticContext ().getFunctionLibrary ());
+    if (aPlan.isEligible ())
+      aNode.setAttribute ("memo", aPlan.isUsesFocus () ? "per run, at the focus of the innermost loop" : "per run");
+  }
+
+  /**
+   * For the explanation: the function a static call or reference resolves to, looked up in the
+   * function library of the static context without the resolution cache of the call site.
+   *
+   * @return The definition, or <code>null</code> if there is none.
+   */
+  @Nullable
+  private static FunctionDef _explainFunction (@NonNull final XdmQName aName,
+                                               final int nArity,
+                                               @NonNull final DynamicContext aCtx,
+                                               @NonNull final ExplainNode aNode)
+  {
+    final FunctionDef aDef = aCtx.getStaticContext ().getFunctionLibrary ().getFunction (aName, nArity);
+    if (aDef == null)
+    {
+      aNode.setAttribute ("function", "not found");
+      return null;
+    }
+    final FunctionDef aDefault = FunctionLibrary.getDefault ().getFunction (aName, nArity);
+    final boolean bBuiltIn = aDefault != null && aDefault.getImpl () == aDef.getImpl ();
+    aNode.setAttribute ("function", bBuiltIn ? "built-in" : "host");
+    if (aDef.getImpl ().isDeterministic ())
+      aNode.setAttribute ("pure", "true");
+    return aDef;
+  }
+
+  /** For the explanation: the bindings of a for, let or quantified expression. */
+  private static void _explainBindings (@NonNull final ExplainContext aEC,
+                                        @NonNull final CompiledBinding [] aBindings,
+                                        @NonNull final ExplainNode aNode)
+  {
+    for (final CompiledBinding aBinding : aBindings)
+    {
+      final ExplainNode aChild = aNode.addChild ("binding");
+      aChild.setAttribute ("name", "$" + aBinding.name ().getEQName ());
+      if (aBinding.type () != null)
+        aChild.setAttribute ("as", ExprPrinter.getAsString (aBinding.type ()));
+      aChild.setAttribute ("slot", Integer.toString (aBinding.slot ().index ()));
+      aEC.add (aBinding.expr (), aChild, null);
+    }
+  }
+
+  /**
+   * Explain a compiled expression: add a node per compiled node to the parent, with the
+   * expression as text and what its compilation decided: which fast paths it takes (early exit,
+   * the name index, candidate and position predicates, the memo of calls and filters, kept
+   * values, slots of variables). The decisions that are made at run time are computed again from
+   * the static context; the explanation writes nothing that an evaluation reads, except possibly
+   * the resolution cache of a static call site, which every evaluation fills with the same value.
+   * The depth of the explanation is limited ({@link ExplainContext#MAX_DEPTH}).
+   *
+   * @param aExpr
+   *        The compiled expression.
+   * @param aStaticCtx
+   *        The static context it is evaluated with.
+   * @param aParent
+   *        The explanation node to add to.
+   * @return The new explanation node of the expression. Never <code>null</code>.
+   * @since 0.6.0
+   */
+  @NonNull
+  public static ExplainNode explain (@NonNull final AbstractCompiledExpr aExpr,
+                                     @NonNull final StaticContext aStaticCtx,
+                                     @NonNull final ExplainNode aParent)
+  {
+    return new ExplainContext (aStaticCtx).add (aExpr, aParent, null);
   }
 
   /**
@@ -1993,6 +2180,40 @@ public final class XPathEvaluator
         return aEarly.booleanValue ();
       return !evaluate (aCtx).isEmpty ();
     }
+
+    @Override
+    void explainContent (@NonNull final ExplainContext aEC, @NonNull final ExplainNode aNode)
+    {
+      aNode.setAttribute ("exists", _getExistence ());
+      if (m_aLast != null && m_aEmptyByIndexName != null)
+        aNode.setAttribute ("empty-by-name-index",
+                            m_aEmptyByIndexName.getEQName () + (m_bEmptyByIndexBuild ? "" : " (once the index exists)"));
+      if (m_bSubtreeAttributes)
+        aNode.setAttribute ("attribute-index", "true");
+      if (m_aStart != null)
+        aEC.add (m_aStart, aNode, "start");
+      for (final CompiledStep aStep : m_aSteps)
+        _explainStep (aEC, aStep, aNode, m_aDepthFirstSteps != null);
+    }
+
+
+    /**
+     * For the explanation: how {@link #_existsInPath(DynamicContext)} decides the existence of the
+     * result.
+     */
+    @NonNull
+    private String _getExistence ()
+    {
+      if (m_aLast == null || m_aLast.m_aPostfix != null)
+        return "full evaluation";
+      if (m_bSubtreeAttributes)
+        return "full evaluation (attribute index)";
+      if (m_aDepthFirstSteps != null)
+        return "depth-first walk, " + _getLastStepExistence (m_aLast);
+      if (m_aStart == null && !m_aPath.absolute () && m_nPrefix == 0)
+        return "from the context node, " + _getLastStepExistence (m_aLast);
+      return "prefix evaluated, then " + _getLastStepExistence (m_aLast);
+    }
   }
 
   /**
@@ -2091,6 +2312,16 @@ public final class XPathEvaluator
     {
       return _hasPassingItem (m_aPrimary.evaluate (aCtx), m_aPredicates, aCtx);
     }
+
+    @Override
+    void explainContent (@NonNull final ExplainContext aEC, @NonNull final ExplainNode aNode)
+    {
+      _explainMemo (m_aPlanCreator, aEC.getDynamicContext (), aNode);
+      if (m_aPredicates.length > 0)
+        aNode.setAttribute ("exists", "first passing item");
+      aEC.add (m_aPrimary, aNode, "primary");
+      _explainPredicates (aEC, m_aPredicates, aNode);
+    }
   }
 
   /**
@@ -2162,6 +2393,16 @@ public final class XPathEvaluator
         return m_aItems[0].exists (aCtx);
       return super.exists (aCtx);
     }
+
+    @Override
+    void explainContent (@NonNull final ExplainContext aEC, @NonNull final ExplainNode aNode)
+    {
+      if (m_aConstant != null)
+        aNode.setAttribute ("constant", "built once");
+      else
+        for (final AbstractCompiledExpr aItem : m_aItems)
+          aEC.add (aItem, aNode, null);
+    }
   }
 
   /** A literal (XPath 3.1 section 3.1.1): its sequence, built once by the parser. */
@@ -2208,6 +2449,12 @@ public final class XPathEvaluator
       if (ret == null)
         throw XPathException.noContext ("No value is bound to the variable $" + m_aName.getEQName ());
       return ret;
+    }
+
+    @Override
+    void explainContent (@NonNull final ExplainContext aEC, @NonNull final ExplainNode aNode)
+    {
+      aNode.setAttribute ("lookup", "by name");
     }
   }
 
@@ -2502,6 +2749,29 @@ public final class XPathEvaluator
         return _evalDirect (aCtx);
       return CallMemo.evaluate (aPlan, m_aCall, m_aMemoVariables, aCtx, m_aDirect);
     }
+
+    @Override
+    void explainContent (@NonNull final ExplainContext aEC, @NonNull final ExplainNode aNode)
+    {
+      final DynamicContext aCtx = aEC.getDynamicContext ();
+      final FunctionDef aDef = _explainFunction (m_aCall.name (), m_aArgs.length, aCtx, aNode);
+      if (aDef != null)
+      {
+        final IXPathFunction aImpl = aDef.getImpl ();
+        if (m_aCall.site ().hasPlaceholder (m_aCall.args ()))
+          aNode.setAttribute ("evaluation", "partial application");
+        else
+          if (m_aArgs.length == 1 &&
+              (aImpl == FnSequence.EXISTS || aImpl == FnSequence.EMPTY || aImpl == FnBoolean.BOOLEAN || aImpl == FnBoolean.NOT))
+            aNode.setAttribute ("evaluation", "early exit");
+        if (m_bConstantArguments && aImpl.isRunIndependent (aCtx))
+          aNode.setAttribute ("kept", "across runs");
+        else
+          _explainMemo (m_aPlanCreator, aCtx, aNode);
+      }
+      for (final AbstractCompiledExpr aArg : m_aArgs)
+        aEC.add (aArg, aNode, "arg");
+    }
   }
 
   /**
@@ -2553,6 +2823,14 @@ public final class XPathEvaluator
       for (final AbstractCompiledExpr aArgExpr : m_aArgs)
         aArgs.add (aArgExpr.evaluate (aCtx));
       return callFunction (aCtx, aFuncItem, aArgs);
+    }
+
+    @Override
+    void explainContent (@NonNull final ExplainContext aEC, @NonNull final ExplainNode aNode)
+    {
+      aEC.add (m_aBase, aNode, "function");
+      for (final AbstractCompiledExpr aArg : m_aArgs)
+        aEC.add (aArg, aNode, "arg");
     }
   }
 
@@ -2630,6 +2908,14 @@ public final class XPathEvaluator
     {
       return getFunctionItem (getFunctionDef (aCtx), aCtx);
     }
+
+    @Override
+    void explainContent (@NonNull final ExplainContext aEC, @NonNull final ExplainNode aNode)
+    {
+      final FunctionDef aDef = _explainFunction (m_aName, m_nArity, aEC.getDynamicContext (), aNode);
+      if (aDef != null && !aDef.isFocusDependent ())
+        aNode.setAttribute ("kept", "function item");
+    }
   }
 
   /** An inline function expression (XPath 3.1 section 3.1.7) with its compiled body. */
@@ -2662,6 +2948,24 @@ public final class XPathEvaluator
     XdmSequence evaluate (@NonNull final DynamicContext aCtx)
     {
       return XdmSequence.of (new InlineFunctionItem (m_aFunction, m_aBody, aCtx));
+    }
+
+    @Override
+    void explainContent (@NonNull final ExplainContext aEC, @NonNull final ExplainNode aNode)
+    {
+      aNode.setAttribute ("frame-size", Integer.toString (m_aBody.layout ().getSize ()));
+      if (m_aBody.captureNames ().length > 0)
+      {
+        final StringBuilder aSB = new StringBuilder ();
+        for (final XdmQName aName : m_aBody.captureNames ())
+        {
+          if (aSB.length () > 0)
+            aSB.append (' ');
+          aSB.append ('$').append (aName.getEQName ());
+        }
+        aNode.setAttribute ("captures", aSB.toString ());
+      }
+      aEC.add (m_aBody.expr (), aNode, "body");
     }
   }
 
@@ -2748,6 +3052,13 @@ public final class XPathEvaluator
           aBuilder.add (XdmAtomic.integer (aFrom.add (BigInteger.valueOf (i))));
         }
       return aBuilder.build ();
+    }
+
+    @Override
+    void explainContent (@NonNull final ExplainContext aEC, @NonNull final ExplainNode aNode)
+    {
+      aEC.add (m_aFrom, aNode, null);
+      aEC.add (m_aTo, aNode, null);
     }
   }
 
@@ -3052,6 +3363,18 @@ public final class XPathEvaluator
       final XdmSequence aRight = m_aRight.evaluate (aCtx);
       return XPathOperators.compare (m_eOp, aLeft, aRight, aCtx);
     }
+
+    @Override
+    void explainContent (@NonNull final ExplainContext aEC, @NonNull final ExplainNode aNode)
+    {
+      if (m_aLeftGenerateId != null)
+        aNode.setAttribute ("evaluation", "node identity (generate-id)");
+      else
+        if (m_aPositionBound != null)
+          aNode.setAttribute ("evaluation", "position comparison");
+      aEC.add (m_aLeft, aNode, null);
+      aEC.add (m_aRight, aNode, null);
+    }
   }
 
   /**
@@ -3090,6 +3413,13 @@ public final class XPathEvaluator
       final XdmSequence aRight = m_aRight.evaluate (aCtx);
       return XPathOperators.arithmetic (eOp, aLeft, aRight, aCtx);
     }
+
+    @Override
+    void explainContent (@NonNull final ExplainContext aEC, @NonNull final ExplainNode aNode)
+    {
+      aEC.add (m_aLeft, aNode, null);
+      aEC.add (m_aRight, aNode, null);
+    }
   }
 
   /** The unary arithmetic operators (XPath 3.1 section 3.5). */
@@ -3111,6 +3441,12 @@ public final class XPathEvaluator
     XdmSequence evaluate (@NonNull final DynamicContext aCtx)
     {
       return XPathOperators.unaryArithmetic (m_bNegate, m_aOperand.evaluate (aCtx), aCtx);
+    }
+
+    @Override
+    void explainContent (@NonNull final ExplainContext aEC, @NonNull final ExplainNode aNode)
+    {
+      aEC.add (m_aOperand, aNode, null);
     }
   }
 
@@ -3147,6 +3483,13 @@ public final class XPathEvaluator
           aSB.append (_getStringValue (aValue));
       }
       return XdmSequence.of (XdmAtomic.string (aSB.toString ()));
+    }
+
+    @Override
+    void explainContent (@NonNull final ExplainContext aEC, @NonNull final ExplainNode aNode)
+    {
+      for (final AbstractCompiledExpr aPart : m_aParts)
+        aEC.add (aPart, aNode, null);
     }
   }
 
@@ -3270,6 +3613,15 @@ public final class XPathEvaluator
           aBuilder.add (aItem);
       return NodeSorter.sortAndDeduplicate (aBuilder.build ());
     }
+
+    @Override
+    void explainContent (@NonNull final ExplainContext aEC, @NonNull final ExplainNode aNode)
+    {
+      if (m_aStepUnion != null)
+        aNode.setAttribute ("evaluation", "one pass per axis");
+      aEC.add (m_aLeft, aNode, null);
+      aEC.add (m_aRight, aNode, null);
+    }
   }
 
   /** The conditional expression (XPath 3.1 section 3.12). */
@@ -3293,6 +3645,14 @@ public final class XPathEvaluator
     XdmSequence evaluate (@NonNull final DynamicContext aCtx)
     {
       return m_aCondition.getEbv (aCtx) ? m_aThen.evaluate (aCtx) : m_aElse.evaluate (aCtx);
+    }
+
+    @Override
+    void explainContent (@NonNull final ExplainContext aEC, @NonNull final ExplainNode aNode)
+    {
+      aEC.add (m_aCondition, aNode, "condition");
+      aEC.add (m_aThen, aNode, "then");
+      aEC.add (m_aElse, aNode, "else");
     }
   }
 
@@ -3411,6 +3771,13 @@ public final class XPathEvaluator
       }
       return aBuilder.build ();
     }
+
+    @Override
+    void explainContent (@NonNull final ExplainContext aEC, @NonNull final ExplainNode aNode)
+    {
+      _explainBindings (aEC, m_aBindings, aNode);
+      aEC.add (m_aBody, aNode, "return");
+    }
   }
 
   /**
@@ -3442,6 +3809,13 @@ public final class XPathEvaluator
         _getLocalFrame (aCtx, aBinding.slot ()).set (aBinding.slot (), aValue);
       }
       return m_aBody.evaluate (aCtx);
+    }
+
+    @Override
+    void explainContent (@NonNull final ExplainContext aEC, @NonNull final ExplainNode aNode)
+    {
+      _explainBindings (aEC, m_aBindings, aNode);
+      aEC.add (m_aBody, aNode, "return");
     }
   }
 
@@ -3592,6 +3966,15 @@ public final class XPathEvaluator
         aCtx.setLoopFocus (aOuterLoopFocus);
       }
     }
+
+    @Override
+    void explainContent (@NonNull final ExplainContext aEC, @NonNull final ExplainNode aNode)
+    {
+      if (m_aComparedOperand != null)
+        aNode.setAttribute ("evaluation", "one general comparison");
+      _explainBindings (aEC, m_aBindings, aNode);
+      aEC.add (m_aSatisfies, aNode, "satisfies");
+    }
   }
 
   /**
@@ -3630,6 +4013,13 @@ public final class XPathEvaluator
       }
       return aCur;
     }
+
+    @Override
+    void explainContent (@NonNull final ExplainContext aEC, @NonNull final ExplainNode aNode)
+    {
+      for (final AbstractCompiledExpr aStep : m_aSteps)
+        aEC.add (aStep, aNode, null);
+    }
   }
 
   /** <code>instance of</code> (XPath 3.1 section 3.14.1). */
@@ -3651,6 +4041,12 @@ public final class XPathEvaluator
     XdmSequence evaluate (@NonNull final DynamicContext aCtx)
     {
       return _bool (SequenceTypeMatcher.matches (m_aOperand.evaluate (aCtx), m_aType));
+    }
+
+    @Override
+    void explainContent (@NonNull final ExplainContext aEC, @NonNull final ExplainNode aNode)
+    {
+      aEC.add (m_aOperand, aNode, null);
     }
   }
 
@@ -3684,6 +4080,12 @@ public final class XPathEvaluator
         throw XPathException.of ("XPDY0050", "The value does not match the type " + SequenceTypeMatcher.getAsString (m_aType));
       return aValue;
     }
+
+    @Override
+    void explainContent (@NonNull final ExplainContext aEC, @NonNull final ExplainNode aNode)
+    {
+      aEC.add (m_aOperand, aNode, null);
+    }
   }
 
   /**
@@ -3714,6 +4116,12 @@ public final class XPathEvaluator
       if (m_bCastable)
         return _bool (XPathOperators.castable (aValue, m_aType, aCtx));
       return XPathOperators.cast (aValue, m_aType, aCtx);
+    }
+
+    @Override
+    void explainContent (@NonNull final ExplainContext aEC, @NonNull final ExplainNode aNode)
+    {
+      aEC.add (m_aOperand, aNode, null);
     }
   }
 
@@ -3854,6 +4262,18 @@ public final class XPathEvaluator
         m_aConstant = new ConstantMap (aDefs, ret);
       return ret;
     }
+
+    @Override
+    void explainContent (@NonNull final ExplainContext aEC, @NonNull final ExplainNode aNode)
+    {
+      if (m_aConstantRefs != null)
+        aNode.setAttribute ("constant", "built once");
+      for (int i = 0; i < m_aKeys.length; ++i)
+      {
+        aEC.add (m_aKeys[i], aNode, "key");
+        aEC.add (m_aValues[i], aNode, "value");
+      }
+    }
   }
 
   /**
@@ -3891,6 +4311,13 @@ public final class XPathEvaluator
           aMembers.add (aValue);
       }
       return XdmSequence.of (XdmArray.of (aMembers));
+    }
+
+    @Override
+    void explainContent (@NonNull final ExplainContext aEC, @NonNull final ExplainNode aNode)
+    {
+      for (final AbstractCompiledExpr aItem : m_aItems)
+        aEC.add (aItem, aNode, null);
     }
   }
 
@@ -3990,6 +4417,15 @@ public final class XPathEvaluator
       }
       return aBuilder.build ();
     }
+
+    @Override
+    void explainContent (@NonNull final ExplainContext aEC, @NonNull final ExplainNode aNode)
+    {
+      if (m_aBase != null)
+        aEC.add (m_aBase, aNode, "base");
+      if (m_aKey != null)
+        aEC.add (m_aKey, aNode, "key");
+    }
   }
 
   /**
@@ -4022,6 +4458,12 @@ public final class XPathEvaluator
         throw XPathException.noContext ("No value is bound to the variable $" + m_aSlot.name ().getEQName ());
       return aFrame.get (m_aSlot.index ());
     }
+
+    @Override
+    void explainContent (@NonNull final ExplainContext aEC, @NonNull final ExplainNode aNode)
+    {
+      aNode.setAttribute ("lookup", "host frame slot " + m_aSlot.index ());
+    }
   }
 
   /**
@@ -4045,6 +4487,12 @@ public final class XPathEvaluator
     XdmSequence evaluate (@NonNull final DynamicContext aCtx)
     {
       return _getLocalFrame (aCtx, m_aSlot).get (m_aSlot.index ());
+    }
+
+    @Override
+    void explainContent (@NonNull final ExplainContext aEC, @NonNull final ExplainNode aNode)
+    {
+      aNode.setAttribute ("lookup", "expression frame slot " + m_aSlot.index ());
     }
   }
 
@@ -4096,6 +4544,13 @@ public final class XPathEvaluator
     boolean exists (@NonNull final DynamicContext aCtx)
     {
       return m_aRoot.exists (_withFrame (aCtx));
+    }
+
+    @Override
+    void explainContent (@NonNull final ExplainContext aEC, @NonNull final ExplainNode aNode)
+    {
+      aNode.setAttribute ("frame-size", Integer.toString (m_aLayout.getSize ()));
+      aEC.add (m_aRoot, aNode, null);
     }
   }
 

@@ -26,3 +26,6 @@ phoxtrot xslt check invoice-to-html.xsl split.xsl broken.xsl
 
 # Claims streaming: streamable.xsl meets the rules, not-streamable.xsl fails with XTSE3430 - exit code 1
 phoxtrot xslt check --streamable streamable.xsl not-streamable.xsl
+
+# How the stylesheet was compiled: rule index buckets, pattern matchers, pure functions
+phoxtrot xslt explain invoice-to-html.xsl

@@ -31,6 +31,7 @@ import com.helger.phoxtrot.xdm.IXdmNode;
 import com.helger.phoxtrot.xpath.CompiledXPath;
 import com.helger.phoxtrot.xpath.XPathException;
 import com.helger.phoxtrot.xpath.XPathPropertyTestHelper;
+import com.helger.phoxtrot.xpath.ast.ExprPrinter;
 import com.helger.phoxtrot.xpath.context.DynamicContext;
 import com.helger.phoxtrot.xpath.value.EAtomicType;
 import com.helger.phoxtrot.xpath.value.XdmAtomic;
@@ -1039,6 +1040,127 @@ public final class XPathEvaluatorPropertyTest
                                                                                                    aV,
                                                                                                    XdmSequence.EMPTY)
                                                                                          .get (0)).getBoolean ()));
+                                   });
+  }
+
+  /**
+   * Assert that two results are the same: nodes by identity and atomic values by type and lexical
+   * form ({@link XPathPropertyTestHelper#assertSameItems(String, XdmSequence, XdmSequence)}); a
+   * result with maps or arrays, which are new objects on every evaluation, by
+   * <code>fn:deep-equal</code>, and one with other function items by its size only.
+   */
+  private void _assertSameResult (@NonNull final String sMsg, @NonNull final XdmSequence aExpected, @NonNull final XdmSequence aActual)
+  {
+    boolean bAllPlain = true;
+    for (final IXdmItem aItem : aExpected)
+      if (!(aItem instanceof IXdmNode) && !(aItem instanceof XdmAtomic))
+      {
+        bAllPlain = false;
+        break;
+      }
+    if (bAllPlain)
+    {
+      XPathPropertyTestHelper.assertSameItems (sMsg, aExpected, aActual);
+      return;
+    }
+    assertEquals (sMsg + ": size", aExpected.size (), aActual.size ());
+    final Wrapper <XdmSequence> aEqual = new Wrapper <> ();
+    final String sError = _getErrorCode ( () -> aEqual.set (m_aHelper.eval ("deep-equal($v, $w)", null, aExpected, aActual)));
+    // deep-equal raises an error for function items that are no maps or arrays
+    if (sError == null)
+      assertEquals (sMsg, "true", ((XdmAtomic) aEqual.get ().get (0)).getLexical ());
+  }
+
+  /**
+   * The text {@link ExprPrinter} gives means the same as the expression it was printed from: for
+   * random expressions and the paths above, the printed text evaluates to the same items or raises
+   * the same error.
+   */
+  @Test
+  public void testPrintedExpressionMeansTheSame ()
+  {
+    new PropertyChecker ().setTries (1000)
+                          .forAll (XPathPropertyTestHelper.DOCUMENTS,
+                                   Generators.oneOf (RANDOM_EXPRESSIONS, Generators.of (PATHS)),
+                                   Generators.ints (0, 20),
+                                   VALUES,
+                                   (sXml, sExpr, aSelector, aV) -> {
+                                     final CompiledXPath aXPath;
+                                     try
+                                     {
+                                       aXPath = m_aHelper.compile (sExpr);
+                                     }
+                                     catch (final XPathException ex)
+                                     {
+                                       // A static error: nothing to print
+                                       return;
+                                     }
+                                     final IXdmNode aDoc = XPathPropertyTestHelper.parse (sXml);
+                                     final IXdmItem aCtx = _getContextItem (aDoc, aSelector.intValue ());
+                                     final String sPrinted = ExprPrinter.getAsString (aXPath.getExpression (), Integer.MAX_VALUE);
+                                     final Wrapper <XdmSequence> aExpected = new Wrapper <> ();
+                                     final String sExpectedError = _getErrorCode ( () -> aExpected.set (m_aHelper.eval (sExpr,
+                                                                                                                        aCtx,
+                                                                                                                        aV,
+                                                                                                                        XdmSequence.EMPTY)));
+                                     final Wrapper <XdmSequence> aActual = new Wrapper <> ();
+                                     final String sActualError = _getErrorCode ( () -> aActual.set (m_aHelper.eval (sPrinted,
+                                                                                                                    aCtx,
+                                                                                                                    aV,
+                                                                                                                    XdmSequence.EMPTY)));
+                                     final String sMsg = "'" + sExpr + "' printed as '" + sPrinted + "'";
+                                     assertEquals (sMsg, sExpectedError, sActualError);
+                                     if (sExpectedError == null)
+                                       _assertSameResult (sMsg, aExpected.get (), aActual.get ());
+                                   });
+  }
+
+  /**
+   * {@link CompiledXPath#explain()} changes nothing that an evaluation reads: an expression
+   * explained before its first evaluation and again between two evaluations gives the same items
+   * or the same error as one that is never explained, and explaining raises no error.
+   */
+  @Test
+  public void testExplainChangesNothing ()
+  {
+    new PropertyChecker ().setTries (1000)
+                          .forAll (XPathPropertyTestHelper.DOCUMENTS,
+                                   Generators.oneOf (RANDOM_EXPRESSIONS, Generators.of (PATHS)),
+                                   Generators.ints (0, 20),
+                                   VALUES,
+                                   (sXml, sExpr, aSelector, aV) -> {
+                                     final XPathPropertyTestHelper aPlain = new XPathPropertyTestHelper ();
+                                     final XPathPropertyTestHelper aExplained = new XPathPropertyTestHelper ();
+                                     final CompiledXPath aXPath;
+                                     try
+                                     {
+                                       aXPath = aExplained.compile (sExpr);
+                                     }
+                                     catch (final XPathException ex)
+                                     {
+                                       return;
+                                     }
+                                     final IXdmNode aDoc = XPathPropertyTestHelper.parse (sXml);
+                                     final IXdmItem aCtx = _getContextItem (aDoc, aSelector.intValue ());
+                                     final Wrapper <XdmSequence> aExpected = new Wrapper <> ();
+                                     final String sExpectedError = _getErrorCode ( () -> aExpected.set (aPlain.eval (sExpr,
+                                                                                                                     aCtx,
+                                                                                                                     aV,
+                                                                                                                     XdmSequence.EMPTY)));
+                                     final String sText = aXPath.explain ().getAsText ();
+                                     for (int nRound = 0; nRound < 2; ++nRound)
+                                     {
+                                       final Wrapper <XdmSequence> aActual = new Wrapper <> ();
+                                       final String sActualError = _getErrorCode ( () -> aActual.set (aExplained.eval (sExpr,
+                                                                                                                       aCtx,
+                                                                                                                       aV,
+                                                                                                                       XdmSequence.EMPTY)));
+                                       assertEquals (sExpr + " round " + nRound, sExpectedError, sActualError);
+                                       if (sExpectedError == null)
+                                         _assertSameResult (sExpr + " round " + nRound, aExpected.get (), aActual.get ());
+                                       // Explaining again gives the same explanation
+                                       assertEquals (sExpr, sText, aXPath.explain ().getAsText ());
+                                     }
                                    });
   }
 }

@@ -110,6 +110,12 @@ Avoid:
 
 ## Measuring
 
+To see which of these rules a given expression or stylesheet gets, ask phoxtrot: `CompiledXPath.explain ()` and
+`XsltExecutable.explain ()` (or the CLI commands `xpath explain` and `xslt explain`) list per part of an expression the
+fast path it takes (`exists`, `evaluation` of predicates, `memo`, `kept`, `name-index`) and per template rule where the
+rule index keeps it (`index="every node"` marks a rule tested against every node) and how its pattern is matched
+(`matcher="direct"` or a search).
+
 `phoxtrot-xslt-benchmark` (JMH) has workloads for most of these rules, e.g. the groups `schematron` (rule index,
 pattern shapes, code lists), `filter` (candidate predicates), `recursion` (position predicates), `expr` (function
 calls, the preceding axis) and `small` (threading modes). To find what dominates a real stylesheet, profile it with

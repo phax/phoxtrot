@@ -21,8 +21,8 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   workload needs such a check, and its case ID in both `EWorkloadGroup.getAllCaseIDs` and the `@Param` list of its JMH
   class. Reports: `docs/benchmarks/` (dated reports before the rename use the old module and package names).
 - Command line client (`phoxtrot-cli`, package `com.helger.phoxtrot.cli`, modelled on `../xmlperm/ph-xmlperm-cli`):
-  picocli, shaded executable JAR (not in the BOM), groups `xslt` (`check`, `run`), `xpath` (`check`, `streamability`,
-  `eval`) and `xsd` (`check`, `validate`); exit codes 0/1/2/3 (`PhoxtrotCli.EXIT_*`). Secure by default: every file
+  picocli, shaded executable JAR (not in the BOM), groups `xslt` (`check`, `run`, `explain`), `xpath` (`check`, `streamability`,
+  `eval`, `explain`) and `xsd` (`check`, `validate`); exit codes 0/1/2/3 (`PhoxtrotCli.EXIT_*`). Secure by default: every file
   read goes through `CliResourceResolver` (local files only, no external entities, only below the folders of the files
   on the command line and `--resource-dir`, unless `--allow-file-access`); `xsl:result-document` with `href` only with
   `--result-documents DIR` (`setSecondaryResultsAllowed`), its results written by the CLI and confined to `DIR`;
@@ -106,7 +106,7 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   unlimited.
 - Public API of `phoxtrot-xpath` (source compatible within 0.x, listed in README "XPath API" and in
   `com.helger.phoxtrot.xpath/package-info.java`): `XPathCompiler`, `CompiledXPath`, `XPathException`, `EThreading`,
-  `LargeStackRunner`, `XPathStreamabilityAnalyzer` (with `XPathStreamabilityResult`, `XPathStreamabilityReason`,
+  `LargeStackRunner`, `ExplainNode`, `XPathStreamabilityAnalyzer` (with `XPathStreamabilityResult`, `XPathStreamabilityReason`,
   `XPathStreamabilityBinding`, `EStreamabilityVerdict`, `EStreamabilityConstruct`, `EStreamContextMode`),
   `StaticContext`, `DynamicContext`, `IResourceResolver`, `ResourceUri`, `VariableFrame`, `VariableFrameLayout`,
   `VariableSlot`, `FunctionLibrary`, `IXPathFunction`,
@@ -200,6 +200,17 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   on a line that is nothing but a list of backticked names, never a name in prose.
 - `docs/PERFORMANCE-GUIDELINES.md` (linked from README "Performance") tells users which shapes the fast paths cover;
   a change that adds, widens or removes a fast path updates it in the same change.
+- Explain (`CompiledXPath.explain ()`, `XsltExecutable.explain ()`, `ExplainNode`; CLI `xpath explain`, `xslt explain`)
+  must cost nothing at run time: every compiled node explains itself in its own virtual method
+  (`AbstractCompiledExpr.explainContent`, called only through `ExplainContext.add`, depth-limited), `CompiledXsltPattern.explain`,
+  `Mode.explain` (read from the built rule index), `CompiledStylesheet.explain`; no field or flag on an evaluation path
+  and no explain data kept per compilation. A decision made at run time is computed again from the static context
+  (`XPathEvaluator._getPredicateEvaluation`, `_isPositionRangePredicate`, the memo plan through the plan creator, the
+  function through `FunctionLibrary.getFunction`), never read from or written to a run cache; only the resolution cache
+  of a call site may be filled (the memo plan creator does), with the value every evaluation fills it with. A new fast
+  path gets its line in the explanation; `ExprPrinter` (package `ast`, internal) prints expressions back as XPath text
+  (`XPathEvaluatorPropertyTest.testPrintedExpressionMeansTheSame`), and `testExplainChangesNothing` (xpath, xslt)
+  guards the rule. Template bodies are not explained (their instructions are closures without a tree to walk).
 - Keep `README.md` in sync like a wiki page: status figures, the module table and the setup sections are updated in the
   same change that makes them wrong.
 - Schema documents are never read from the network. `IXdmSchemaProvider.compile (sources, bReadReferencedFiles)`

@@ -20,6 +20,7 @@ import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
 import com.helger.annotation.concurrent.Immutable;
+import com.helger.phoxtrot.xpath.ExplainNode;
 import com.helger.phoxtrot.xpath.ast.IExpr;
 import com.helger.phoxtrot.xpath.context.DynamicContext;
 import com.helger.phoxtrot.xpath.ops.Atomizer;
@@ -116,6 +117,50 @@ public abstract class AbstractCompiledExpr
   {
     return !evaluate (aCtx).isEmpty ();
   }
+
+  /**
+   * The name of the explanation node of this node (see
+   * {@link XPathEvaluator#explain(AbstractCompiledExpr, com.helger.phoxtrot.xpath.context.StaticContext, ExplainNode)}):
+   * the simple class name without the suffix <code>Node</code>, in lower case with hyphens, e.g.
+   * <code>function-call</code> for <code>FunctionCallNode</code>.
+   *
+   * @return The name. Never <code>null</code>.
+   */
+  @NonNull
+  final String getExplainName ()
+  {
+    String sClass = getClass ().getSimpleName ();
+    if (sClass.endsWith ("Node") && sClass.length () > 4)
+      sClass = sClass.substring (0, sClass.length () - 4);
+    final StringBuilder aSB = new StringBuilder (sClass.length () + 4);
+    for (int i = 0; i < sClass.length (); ++i)
+    {
+      final char c = sClass.charAt (i);
+      if (Character.isUpperCase (c))
+      {
+        if (i > 0)
+          aSB.append ('-');
+        aSB.append (Character.toLowerCase (c));
+      }
+      else
+        aSB.append (c);
+    }
+    return aSB.toString ();
+  }
+
+  /**
+   * Add what the compilation decided for this node to its explanation node, and the explanation
+   * of its compiled children through {@link ExplainContext#add(AbstractCompiledExpr, ExplainNode, String)}.
+   * Evaluation never calls it, and it must not change any state that an evaluation reads. This
+   * implementation adds nothing.
+   *
+   * @param aEC
+   *        The explanation context.
+   * @param aNode
+   *        The explanation node of this node, with its name and expression already set.
+   */
+  void explainContent (@NonNull final ExplainContext aEC, @NonNull final ExplainNode aNode)
+  {}
 
   @Override
   public String toString ()

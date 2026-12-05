@@ -22,9 +22,9 @@ scripts and below).
 
 | Script | Shows |
 |--------|-------|
-| `1-xslt-check.sh` | `xslt check`: the static error in `broken.xsl` with line and column; `--streamable` accepts `streamable.xsl` and rejects `not-streamable.xsl` |
+| `1-xslt-check.sh` | `xslt check`: the static error in `broken.xsl` with line and column; `--streamable` accepts `streamable.xsl` and rejects `not-streamable.xsl`; `xslt explain` of `invoice-to-html.xsl` |
 | `2-xslt-run.sh` | `xslt run`: HTML with a parameter, the failing assertion for `invoice-invalid.xml`, `--trace`, `--streamed`, and `split.xsl` rejected without and run with `--result-documents`. Results go to `target/` (not under version control) |
-| `3-xpath.sh` | `xpath check` with a syntax error, `--static-typing`, `xpath streamability` in streamed and burst mode, `xpath eval` against both invoices |
+| `3-xpath.sh` | `xpath check` with a syntax error, `--static-typing`, `xpath explain --format xml`, `xpath streamability` in streamed and burst mode, `xpath eval` against both invoices |
 | `4-xsd.sh` | `xsd check` with XSD 1.0 (fails: `xs:assert`) and 1.1, `xsd validate` of both invoices |
 
 With Docker, run the commands of the scripts in this folder, e.g.

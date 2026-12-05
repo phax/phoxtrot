@@ -164,6 +164,26 @@ public final class CompiledXPath
   }
 
   /**
+   * Explain how the expression was compiled: one node per compiled node with the expression as
+   * text and the fast paths it takes (early exit, the name index, candidate and position
+   * predicates, the memo of calls and filters, kept values, how variables are looked up). The
+   * explanation describes the compiled form that {@link #evaluate(DynamicContext)} uses; it costs
+   * nothing at run time and changes nothing an evaluation reads.
+   *
+   * @return The explanation, an <code>xpath</code> node with the source as attribute and the
+   *         explanation of the expression as its only child. Never <code>null</code>.
+   * @since 0.6.0
+   */
+  @NonNull
+  public ExplainNode explain ()
+  {
+    final ExplainNode ret = new ExplainNode ("xpath");
+    ret.setAttribute ("source", m_sSource);
+    XPathEvaluator.explain (_getCompiled (), m_aStaticCtx, ret);
+    return ret;
+  }
+
+  /**
    * The effective boolean value of the expression, with the static context as
    * in {@link #evaluate(DynamicContext)}. Paths and filter expressions stop at
    * the first decisive item

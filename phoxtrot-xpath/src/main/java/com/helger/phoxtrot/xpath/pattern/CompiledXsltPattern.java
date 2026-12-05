@@ -20,6 +20,7 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -36,9 +37,11 @@ import com.helger.phoxtrot.xdm.ENodeKind;
 import com.helger.phoxtrot.xdm.IXdmItem;
 import com.helger.phoxtrot.xdm.IXdmNode;
 import com.helger.phoxtrot.xdm.XdmQName;
+import com.helger.phoxtrot.xpath.ExplainNode;
 import com.helger.phoxtrot.xpath.XPathException;
 import com.helger.phoxtrot.xpath.ast.EAxis;
 import com.helger.phoxtrot.xpath.ast.ENodeTestKind;
+import com.helger.phoxtrot.xpath.ast.ExprPrinter;
 import com.helger.phoxtrot.xpath.ast.ExprWalker;
 import com.helger.phoxtrot.xpath.ast.IExpr;
 import com.helger.phoxtrot.xpath.ast.NodeTest;
@@ -715,5 +718,131 @@ public final class CompiledXsltPattern implements XsltPattern
   public String toString ()
   {
     return m_sSource;
+  }
+
+  /** @return The names as a space separated list of EQNames. */
+  @NonNull
+  private static String _getNameList (@NonNull final List <XdmQName> aNames)
+  {
+    final StringBuilder aSB = new StringBuilder ();
+    for (final XdmQName aName : aNames)
+    {
+      if (aSB.length () > 0)
+        aSB.append (' ');
+      aSB.append (aName.getEQName ());
+    }
+    return aSB.toString ();
+  }
+
+  /**
+   * @return <code>true</code> if a predicate of a step of the path may give a number, which the
+   *         direct matcher cannot decide (see {@link ExprWalker#isFocusFreeBoolean(IExpr)}).
+   */
+  private static boolean _hasPossiblyNumericPredicate (final IExpr.@NonNull PathExpr aPath)
+  {
+    for (final IExpr.StepExpr aStep : aPath.steps ())
+      for (final IExpr aPredicate : aStep.predicates ())
+        if (!ExprWalker.isFocusFreeBoolean (aPredicate))
+          return true;
+    return false;
+  }
+
+  /**
+   * Add the explanation of the compiled predicates (and the start and postfix expressions) of a
+   * pattern part, in the order of the steps. A pattern without a static context is explained
+   * with the default one.
+   */
+  private void _explainPredicates (@NonNull final IExpr aPart, @NonNull final ExplainNode aNode)
+  {
+    final StaticContext aStaticCtx = m_aStaticCtx != null ? m_aStaticCtx : new StaticContext ();
+    final ICommonsList <IExpr> aStack = new CommonsArrayList <> (aPart);
+    while (aStack.isNotEmpty ())
+    {
+      final IExpr aCur = aStack.removeLast ();
+      final AbstractCompiledExpr aCompiled = m_aCompiled.get (aCur);
+      if (aCompiled != null)
+      {
+        XPathEvaluator.explain (aCompiled, aStaticCtx, aNode).setAttribute ("role", "predicate");
+        continue;
+      }
+      if (aCur instanceof final IExpr.SetExpr aSet)
+      {
+        aStack.add (aSet.right ());
+        aStack.add (aSet.left ());
+      }
+      else
+        if (aCur instanceof final IExpr.PathExpr aPath)
+        {
+          final List <IExpr.StepExpr> aSteps = aPath.steps ();
+          // Pushed in reverse, so that they come out in the order of the steps
+          for (int i = aSteps.size () - 1; i >= 0; --i)
+          {
+            final IExpr.StepExpr aStep = aSteps.get (i);
+            for (int j = aStep.predicates ().size () - 1; j >= 0; --j)
+              aStack.add (aStep.predicates ().get (j));
+            if (aStep.postfix () != null)
+              aStack.add (aStep.postfix ());
+          }
+          if (aPath.start () != null)
+            aStack.add (aPath.start ());
+        }
+    }
+  }
+
+  /**
+   * Explain how the pattern is matched: the names and node kinds the rule and key indexes use
+   * ({@link #getFinalNames()}, {@link #getParentNames()}, {@link #getNodeKinds()}), and per path
+   * of a union of paths its matcher: <code>direct</code> (bottom-up along the parents, see
+   * {@link PatternMatcher.DirectPath}), <code>search, last step pre-tested</code>
+   * ({@link PatternMatcher.LastStepPredicates}) or <code>search</code>; with the explanation of
+   * the compiled predicates the matcher evaluates.
+   */
+  @Override
+  @NonNull
+  public ExplainNode explain (@NonNull final ExplainNode aParent)
+  {
+    final ExplainNode ret = aParent.addChild ("pattern");
+    ret.setAttribute ("source", m_sSource);
+    ret.setAttribute ("default-priority", Double.toString (m_dDefaultPriority));
+    if (m_aFinalNames != null)
+    {
+      if (!m_aFinalNames.elementNames ().isEmpty ())
+        ret.setAttribute ("element-names", _getNameList (m_aFinalNames.elementNames ()));
+      if (!m_aFinalNames.attributeNames ().isEmpty ())
+        ret.setAttribute ("attribute-names", _getNameList (m_aFinalNames.attributeNames ()));
+    }
+    if (m_aParentNames != null)
+      ret.setAttribute ("parent-names", _getNameList (m_aParentNames));
+    if (m_aNodeKinds != null)
+    {
+      final StringBuilder aSB = new StringBuilder ();
+      for (final ENodeKind eKind : m_aNodeKinds)
+      {
+        if (aSB.length () > 0)
+          aSB.append (' ');
+        aSB.append (eKind.name ().toLowerCase (Locale.ROOT));
+      }
+      ret.setAttribute ("node-kinds", aSB.toString ());
+    }
+    if (m_aUnionPaths == null)
+    {
+      ret.setAttribute ("matcher", "search");
+      _explainPredicates (m_aExpr, ret);
+    }
+    else
+      for (int i = 0; i < m_aUnionPaths.size (); ++i)
+      {
+        final IExpr.PathExpr aPath = m_aUnionPaths.get (i);
+        final ExplainNode aPathNode = ret.addChild ("pattern-path");
+        aPathNode.setAttribute ("expr", ExprPrinter.getAsString (aPath));
+        final String sMatcher;
+        if (m_aDirectPaths[i] != null)
+          sMatcher = _hasPossiblyNumericPredicate (aPath) ? "direct, a numeric predicate value hands it to the search" : "direct";
+        else
+          sMatcher = m_aLastStepPredicates[i] != null ? "search, last step pre-tested" : "search";
+        aPathNode.setAttribute ("matcher", sMatcher);
+        _explainPredicates (aPath, aPathNode);
+      }
+    return ret;
   }
 }

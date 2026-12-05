@@ -18,6 +18,7 @@ package com.helger.phoxtrot.xslt.model;
 
 import java.io.OutputStream;
 import java.io.Writer;
+import java.util.Comparator;
 
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
@@ -39,17 +40,21 @@ import com.helger.collection.commons.ICommonsOrderedMap;
 import com.helger.collection.commons.ICommonsSet;
 import com.helger.phoxtrot.xdm.XdmQName;
 import com.helger.phoxtrot.xdm.schema.IXdmSchemaSet;
+import com.helger.phoxtrot.xpath.ExplainNode;
+import com.helger.phoxtrot.xpath.ast.ExprPrinter;
 import com.helger.phoxtrot.xpath.ast.SeqType;
 import com.helger.phoxtrot.xpath.context.StaticContext;
 import com.helger.phoxtrot.xpath.context.VariableSlot;
 import com.helger.phoxtrot.xpath.fn.FormatDecimalFormat;
 import com.helger.phoxtrot.xpath.fn.FunctionLibrary;
+import com.helger.phoxtrot.xpath.pattern.PatternFinalNames;
 import com.helger.phoxtrot.xpath.value.XdmSequence;
 import com.helger.phoxtrot.xslt.XsltEvaluation;
 import com.helger.phoxtrot.xslt.XsltExecutable;
 import com.helger.phoxtrot.xslt.XsltTransformRequest;
 import com.helger.phoxtrot.xslt.XsltTransformResult;
 import com.helger.phoxtrot.xslt.compile.StaticContexts;
+import com.helger.phoxtrot.xslt.compile.XPathExpr;
 import com.helger.phoxtrot.xslt.pkg.PackageModel;
 import com.helger.phoxtrot.xslt.pkg.PackageUnit;
 import com.helger.phoxtrot.xslt.runtime.XsltTransformer;
@@ -840,5 +845,97 @@ public final class CompiledStylesheet implements XsltExecutable
   public XsltEvaluation createEvaluation (@NonNull final XsltTransformRequest aRequest)
   {
     return new XsltEvaluation (this, aRequest);
+  }
+
+  /**
+   * For the explanation: whether the principal result can be written while it is built (see
+   * <code>XsltTransformer._createDrain</code>), as far as the stylesheet decides it; output
+   * properties of a request and the serialization parameters can still prevent it.
+   */
+  @NonNull
+  private String _getWriteWhileBuilt ()
+  {
+    if (isSchemaAware ())
+      return "no (schema-aware)";
+    if (m_bHasResultDocument)
+      return "no (xsl:result-document)";
+    final String sMethod = m_aOutput.getMethod ();
+    if (sMethod == null)
+      return "no (no explicit output method; SAX results only)";
+    if (!m_aOutput.isBuildTree (sMethod))
+      return "no (no tree is built)";
+    return "yes, if the serialization parameters allow it";
+  }
+
+  /**
+   * For the explanation: a key and whether its index is built from the document's name index
+   * (every match pattern ends in exact names) or by a walk over the tree.
+   */
+  private static void _explainKey (@NonNull final XdmQName aName,
+                                   @NonNull final ICommonsList <KeyDefinition> aDefs,
+                                   @NonNull final ExplainNode aParent)
+  {
+    final ExplainNode aNode = aParent.addChild ("key");
+    aNode.setAttribute ("name", aName.getEQName ());
+    boolean bFromNames = true;
+    for (final KeyDefinition aDef : aDefs)
+    {
+      final PatternFinalNames aNames = aDef.getMatch ().pattern ().getFinalNames ();
+      if (aNames == null)
+        bFromNames = false;
+    }
+    aNode.setAttribute ("index", bFromNames ? "from the name index" : "tree walk");
+    for (final KeyDefinition aDef : aDefs)
+    {
+      aDef.getMatch ().pattern ().explain (aNode);
+      if (aDef.getUse () != null)
+        aDef.getUse ().explain (aNode).setAttribute ("role", "use");
+    }
+  }
+
+  @Override
+  @NonNull
+  public ExplainNode explain ()
+  {
+    final ExplainNode ret = new ExplainNode ("stylesheet");
+    ret.setAttribute ("default-mode", m_aDefaultMode.equals (Mode.UNNAMED) ? "#unnamed" : m_aDefaultMode.getEQName ());
+    if (isSchemaAware ())
+      ret.setAttribute ("schema-aware", "true");
+    final ExplainNode aOutput = ret.addChild ("output");
+    if (m_aOutput.getMethod () != null)
+      aOutput.setAttribute ("method", m_aOutput.getMethod ());
+    aOutput.setAttribute ("write-while-built", _getWriteWhileBuilt ());
+    for (final Mode aMode : m_aModes.values ())
+      aMode.explain (ret);
+    for (final UserFunction aFunction : m_aFunctionsList)
+    {
+      final ExplainNode aNode = ret.addChild ("function");
+      aNode.setAttribute ("name", aFunction.getName ().getEQName ());
+      aNode.setAttribute ("arity", Integer.toString (aFunction.getArity ()));
+      aNode.setAttribute ("pure", Boolean.toString (aFunction.isDeterministic ()));
+      aNode.setAttribute ("run-independent", Boolean.toString (aFunction.isRunIndependent ()));
+      for (final XPathExpr aExpr : aFunction.getBodyExpressions ())
+        aExpr.explain (aNode);
+    }
+    for (final VariableDef aVar : m_aGlobals.values ())
+    {
+      final ExplainNode aNode = ret.addChild (aVar.getKind () == VariableDef.EKind.GLOBAL_PARAM ? "param" : "variable");
+      aNode.setAttribute ("name", aVar.getName ().getEQName ());
+      if (aVar.getAs () != null)
+        aNode.setAttribute ("as", ExprPrinter.getAsString (aVar.getAs ()));
+      if (m_aStaticValues.containsKey (aVar.getName ()))
+        aNode.setAttribute ("static", "true");
+      if (aVar.getSelect () != null)
+        aVar.getSelect ().explain (aNode);
+      else
+        if (aVar.getBody () != null)
+          aNode.setAttribute ("value", "sequence constructor");
+    }
+    // The keys are kept in a hash map: sorted by name for a stable explanation
+    final ICommonsList <XdmQName> aKeyNames = new CommonsArrayList <> (m_aKeys.keySet ());
+    aKeyNames.sort (Comparator.comparing (XdmQName::getEQName));
+    for (final XdmQName aKeyName : aKeyNames)
+      _explainKey (aKeyName, m_aKeys.get (aKeyName), ret);
+    return ret;
   }
 }

@@ -32,7 +32,7 @@ import picocli.CommandLine.Spec;
 @Command (name = "xslt",
           mixinStandardHelpOptions = true,
           description = "Check and run XSLT 3.0 stylesheets.",
-          subcommands = { XsltCheckCommand.class, XsltRunCommand.class })
+          subcommands = { XsltCheckCommand.class, XsltRunCommand.class, XsltExplainCommand.class })
 @NotThreadSafe
 final class XsltCommand implements Callable <Integer>
 {

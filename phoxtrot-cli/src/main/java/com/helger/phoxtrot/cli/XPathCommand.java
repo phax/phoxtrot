@@ -32,7 +32,7 @@ import picocli.CommandLine.Spec;
 @Command (name = "xpath",
           mixinStandardHelpOptions = true,
           description = "Check, analyse and evaluate XPath 3.1 expressions.",
-          subcommands = { XPathCheckCommand.class, XPathStreamabilityCommand.class, XPathEvalCommand.class })
+          subcommands = { XPathCheckCommand.class, XPathStreamabilityCommand.class, XPathEvalCommand.class, XPathExplainCommand.class })
 @NotThreadSafe
 final class XPathCommand implements Callable <Integer>
 {

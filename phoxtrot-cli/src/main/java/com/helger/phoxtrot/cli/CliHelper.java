@@ -28,6 +28,7 @@ import com.helger.phoxtrot.xdm.XdmParseException;
 import com.helger.phoxtrot.xdm.XdmParser;
 import com.helger.phoxtrot.xdm.XdmQName;
 import com.helger.phoxtrot.xdm.XmlNames;
+import com.helger.phoxtrot.xpath.ExplainNode;
 import com.helger.phoxtrot.xpath.XPathException;
 import com.helger.phoxtrot.xpath.context.StaticContext;
 import com.helger.phoxtrot.xslt.XsltException;
@@ -50,6 +51,26 @@ final class CliHelper
    */
   record NameValue (@NonNull String name, @Nullable String value)
   {}
+
+  /** The output formats of the explain commands. */
+  enum EExplainFormat
+  {
+    /** Indented text, one line per node. */
+    text,
+    /** An XML fragment, one element per node. */
+    xml;
+
+    /**
+     * @param aNode
+     *        The explanation to write.
+     * @return The explanation in this format. Never <code>null</code>.
+     */
+    @NonNull
+    String format (@NonNull final ExplainNode aNode)
+    {
+      return this == xml ? aNode.getAsXml () : aNode.getAsText ();
+    }
+  }
 
   private CliHelper ()
   {}

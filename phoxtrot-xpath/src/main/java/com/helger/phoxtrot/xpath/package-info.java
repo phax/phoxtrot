@@ -24,7 +24,7 @@
  * Public API, kept source compatible within 0.x (a change is listed in the release notes):
  * <ul>
  * <li>this package: <code>XPathCompiler</code>, <code>CompiledXPath</code>, <code>XPathException</code>,
- * <code>EThreading</code>, <code>LargeStackRunner</code>, <code>XPathStreamabilityAnalyzer</code>,
+ * <code>EThreading</code>, <code>LargeStackRunner</code>, <code>ExplainNode</code>, <code>XPathStreamabilityAnalyzer</code>,
  * <code>XPathStreamabilityResult</code>, <code>XPathStreamabilityReason</code>, <code>XPathStreamabilityBinding</code>,
  * <code>EStreamabilityVerdict</code>, <code>EStreamabilityConstruct</code>, <code>EStreamContextMode</code></li>
  * <li><code>context</code>: <code>StaticContext</code>, <code>DynamicContext</code>,

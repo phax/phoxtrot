@@ -106,7 +106,7 @@ Boolean aValid = LargeStackRunner.run (() -> Boolean.valueOf (aXPath.evaluateEff
 ```
 
 * Source compatible within 0.x (changes only with a note in "News and noteworthy"): in `com.helger.phoxtrot.xpath`
-  `XPathCompiler`, `CompiledXPath`, `XPathException`, `EThreading`, `LargeStackRunner`,
+  `XPathCompiler`, `CompiledXPath`, `XPathException`, `EThreading`, `LargeStackRunner`, `ExplainNode`,
   `XPathStreamabilityAnalyzer`, `XPathStreamabilityResult`, `XPathStreamabilityReason`, `XPathStreamabilityBinding`,
   `EStreamabilityVerdict`, `EStreamabilityConstruct` and `EStreamContextMode`; `StaticContext`, `DynamicContext`, `IResourceResolver`, `ResourceUri`, `VariableFrame`, `VariableFrameLayout` and `VariableSlot` (`context`);
   `FunctionLibrary` and `IXPathFunction` (`fn`); `SeqType`, `ItemType` and `EOccurrence` (`ast`); `EPosture`, `ESweep`,
@@ -117,6 +117,10 @@ Boolean aValid = LargeStackRunner.run (() -> Boolean.valueOf (aXPath.evaluateEff
   `SeqType`s; the arguments are converted by the XPath 3.1 function conversion rules before the call (see
   `IXPathFunction`). A compiled stylesheet's library is frozen; register into a `createChild ()`.
 * `CompiledXPath.getFreeVariables ()`: the variables of the static context an expression uses, to bind only these.
+* `CompiledXPath.explain ()` and `XsltExecutable.explain ()`: how an expression or a stylesheet was compiled, as an
+  `ExplainNode` tree (`getAsText ()`, `getAsXml ()`): the fast paths each part of an expression takes, and per mode the
+  template rules with their rule index bucket and pattern matcher. Explaining costs nothing at run time and changes
+  nothing a run reads; see [docs/PERFORMANCE-GUIDELINES.md](docs/PERFORMANCE-GUIDELINES.md).
 * Threads: a `CompiledXPath`, a compiled `XsltExecutable` and a compiled `XsdSchema` may be used by several threads at
   once if they are handed over safely (a `final` or `volatile` field, a concurrent collection, an executor); the
   `StaticContext` of a compiled expression must not change afterwards, and a `DynamicContext` (with the function items
@@ -246,8 +250,10 @@ java -jar phoxtrot-cli-x.y.z-shaded.jar <group> <command> [options]
 | Command | Description |
 |---------|-------------|
 | `xslt check STYLESHEET...` | Compile stylesheets and report their static errors with module, line and column, without running them. `--streamable` claims streaming and enforces the streamability rules (XTSE3430) |
+| `xslt explain STYLESHEET...` | Compile stylesheets and print how they were compiled: per mode the template rules with the rule index bucket and the matcher of each pattern, the purity of the functions, global variables, keys, and whether the result can be written while it is built. `--format text\|xml` |
 | `xslt run -s STYLESHEET [SOURCE]` | Run a stylesheet and write the principal result to `-o FILE` (deleted again if the run fails) or the standard output. `-p NAME=VALUE` and `--xparam NAME=XPATH` set parameters, `--initial-template [NAME]` and `--initial-mode NAME` select the start, `--streamed` reads the source as a stream, `--result-documents DIR` allows `xsl:result-document` with `href` and writes its results to `DIR` (UTF-8), `--trace` and `--trace-instructions` print what is entered. `xsl:message` and the trace go to the error output |
 | `xpath check XPATH... / -f FILE...` | Compile expressions and report their static errors with line and column. `--declare NAME[=TYPE]` declares variables, `--static-typing` with `--context-type ITEMTYPE` raises type errors at compile time, `--xslt-functions` knows the XSLT functions |
+| `xpath explain XPATH... / -f FILE...` | Compile expressions and print how they were compiled (early exit, name index, candidate and position predicates, memo, kept values, variable lookup), without evaluating them. `--declare NAME`, `--xpath10-compatibility`, `--xslt-functions`, `--format text\|xml` |
 | `xpath streamability XPATH...` | The streamability verdict (XSLT 3.0 section 19) with posture, sweep and the construct that causes it; `--mode STREAMED\|BURST\|GROUNDED`, `--pattern` for match patterns, `--streamed-var NAME` |
 | `xpath eval XPATH...` | Evaluate expressions against `-c FILE` (optional) and print each result; `--var NAME=VALUE`, `--xvar NAME=XPATH`, `--method adaptive\|xml\|json\|text`, `--indent` |
 | `xsd check SCHEMA...` | Compile schema documents as one schema and report its error |
@@ -299,7 +305,9 @@ by a training run (an XSLT transformation of `examples/basic` of the release) - 
 
 [docs/PERFORMANCE-GUIDELINES.md](docs/PERFORMANCE-GUIDELINES.md) describes how to use the API and how to write XPath
 expressions, match patterns and stylesheets that phoxtrot compiles and runs efficiently, and which patterns defeat
-its optimisations. The JMH workloads are in `phoxtrot-xslt-benchmark`, the reports in `docs/benchmarks/`.
+its optimisations. `CompiledXPath.explain ()`, `XsltExecutable.explain ()` and the CLI commands `xpath explain` and
+`xslt explain` show which of them a given expression or stylesheet gets. The JMH workloads are in
+`phoxtrot-xslt-benchmark`, the reports in `docs/benchmarks/`.
 
 ## Implementation-dependent values
 
@@ -316,6 +324,21 @@ implementation of XSLT 3.0, XPath 3.1 and XSD. Its architecture, its test strate
 basis of this project. See [NOTICE](NOTICE).
 
 # News and noteworthy
+
+v0.6.0 - work in progress
+* New: explain how an expression or a stylesheet was compiled. `CompiledXPath.explain ()` and
+  `XsltExecutable.explain ()` return an `ExplainNode` tree (new public type, written as indented text or XML) with,
+  per compiled node of an expression, the fast paths it takes (early exit and how existence is decided, the name
+  index, candidate, position and existence predicates, the memo of calls and filters, values kept across runs,
+  constant sequences and maps, slot or name lookup of variables), and per mode the template rules in search order with
+  their rule index bucket (by name, by parent name, by node kind, every node) and the matcher of each pattern path
+  (direct, search with the last-step pre-test, search); further the purity of stylesheet functions with their body
+  expressions, global variables, keys (built from the name index or by a tree walk) and whether the principal result
+  can be written while it is built. Template bodies are not explained yet. Explain adds no field and no test to the
+  evaluation paths; it changes nothing a run reads (property tests in `phoxtrot-xpath` and `phoxtrot-xslt`)
+* New CLI commands `xpath explain` and `xslt explain` (`--format text|xml`)
+* `XsltExecutable` has a new default method `explain ()` (throws `UnsupportedOperationException` for other implementations)
+* The modules are on version 0.6.0-SNAPSHOT (new public API)
 
 v0.5.2 - 2026-12-05
 * The pattern `/` is decided without the general path search (a parentless document node).

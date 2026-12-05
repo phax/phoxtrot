@@ -84,6 +84,21 @@ final class CallMemo
       m_bEligible = bEligible;
       m_bUsesFocus = bUsesFocus;
     }
+
+    /** @return <code>true</code> if the expression is kept per run. */
+    boolean isEligible ()
+    {
+      return m_bEligible;
+    }
+
+    /**
+     * @return <code>true</code> if the expression reads the focus, so that it is only kept at the
+     *         focus of the innermost loop.
+     */
+    boolean isUsesFocus ()
+    {
+      return m_bUsesFocus;
+    }
   }
 
   /**

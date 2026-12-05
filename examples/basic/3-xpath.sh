@@ -29,6 +29,9 @@ phoxtrot xpath check "${NS[@]}" -f total-check.xpath -f cardinality.xpath 'count
 # With static typing: total-check.xpath passes, cardinality.xpath fails with XPTY0004 - exit code 1
 phoxtrot xpath check "${NS[@]}" --static-typing --context-type 'document-node()' -f total-check.xpath -f cardinality.xpath
 
+# How an expression was compiled: early exit, name index, candidate predicates, as XML
+phoxtrot xpath explain "${NS[@]}" --format xml -f total-check.xpath
+
 # Streamability: the sum is consuming (streamable), the positional filter is free-ranging - exit code 1
 phoxtrot xpath streamability "${NS[@]}" 'sum(inv:Line/@price)' 'inv:Line[last()]'
 # but needs only the subtree of the context node: fine in burst mode

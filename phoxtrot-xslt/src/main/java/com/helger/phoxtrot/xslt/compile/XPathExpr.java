@@ -20,6 +20,7 @@ import org.jspecify.annotations.NonNull;
 
 import com.helger.annotation.concurrent.Immutable;
 import com.helger.phoxtrot.xdm.IXdmItem;
+import com.helger.phoxtrot.xpath.ExplainNode;
 import com.helger.phoxtrot.xpath.ast.IExpr;
 import com.helger.phoxtrot.xpath.context.DynamicContext;
 import com.helger.phoxtrot.xpath.context.StaticContext;
@@ -184,6 +185,26 @@ public final class XPathExpr
       bFirst = false;
     }
     return aSB.toString ();
+  }
+
+  /**
+   * Explain how the expression was compiled (see
+   * {@link XPathEvaluator#explain(AbstractCompiledExpr, StaticContext, ExplainNode)}): an
+   * <code>xpath</code> node with the source text and the explanation of the compiled expression as
+   * its child.
+   *
+   * @param aParent
+   *        The explanation node to add to.
+   * @return The new <code>xpath</code> node. Never <code>null</code>.
+   * @since 0.6.0
+   */
+  @NonNull
+  public ExplainNode explain (@NonNull final ExplainNode aParent)
+  {
+    final ExplainNode ret = aParent.addChild ("xpath");
+    ret.setAttribute ("source", m_sSource);
+    XPathEvaluator.explain (m_aCompiled, m_aStaticContext, ret);
+    return ret;
   }
 
   @Override

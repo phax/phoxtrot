@@ -19,6 +19,8 @@ package com.helger.phoxtrot.xslt.model;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 import org.jspecify.annotations.NonNull;
@@ -33,6 +35,7 @@ import com.helger.phoxtrot.xdm.ENodeKind;
 import com.helger.phoxtrot.xdm.IXdmItem;
 import com.helger.phoxtrot.xdm.IXdmNode;
 import com.helger.phoxtrot.xdm.XdmQName;
+import com.helger.phoxtrot.xpath.ExplainNode;
 import com.helger.phoxtrot.xpath.pattern.PatternFinalNames;
 import com.helger.phoxtrot.xslt.tree.XslElement;
 import com.helger.phoxtrot.xslt.tree.XsltNames;
@@ -489,6 +492,97 @@ public final class Mode
     if (aItem instanceof final IXdmNode aNode)
       return m_aUnnamedRulesByKind[aNode.getKind ().ordinal ()];
     return m_aUnnamedRules;
+  }
+
+  /** @return <code>true</code> if the ascending array contains the value. */
+  private static boolean _contains (@Nullable final int [] aArray, final int nValue)
+  {
+    return aArray != null && Arrays.binarySearch (aArray, nValue) >= 0;
+  }
+
+  /** @return The names under which the index keeps a rule, as a space separated list. */
+  @NonNull
+  private static String _getIndexNames (@NonNull final ICommonsMap <XdmQName, int []> aIndex, final int nRule)
+  {
+    final ICommonsList <String> aNames = new CommonsArrayList <> ();
+    for (final Map.Entry <XdmQName, int []> aEntry : aIndex.entrySet ())
+      if (_contains (aEntry.getValue (), nRule))
+        aNames.add (aEntry.getKey ().getEQName ());
+    // The index is a hash map: sort for a stable explanation
+    aNames.sort (Comparator.naturalOrder ());
+    return String.join (" ", aNames);
+  }
+
+  /**
+   * For the explanation: where the rule index keeps a rule, read from the index itself.
+   *
+   * @param nRule
+   *        The position of the rule in {@link #rules()}.
+   * @param aNode
+   *        The explanation node of the rule.
+   */
+  private void _explainIndex (final int nRule, @NonNull final ExplainNode aNode)
+  {
+    if (m_aUnnamedRules == null)
+      return;
+    final String sElements = _getIndexNames (m_aElementRules, nRule);
+    final String sAttributes = _getIndexNames (m_aAttributeRules, nRule);
+    final String sParents = _getIndexNames (m_aParentRules, nRule);
+    if (!sElements.isEmpty () || !sAttributes.isEmpty ())
+    {
+      aNode.setAttribute ("index", "by name");
+      if (!sElements.isEmpty ())
+        aNode.setAttribute ("index-elements", sElements);
+      if (!sAttributes.isEmpty ())
+        aNode.setAttribute ("index-attributes", sAttributes);
+      return;
+    }
+    if (!sParents.isEmpty ())
+    {
+      aNode.setAttribute ("index", "by parent name");
+      aNode.setAttribute ("index-parents", sParents);
+      return;
+    }
+    final ICommonsList <String> aKinds = new CommonsArrayList <> ();
+    final ENodeKind [] aAllKinds = ENodeKind.values ();
+    for (final ENodeKind eKind : aAllKinds)
+      if (_contains (m_aUnnamedRulesByKind[eKind.ordinal ()], nRule))
+        aKinds.add (eKind.name ().toLowerCase (Locale.ROOT));
+    aNode.setAttribute ("index", aKinds.size () == aAllKinds.length ? "every node" : "by node kind");
+    if (aKinds.size () < aAllKinds.length)
+      aNode.setAttribute ("index-kinds", String.join (" ", aKinds));
+  }
+
+  /**
+   * Explain the mode: its settings, whether it has a rule index ({@link #MIN_INDEXED_RULES}), and
+   * its template rules in the order the rule search tries them, each with its priority, import
+   * precedence, where the index keeps it (by element or attribute name, by parent name, by node
+   * kind, or tested for every node) and the explanation of its pattern.
+   *
+   * @param aParent
+   *        The explanation node to add to.
+   * @return The new <code>mode</code> node. Never <code>null</code>.
+   * @since 0.6.0
+   */
+  @NonNull
+  public ExplainNode explain (@NonNull final ExplainNode aParent)
+  {
+    final ExplainNode ret = aParent.addChild ("mode");
+    ret.setAttribute ("name", toString ());
+    ret.setAttribute ("on-no-match", m_eOnNoMatch.getID ());
+    ret.setAttribute ("rules", Integer.toString (m_aRules.size ()));
+    ret.setAttribute ("rule-index",
+                      m_aUnnamedRules != null ? "yes" : "no (fewer than " + MIN_INDEXED_RULES + " rules)");
+    for (int i = 0; i < m_aRules.size (); ++i)
+    {
+      final TemplateRule aRule = m_aRules.get (i);
+      final ExplainNode aRuleNode = ret.addChild ("rule");
+      aRuleNode.setAttribute ("priority", Double.toString (aRule.getPriority ()));
+      aRuleNode.setAttribute ("precedence", Integer.toString (aRule.getPrecedence ()));
+      _explainIndex (i, aRuleNode);
+      aRule.getPattern ().pattern ().explain (aRuleNode);
+    }
+    return ret;
   }
 
   @Override

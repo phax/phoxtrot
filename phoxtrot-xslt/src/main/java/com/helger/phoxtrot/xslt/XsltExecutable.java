@@ -26,6 +26,7 @@ import org.xml.sax.SAXException;
 import org.xml.sax.ext.LexicalHandler;
 
 import com.helger.phoxtrot.xdm.schema.IXdmSchemaSet;
+import com.helger.phoxtrot.xpath.ExplainNode;
 import com.helger.phoxtrot.xpath.context.StaticContext;
 
 /**
@@ -229,5 +230,24 @@ public interface XsltExecutable
   default boolean isStripInputTypeAnnotations ()
   {
     return false;
+  }
+
+  /**
+   * Explain how the stylesheet was compiled: per mode its template rules in the order the rule
+   * search tries them, where the rule index keeps each rule and how its pattern is matched; per
+   * stylesheet function whether it is pure and whether its values are kept across runs, with the
+   * explanation of its body expressions; the global variables and keys; and whether the principal
+   * result can be written while it is built. The explanation reads what the compilation stored and
+   * costs nothing at run time; it changes nothing a transformation reads.
+   *
+   * @return The explanation, a <code>stylesheet</code> node. Never <code>null</code>.
+   * @throws UnsupportedOperationException
+   *         if the implementation cannot explain itself
+   * @since 0.6.0
+   */
+  @NonNull
+  default ExplainNode explain ()
+  {
+    throw new UnsupportedOperationException ("Explaining is not supported by " + getClass ().getName ());
   }
 }

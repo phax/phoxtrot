@@ -327,4 +327,22 @@ public final class XsltCommandTest
     assertTrue (aResult.err (), aResult.err ().contains ("[trace] template match=\"/inv:Invoice\" for element inv:Invoice"));
     assertTrue (aResult.err (), aResult.err ().contains ("function f:amount#1"));
   }
+
+  @Test
+  public void testExplain ()
+  {
+    CliResult aResult = CliRunner.run ("xslt", "explain", BASIC + "invoice-to-html.xsl");
+    assertEquals (aResult.out () + aResult.err (), PhoxtrotCli.EXIT_OK, aResult.exitCode ());
+    assertTrue (aResult.out (), aResult.out ().contains ("\nstylesheet "));
+    assertTrue (aResult.out (), aResult.out ().contains ("  mode name=\"#unnamed\""));
+    assertTrue (aResult.out (), aResult.out ().contains ("    rule priority="));
+
+    aResult = CliRunner.run ("xslt", "explain", "--format", "xml", BASIC + "invoice-to-html.xsl");
+    assertEquals (aResult.out () + aResult.err (), PhoxtrotCli.EXIT_OK, aResult.exitCode ());
+    assertTrue (aResult.out (), aResult.out ().contains ("<stylesheet "));
+
+    aResult = CliRunner.run ("xslt", "explain", BASIC + "broken.xsl");
+    assertEquals (aResult.out () + aResult.err (), PhoxtrotCli.EXIT_FAILURE, aResult.exitCode ());
+    assertTrue (aResult.err (), aResult.err ().contains ("XPST0008"));
+  }
 }
