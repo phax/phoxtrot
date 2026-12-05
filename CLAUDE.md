@@ -95,7 +95,10 @@ for the architecture). Roadmap: `docs/PLAN.md`.
 - Threads: `compile` and `transform` run on the thread `EThreading` selects (`XsltCompileOptions.setThreading`,
   `XsltTransformRequest.setThreading`; JAXP: factory attribute `ATTR_THREADING`, `PhoxtrotTransformer.setThreading`),
   through `LargeStackRunner` (both in `phoxtrot-xpath`, package `com.helger.phoxtrot.xpath`, so plain XPath callers
-  use them too): by default a new thread with a 2 GB stack per call,
+  use them too): by default a new thread with a 2 GB stack per call (`LargeStackRunner.getStackSize ()`, system
+  property `phoxtrot.stack.size`; the root POM sets 256 MB for surefire: unwinding an overflow through compiled frames
+  takes native memory (NMT "Arena Chunk") of 5 to 6 times the stack size, kept by the JVM, so an overflow test on a
+  2 GB worker grew the test JVM to about 13 GB and starved the GitHub runners; the conformance ITs keep 2 GB),
   or a shared pool of such threads (`LargeStackRunner.PoolHolder`, its own hand-off without an executor: an idle
   thread and a waiting caller spin for `POOL_SPIN_NANOS` before they park, because parking and waking cost as much
   as a tiny transformation; idle threads are taken most recent first and end after `POOL_KEEP_ALIVE_SECONDS`), or the

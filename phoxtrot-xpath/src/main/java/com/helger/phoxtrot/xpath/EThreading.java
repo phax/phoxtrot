@@ -21,7 +21,7 @@ package com.helger.phoxtrot.xpath;
  * {@link LargeStackRunner}). Template and function recursion follows the
  * input, and the depth limits (10,000 nested templates or functions) must be
  * reachable without overflowing the Java stack, so by default each call gets a
- * new thread with a stack of {@link LargeStackRunner#STACK_SIZE}. In every
+ * new thread with a stack of {@link LargeStackRunner#getStackSize()}. In every
  * mode a stack overflow becomes XPDY0130, and a call made on one of the
  * large-stack threads (e.g. a nested <code>fn:transform</code>) runs in place.
  *

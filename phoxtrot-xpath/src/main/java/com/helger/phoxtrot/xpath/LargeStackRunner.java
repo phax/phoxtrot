@@ -45,8 +45,34 @@ import com.helger.base.wrapper.Wrapper;
 @Immutable
 public final class LargeStackRunner
 {
-  /** Stack size of the worker thread (reserved address space, committed on use). */
+  /**
+   * Default stack size of the worker threads (reserved address space, committed on use). The size
+   * in use is {@link #getStackSize()}.
+   */
   public static final long STACK_SIZE = 2L * 1024 * 1024 * 1024;
+
+  /**
+   * The system property that sets the stack size of the worker threads in bytes, read once when
+   * the class is loaded; values below {@link #MIN_STACK_SIZE} or that are no number are ignored.
+   * A stack overflow commits the whole stack, and unwinding it through JIT-compiled frames takes
+   * native memory of several times the stack size (measured on JDK 21 and 25: about 1.4 GB for a
+   * 256 MB stack of small frames), which the JVM keeps for reuse; so a host with little memory, or a
+   * test run that provokes overflows on purpose, may set a smaller size at the price of a lower
+   * nesting limit.
+   *
+   * @since 0.6.0
+   */
+  public static final String SYSTEM_PROPERTY_STACK_SIZE = "phoxtrot.stack.size";
+
+  /**
+   * The smallest stack size {@link #SYSTEM_PROPERTY_STACK_SIZE} can set.
+   *
+   * @since 0.6.0
+   */
+  public static final long MIN_STACK_SIZE = 16L * 1024 * 1024;
+
+  /** The stack size in use, from {@link #SYSTEM_PROPERTY_STACK_SIZE} or {@link #STACK_SIZE}. */
+  private static final long CONFIGURED_STACK_SIZE = _getConfiguredStackSize ();
 
   /** Seconds a pool thread is kept without a call. */
   private static final long POOL_KEEP_ALIVE_SECONDS = 60;
@@ -60,12 +86,40 @@ public final class LargeStackRunner
   private LargeStackRunner ()
   {}
 
+  private static long _getConfiguredStackSize ()
+  {
+    final String sValue = System.getProperty (SYSTEM_PROPERTY_STACK_SIZE);
+    if (sValue != null)
+      try
+      {
+        final long nValue = Long.parseLong (sValue.trim ());
+        if (nValue >= MIN_STACK_SIZE)
+          return nValue;
+      }
+      catch (final NumberFormatException ex)
+      {
+        // Ignored: the default applies
+      }
+    return STACK_SIZE;
+  }
+
+  /**
+   * @return The stack size of the worker threads in bytes: the value of
+   *         {@link #SYSTEM_PROPERTY_STACK_SIZE} when the class was loaded, otherwise
+   *         {@link #STACK_SIZE}.
+   * @since 0.6.0
+   */
+  public static long getStackSize ()
+  {
+    return CONFIGURED_STACK_SIZE;
+  }
+
   /** The worker threads, so that a nested run (e.g. fn:transform) stays on its thread. */
   private static final class WorkerThread extends Thread
   {
     WorkerThread (@NonNull final Runnable aRunnable, @NonNull final String sName)
     {
-      super (null, aRunnable, sName, STACK_SIZE);
+      super (null, aRunnable, sName, CONFIGURED_STACK_SIZE);
     }
   }
 
@@ -306,7 +360,7 @@ public final class LargeStackRunner
   }
 
   /**
-   * Run an action on a new daemon worker thread with a stack of {@link #STACK_SIZE} and wait for it
+   * Run an action on a new daemon worker thread with a stack of {@link #getStackSize()} and wait for it
    * ({@link EThreading#NEW_THREAD}).
    *
    * @param aAction

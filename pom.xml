@@ -134,6 +134,24 @@
     </dependencies>
   </dependencyManagement>
   
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <configuration>
+          <systemPropertyVariables>
+            <!-- Worker threads with 256 MB instead of 2 GB stacks: unwinding a stack overflow through JIT-compiled frames
+                 takes native memory (NMT "Arena Chunk") of about 5 to 6 times the stack size, which the JVM keeps; the
+                 tests that provoke an overflow on a 2 GB worker made the test JVM grow to about 13 GB and starved the
+                 GitHub runners (JDK 21 and 25 alike). With 256 MB it stays below 2 GB -->
+            <phoxtrot.stack.size>268435456</phoxtrot.stack.size>
+          </systemPropertyVariables>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
+  
   <profiles>
     <!-- The W3C conformance suites (QT3, xslt30-test, xsdtests) as integration tests (*IT): mvn verify -Pconformance -->
     <profile>

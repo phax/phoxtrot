@@ -87,6 +87,16 @@ public final class XsltThreadingTest
   }
 
   @Test
+  public void testStackSize ()
+  {
+    // The build sets the system property for the tests (see the root POM)
+    final String sProperty = System.getProperty (LargeStackRunner.SYSTEM_PROPERTY_STACK_SIZE);
+    final long nExpected = sProperty == null ? LargeStackRunner.STACK_SIZE : Long.parseLong (sProperty);
+    assertEquals (nExpected, LargeStackRunner.getStackSize ());
+    assertTrue (LargeStackRunner.getStackSize () >= LargeStackRunner.MIN_STACK_SIZE);
+  }
+
+  @Test
   public void testErrors ()
   {
     for (final EThreading eMode : EThreading.values ())
@@ -244,11 +254,14 @@ public final class XsltThreadingTest
   @Test
   public void testPoolReusesIdleThreads () throws Exception
   {
-    // Consecutive runs of one caller take the idle thread of the run before
+    // Consecutive runs of one caller take an idle thread instead of starting a new one. The worker of
+    // the run before may not be idle again yet when the next run starts (it hands the result over
+    // first), so on a busy machine other idle threads of the pool are taken too: only a bound far
+    // below one thread per run is independent of the scheduling
     final Set <Thread> aThreads = new HashSet <> ();
     for (int i = 0; i < 200; ++i)
       aThreads.add (LargeStackRunner.run (Thread::currentThread, "phoxtrot-test", EThreading.THREAD_POOL));
-    assertTrue (aThreads.toString (), aThreads.size () <= 4);
+    assertTrue (aThreads.toString (), aThreads.size () <= 16);
 
     // Runs longer than the spinning of the idle threads and their callers, concurrently
     final ExecutorService aCallers = Executors.newFixedThreadPool (8);

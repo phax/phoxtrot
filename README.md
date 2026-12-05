@@ -130,7 +130,9 @@ Boolean aValid = LargeStackRunner.run (() -> Boolean.valueOf (aXPath.evaluateEff
   parsed trees are, a tree built with the `IXdmNode.create*` factories or `appendChild` needs `assignDocumentOrder ()`
   on its root, because comparing nodes of an unnumbered tree numbers it without synchronisation.
 * Limits: `DynamicContext.setMaxSteps` (loop iterations and function calls, unlimited by default), the function call
-  depth (10,000) and `LargeStackRunner` for a thread with a large stack.
+  depth (10,000) and `LargeStackRunner` for a thread with a large stack (2 GB by default; the system property
+  `phoxtrot.stack.size`, in bytes, sets another size, e.g. on a host with little memory: a stack overflow commits the
+  whole stack, and unwinding it takes native memory of several times the stack size).
 * Errors: `XPathException` with code, description and error object; a static error has its position in the
   expression (`getExpressionOffset`, `getExpressionLine`, `getExpressionColumn`). An error raised in an
   `xsl:function` is an `XsltException` naming the function (`getFunctionFrame`).
@@ -347,6 +349,11 @@ v0.6.0 - work in progress
   `--streamed` claims streaming for the verdicts
 * `XsltExecutable` has a new default method `explain ()` (throws `UnsupportedOperationException` for other implementations)
 * The modules are on version 0.6.0-SNAPSHOT (new public API)
+* New: the system property `phoxtrot.stack.size` (`LargeStackRunner.SYSTEM_PROPERTY_STACK_SIZE`, in bytes, at least
+  16 MB) sets the stack size of the large-stack worker threads (default 2 GB, `LargeStackRunner.getStackSize ()`).
+  The unit tests run with 256 MB: unwinding a stack overflow through JIT-compiled frames takes native memory of about 5
+  to 6 times the stack size, which the JVM keeps, so the tests that provoke an overflow on a 2 GB worker made the test
+  JVM grow to about 13 GB and the GitHub runners lose contact (JDK 21 and 25)
 * Benchmark switch `-Dphoxtrot.bench.explain=true` (`phoxtrot-xslt-benchmark`): every workload explains its compiled stylesheet or expression before the measured runs
 
 v0.5.2 - 2026-12-05
