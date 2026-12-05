@@ -2615,7 +2615,35 @@ Per item: the workload with its check against a value computed in Java, the case
 
 ### S68 - Explain: show how phoxtrot compiled an expression or a stylesheet
 
-Status: proposed (2026-12-05), after the 0.5.2 release. Saxon's `-explain` prints the expression tree after
+Status: done (2026-12-05, `3849ae2`, `dbf2a9e`), version 0.6.0-SNAPSHOT. Implemented as planned, with these
+decisions: the explain methods are `AbstractCompiledExpr.explainContent` (one override per compiled node class,
+depth-limited through `ExplainContext`), `XsltPattern.explain`/`CompiledXsltPattern.explain`, `Mode.explain` (read
+from the built rule index) and `CompiledStylesheet.explain`; the public entry points are `CompiledXPath.explain ()`,
+`XsltExecutable.explain ()` (a default method that throws for other implementations) and `XPathExpr.explain`, the
+model is `ExplainNode` (public, `getAsText`, `getAsXml`), and `ExprPrinter` (package `ast`, internal) prints the
+expressions back. The run-time decisions are computed again from the static context (`_getPredicateEvaluation`, the
+static part of the position range split out as `_isPositionRangePredicate`, the memo plan through its plan creator,
+the function through `FunctionLibrary.getFunction`); only the resolution cache of a call site can be filled by the
+plan creator, with the value every evaluation fills it with, which the plan allowed for no cache: the text above is
+corrected by this. Not done: template bodies (the instructions are closures, `CompiledInstruction`, without a tree to
+walk; explaining them needs either a child list per instruction or the expressions collected per template, which
+would be explain data kept per compilation) and the streamability verdicts. Tests: `ExplainTest` and
+`XPathEvaluatorPropertyTest.testPrintedExpressionMeansTheSame`/`testExplainChangesNothing` (xpath),
+`XsltExplainTest` (xslt, with the property that an explained stylesheet gives the results of one never explained),
+CLI tests. The benchmark switch `-Dphoxtrot.bench.explain=true` found a crash for functions whose body expressions are
+not kept (fixed in `dbf2a9e`).
+
+Measured (2026-12-05, `compare.sh phoxtrot-parent-pom-0.5.2 dbf2a9e -prof gc`, groups xslt, xpath, expr, filter,
+recursion, schematron, small, number and compile, 92 cases, JDK 21): without explain, the geometric mean of the
+time ratio new/0.5.2 is 0.96 (0.99 with the order of the two commits reversed), with `-Dphoxtrot.bench.explain=true`
+(every workload explains its compiled stylesheet or expression once before the measurement) 0.96; the geometric mean
+of `gc.alloc.rate.norm` is 1.003 and 0.997. No time is lost either way. The single cases that differ by more than
+10 % move in both directions and in the reversed run too; the four cases whose allocation moved with explain
+(`call-inline`, recursion `sort`, schematron `parent`, `string-attr-var`) were rerun twice with and without explain:
+their allocation per operation jumps between two values from one JVM fork to the next with and without explain
+(e.g. `call-inline` 4.72 or 5.04 MB, `sort` 1.32 or 1.46 GB, both seen in either setting), which is the JIT, not explain.
+
+Proposed (2026-12-05), after the 0.5.2 release. Saxon's `-explain` prints the expression tree after
 optimisation. phoxtrot makes most of its decisions when it compiles (the node classes of `XPathEvaluator`, the rule
 index of `Mode`, `PatternMatcher.DirectPath`, `FunctionPurity`), but they are invisible: whether a rule uses the index,
 whether a pattern has a direct matcher, whether a quantifier runs as one comparison, whether a function is pure. The
