@@ -1421,22 +1421,36 @@ public final class StylesheetCompiler
       aTemplate.setContextItem (new Template.ContextItemDecl (sCIAs == null ? null : aGlobal.compileSequenceType (aCI, sCIAs),
                                                               sUse));
     }
-    CompileContext aCtx = aGlobal;
-    for (final XslElement aParamEl : aEl.getXslChildren ("param"))
+    // Only for XsltExecutable.explain: the expressions of the parameters and the body
+    final ICommonsList <XPathExpr> aExplainExprs = m_aOptions.isExplainBodies () ? new CommonsArrayList <> () : null;
+    if (aExplainExprs != null)
+      m_aExprCollectors.add (aExplainExprs);
+    try
     {
-      final VariableDef aParam = aCtx.compileVariable (aParamEl, VariableDef.EKind.TEMPLATE_PARAM);
-      aTemplate.addParam (aParam);
-      aCtx = aCtx.withVariable (aParam.getName ());
-      aParam.setSlot (aCtx.getVariableSlotOrThrow (aParam.getName ()));
+      CompileContext aCtx = aGlobal;
+      for (final XslElement aParamEl : aEl.getXslChildren ("param"))
+      {
+        final VariableDef aParam = aCtx.compileVariable (aParamEl, VariableDef.EKind.TEMPLATE_PARAM);
+        aTemplate.addParam (aParam);
+        aCtx = aCtx.withVariable (aParam.getName ());
+        aParam.setSlot (aCtx.getVariableSlotOrThrow (aParam.getName ()));
+      }
+      if (aName != null && PackageModel.isOverride (aEl))
+      {
+        // xsl:call-template name="xsl:original" calls the overridden template
+        final Template aOriginal = m_aStylesheet.getNamedTemplate (aName);
+        if (aOriginal != null)
+          m_aStylesheet.namedTemplates ().put (_createOriginalName (aEl), aOriginal);
+      }
+      aTemplate.setBody (aCtx.compileContent (aEl));
     }
-    if (aName != null && PackageModel.isOverride (aEl))
+    finally
     {
-      // xsl:call-template name="xsl:original" calls the overridden template
-      final Template aOriginal = m_aStylesheet.getNamedTemplate (aName);
-      if (aOriginal != null)
-        m_aStylesheet.namedTemplates ().put (_createOriginalName (aEl), aOriginal);
+      if (aExplainExprs != null)
+        m_aExprCollectors.removeLastOrNull ();
     }
-    aTemplate.setBody (aCtx.compileContent (aEl));
+    if (aExplainExprs != null)
+      m_aStylesheet.addExplainBody (aEl, aExplainExprs);
     m_aStylesheet.addTemplate (aTemplate);
     if (aName != null)
     {
@@ -2035,6 +2049,8 @@ public final class StylesheetCompiler
         final CompileContext aBodyCtx = aCtx;
         aFunc.setBody (compileCollecting (aExprs, () -> aBodyCtx.compileContent (aEl)));
         aFunc.setBodyExpressions (FunctionPurity.isPureStructure (aEl) ? aExprs : null);
+        if (m_aOptions.isExplainBodies ())
+          m_aStylesheet.addExplainBody (aEl, aExprs);
         m_aStylesheet.functions ().add (aFunc);
       }
       case "key" -> _compileKey (aEl);

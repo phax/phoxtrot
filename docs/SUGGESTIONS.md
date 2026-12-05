@@ -2630,9 +2630,12 @@ expressions back. The run-time decisions are computed again from the static cont
 static part of the position range split out as `_isPositionRangePredicate`, the memo plan through its plan creator,
 the function through `FunctionLibrary.getFunction`); only the resolution cache of a call site can be filled by the
 plan creator, with the value every evaluation fills it with, which the plan allowed for no cache: the text above is
-corrected by this. Not done: template bodies (the instructions are closures, `CompiledInstruction`, without a tree to
-walk; explaining them needs either a child list per instruction or the expressions collected per template, which
-would be explain data kept per compilation) and the streamability verdicts. Tests: `ExplainTest` and
+corrected by this. Follow-up (2026-12-05): template bodies (closures, `CompiledInstruction`, without a tree to walk) are
+explained from their expressions, collected while the body compiles, but only with the new
+`XsltCompileOptions.setExplainBodies (true)` (default off, so that the rule "no explain data kept per compilation"
+holds for every other compilation; the CLI `xslt explain` sets it): per template rule, named template and function
+that is not pure, grouped by the instruction or literal result element; the streamability verdicts of `StreamVerdicts`
+with the streaming claim (CLI `--streamed`). Tests: `ExplainTest` and
 `XPathEvaluatorPropertyTest.testPrintedExpressionMeansTheSame`/`testExplainChangesNothing` (xpath),
 `XsltExplainTest` (xslt, with the property that an explained stylesheet gives the results of one never explained),
 CLI tests. The benchmark switch `-Dphoxtrot.bench.explain=true` found a crash for functions whose body expressions are

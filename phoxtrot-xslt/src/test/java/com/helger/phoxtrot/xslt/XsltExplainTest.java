@@ -128,7 +128,9 @@ public final class XsltExplainTest
 
     final ExplainNode aLoop = _findAll (aRoot, "function").get (1);
     assertEquals (sText, "false", aLoop.getAttribute ("pure"));
-    assertEquals (sText, "not explained (instructions other than those of a pure function)", aLoop.getAttribute ("body"));
+    assertEquals (sText, "not kept (compile with XsltCompileOptions.setExplainBodies (true))", aLoop.getAttribute ("body"));
+    assertEquals (sText, "not kept (compile with XsltCompileOptions.setExplainBodies (true))", aRuleA.getAttribute ("body"));
+    assertEquals (sText, "no (nothing is executed streamed)", aRoot.findFirst ("streaming").getAttribute ("claimed"));
 
     final ExplainNode aVar = aRoot.findFirst ("variable");
     assertEquals (sText, "codes", aVar.getAttribute ("name"));
@@ -155,6 +157,88 @@ public final class XsltExplainTest
                   aRoot.findFirst ("output").getAttribute ("write-while-built"));
   }
 
+  @Test
+  public void testBodies ()
+  {
+    final ExplainNode aRoot = XsltCompiler.compile (SHEET,
+                                                    new XsltCompileOptions ().setExplainBodies (true))
+                                           .explain ();
+    final String sText = aRoot.getAsText ();
+    // The attribute value templates of the literal result element a
+    final ExplainNode aBodyA = _findRule (aRoot, "a").findFirst ("body");
+    assertNotNull (sText, aBodyA);
+    final ExplainNode aInstrA = aBodyA.findFirst ("instruction");
+    assertEquals (sText, "a", aInstrA.getAttribute ("name"));
+    assertEquals (sText, "count(key(\"k\", \"1\"))", aInstrA.findFirst ("xpath").getAttribute ("source"));
+    assertEquals (sText, "xsl:apply-templates", aBodyA.getAllChildren ().getLast ().getAttribute ("name"));
+    assertEquals (sText, "@*|node()", aBodyA.getAllChildren ().getLast ().findFirst ("xpath").getAttribute ("source"));
+
+    // A function that is not pure: its instructions in the order they were compiled
+    final ExplainNode aLoop = _findAll (aRoot, "function").get (1);
+    final ICommonsList <ExplainNode> aLoopInstrs = aLoop.findFirst ("body").getAllChildren ();
+    assertEquals (sText, "xsl:for-each", aLoopInstrs.get (0).getAttribute ("name"));
+    assertEquals (sText, "xsl:value-of", aLoopInstrs.get (1).getAttribute ("name"));
+    assertEquals (sText, "2", aLoop.findFirst ("body").getAttribute ("expressions"));
+  }
+
+  @Test
+  public void testNamedTemplate ()
+  {
+    final ExplainNode aRoot = XsltCompiler.compile (XsltTestHelper.SHEET +
+                                                    "<xsl:template match='/'><xsl:call-template name='t'/></xsl:template>" +
+                                                    "<xsl:template name='t'><xsl:param name='p' select='1'/>" +
+                                                    "<xsl:if test='$p gt 0'><xsl:sequence select='exists(//x)'/></xsl:if></xsl:template>" +
+                                                    XsltTestHelper.END,
+                                                    new XsltCompileOptions ().setExplainBodies (true))
+                                           .explain ();
+    final String sText = aRoot.getAsText ();
+    final ExplainNode aTemplate = aRoot.findFirst ("template");
+    assertNotNull (sText, aTemplate);
+    assertEquals (sText, "t", aTemplate.getAttribute ("name"));
+    assertEquals (sText, "1", aTemplate.getAttribute ("params"));
+    final ICommonsList <ExplainNode> aInstrs = aTemplate.findFirst ("body").getAllChildren ();
+    assertEquals (sText, "xsl:param", aInstrs.get (0).getAttribute ("name"));
+    assertEquals (sText, "xsl:if", aInstrs.get (1).getAttribute ("name"));
+    assertEquals (sText, "xsl:sequence", aInstrs.get (2).getAttribute ("name"));
+    assertNotNull (sText, aInstrs.get (2).findFirst ("path").getAttribute ("exists"));
+  }
+
+  @Test
+  public void testStreaming ()
+  {
+    final String sStreamable = XsltTestHelper.SHEET +
+                               "<xsl:mode streamable='yes'/>" +
+                               "<xsl:template match='/'><r><xsl:value-of select='count(//x)'/></r></xsl:template>" +
+                               XsltTestHelper.END;
+    ExplainNode aRoot = XsltCompiler.compile (sStreamable, new XsltCompileOptions ().setStreamingClaim (true)).explain ();
+    String sText = aRoot.getAsText ();
+    final ExplainNode aStreaming = aRoot.findFirst ("streaming");
+    assertEquals (sText, "yes", aStreaming.getAttribute ("claimed"));
+    assertEquals (sText, null, aStreaming.getAttribute ("declarations"));
+    assertEquals (sText, 1, aStreaming.getChildCount ());
+    assertEquals (sText,
+                  "guaranteed streamable (streamed for a streamed source)",
+                  aStreaming.findFirst ("mode").getAttribute ("verdict"));
+
+    // One mode that is not guaranteed streamable: no declaration counts
+    aRoot = XsltCompiler.compile (XsltTestHelper.SHEET +
+                                  "<xsl:mode streamable='yes'/>" +
+                                  "<xsl:template match='/'><r><xsl:value-of select='count(//x) + count(//y)'/></r></xsl:template>" +
+                                  XsltTestHelper.END,
+                                  new XsltCompileOptions ().setStreamingClaim (true))
+                         .explain ();
+    sText = aRoot.getAsText ();
+    assertEquals (sText, "failed (nothing is executed streamed)", aRoot.findFirst ("streaming").getAttribute ("declarations"));
+    assertEquals (sText,
+                  "not guaranteed streamable (runs with the whole document)",
+                  aRoot.findFirst ("streaming").findFirst ("mode").getAttribute ("verdict"));
+
+    // Without the claim nothing is analysed
+    assertEquals (sText,
+                  "no (nothing is executed streamed)",
+                  XsltCompiler.compile (sStreamable, new XsltCompileOptions ()).explain ().findFirst ("streaming").getAttribute ("claimed"));
+  }
+
   /**
    * Explaining a stylesheet before its first run and between runs changes nothing a run reads:
    * the results are those of a compilation of the same stylesheet that is never explained.
@@ -163,7 +247,8 @@ public final class XsltExplainTest
   public void testExplainChangesNothing ()
   {
     final XsltExecutable aPlain = XsltCompiler.compile (SHEET, new XsltCompileOptions ());
-    final XsltExecutable aExplained = XsltCompiler.compile (SHEET, new XsltCompileOptions ());
+    // The kept bodies change nothing either
+    final XsltExecutable aExplained = XsltCompiler.compile (SHEET, new XsltCompileOptions ().setExplainBodies (true));
     final String sText = aExplained.explain ().getAsText ();
     new PropertyChecker ().setTries (300).forAll (RandomXmlDocument.DOCUMENTS, aDoc -> {
       final String sSource = aDoc.toString ();

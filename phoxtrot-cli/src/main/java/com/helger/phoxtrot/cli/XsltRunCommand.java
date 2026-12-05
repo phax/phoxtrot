@@ -271,7 +271,8 @@ final class XsltRunCommand implements Callable <Integer>
                                                m_aEngineOptions.m_eThreading,
                                                m_bStreamed,
                                                false,
-                                               m_aResultDir != null);
+                                               m_aResultDir != null,
+                                               false);
     }
     catch (final IllegalArgumentException ex)
     {

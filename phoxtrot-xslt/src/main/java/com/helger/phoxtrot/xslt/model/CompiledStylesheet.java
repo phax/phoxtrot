@@ -19,7 +19,9 @@ package com.helger.phoxtrot.xslt.model;
 import java.io.OutputStream;
 import java.io.Writer;
 import java.util.Comparator;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
@@ -144,6 +146,7 @@ public final class CompiledStylesheet implements XsltExecutable
   private HostScope m_aHostScope;
   private StreamVerdicts m_aStreamVerdicts;
   private boolean m_bHasResultDocument;
+  private Map <XslElement, List <XPathExpr>> m_aExplainBodies;
 
   /**
    * Create a new, empty compiled stylesheet. The compiler fills it.
@@ -228,6 +231,22 @@ public final class CompiledStylesheet implements XsltExecutable
   public StreamVerdicts getStreamVerdicts ()
   {
     return m_aStreamVerdicts;
+  }
+
+  /**
+   * Keep the expressions of a template or function body for {@link #explain()}. Only while
+   * compiling, and only with {@link com.helger.phoxtrot.xslt.XsltCompileOptions#isExplainBodies()}.
+   *
+   * @param aElement
+   *        The xsl:template or xsl:function element.
+   * @param aExprs
+   *        The expressions compiled for it, in the order they were compiled.
+   */
+  public void addExplainBody (@NonNull final XslElement aElement, @NonNull final List <XPathExpr> aExprs)
+  {
+    if (m_aExplainBodies == null)
+      m_aExplainBodies = new IdentityHashMap <> ();
+    m_aExplainBodies.put (aElement, aExprs);
   }
 
   /**
@@ -894,6 +913,86 @@ public final class CompiledStylesheet implements XsltExecutable
     }
   }
 
+  /**
+   * For the explanation: the expressions of a template or function body kept with
+   * {@link com.helger.phoxtrot.xslt.XsltCompileOptions#setExplainBodies(boolean)}, grouped by the
+   * instruction (or literal result element) they are written on, in the order they were compiled.
+   */
+  private void _explainBody (@NonNull final XslElement aElement, @NonNull final ExplainNode aParent)
+  {
+    final List <XPathExpr> aExprs = m_aExplainBodies == null ? null : m_aExplainBodies.get (aElement);
+    if (aExprs == null)
+    {
+      aParent.setAttribute ("body", "not kept (compile with XsltCompileOptions.setExplainBodies (true))");
+      return;
+    }
+    final ExplainNode aBody = aParent.addChild ("body");
+    aBody.setAttribute ("expressions", Integer.toString (aExprs.size ()));
+    XslElement aLastElement = null;
+    ExplainNode aInstruction = null;
+    for (final XPathExpr aExpr : aExprs)
+    {
+      if (aExpr.getElement () != aLastElement || aInstruction == null)
+      {
+        aLastElement = aExpr.getElement ();
+        aInstruction = aBody.addChild ("instruction");
+        aInstruction.setAttribute ("name", aLastElement.getName ().getLexicalName ());
+        if (aLastElement.getLine () > 0)
+          aInstruction.setAttribute ("line", Integer.toString (aLastElement.getLine ()));
+      }
+      aExpr.explain (aInstruction);
+    }
+  }
+
+  /**
+   * For the explanation: the template of a rule or a named template, with its body.
+   */
+  private void _explainTemplate (@NonNull final Template aTemplate, @NonNull final ExplainNode aNode)
+  {
+    final XslElement aElement = aTemplate.getElement ();
+    if (aElement.getLine () > 0)
+      aNode.setAttribute ("line", Integer.toString (aElement.getLine ()));
+    if (aTemplate.getParams ().isNotEmpty ())
+      aNode.setAttribute ("params", Integer.toString (aTemplate.getParams ().size ()));
+    _explainBody (aElement, aNode);
+  }
+
+  /**
+   * For the explanation: what the streamability analysis proved guaranteed streamable, which is
+   * executed streamed (only with the streaming claim).
+   */
+  private void _explainStreaming (@NonNull final ExplainNode aParent)
+  {
+    final ExplainNode aNode = aParent.addChild ("streaming");
+    if (m_aStreamVerdicts == null)
+    {
+      aNode.setAttribute ("claimed", "no (nothing is executed streamed)");
+      return;
+    }
+    aNode.setAttribute ("claimed", "yes");
+    if (m_aStreamVerdicts.isDeclarationsFailed ())
+      aNode.setAttribute ("declarations", "failed (nothing is executed streamed)");
+    for (final Mode aMode : m_aModes.values ())
+      if (aMode.isStreamable ())
+        aNode.addChild ("mode")
+             .setAttribute ("name", aMode.toString ())
+             .setAttribute ("verdict",
+                            m_aStreamVerdicts.isModeStreamable (aMode.getName ()) ? "guaranteed streamable (streamed for a streamed source)"
+                                                                                   : "not guaranteed streamable (runs with the whole document)");
+    final ICommonsList <XdmQName> aAccumulators = new CommonsArrayList <> (m_aStreamVerdicts.getAllStreamableAccumulators ());
+    aAccumulators.sort (Comparator.comparing (XdmQName::getEQName));
+    for (final XdmQName aName : aAccumulators)
+      aNode.addChild ("accumulator").setAttribute ("name", aName.getEQName ()).setAttribute ("verdict", "guaranteed streamable");
+    for (final XslElement aElement : m_aStreamVerdicts.getAllStreamedElements ())
+    {
+      final ExplainNode aChild = aNode.addChild ("instruction");
+      aChild.setAttribute ("name", aElement.getName ().getLexicalName ());
+      if (aElement.getLine () > 0)
+        aChild.setAttribute ("line", Integer.toString (aElement.getLine ()));
+      aChild.setAttribute ("verdict", "guaranteed streamable, executed streamed");
+    }
+  }
+
   @Override
   @NonNull
   public ExplainNode explain ()
@@ -906,8 +1005,19 @@ public final class CompiledStylesheet implements XsltExecutable
     if (m_aOutput.getMethod () != null)
       aOutput.setAttribute ("method", m_aOutput.getMethod ());
     aOutput.setAttribute ("write-while-built", _getWriteWhileBuilt ());
+    _explainStreaming (ret);
     for (final Mode aMode : m_aModes.values ())
-      aMode.explain (ret);
+      aMode.explain (ret, this::_explainTemplate);
+    // The named templates are kept in a hash map: sorted by name for a stable explanation
+    final ICommonsList <XdmQName> aTemplateNames = new CommonsArrayList <> (m_aNamedTemplates.keySet ());
+    aTemplateNames.sort (Comparator.comparing (XdmQName::getEQName));
+    for (final XdmQName aTemplateName : aTemplateNames)
+    {
+      final Template aTemplate = m_aNamedTemplates.get (aTemplateName);
+      // xsl:original is kept under a generated name besides the name of the overriding template
+      if (aTemplateName.equals (aTemplate.getName ()))
+        _explainTemplate (aTemplate, ret.addChild ("template").setAttribute ("name", aTemplateName.getEQName ()));
+    }
     for (final UserFunction aFunction : m_aFunctionsList)
     {
       final ExplainNode aNode = ret.addChild ("function");
@@ -918,8 +1028,8 @@ public final class CompiledStylesheet implements XsltExecutable
       final List <XPathExpr> aBodyExprs = aFunction.getBodyExpressions ();
       if (aBodyExprs == null)
       {
-        // Only the expressions of a body of pure-function instructions are kept
-        aNode.setAttribute ("body", "not explained (instructions other than those of a pure function)");
+        // Only the expressions of a body of pure-function instructions are kept anyway
+        _explainBody (aFunction.getElement (), aNode);
       }
       else
         for (final XPathExpr aExpr : aBodyExprs)

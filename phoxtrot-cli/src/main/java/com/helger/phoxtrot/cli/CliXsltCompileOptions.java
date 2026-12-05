@@ -80,6 +80,8 @@ final class CliXsltCompileOptions
    *        <code>true</code> to raise the static streamability errors.
    * @param bSecondaryResultsAllowed
    *        <code>true</code> to allow xsl:result-document with href.
+   * @param bExplainBodies
+   *        <code>true</code> to keep the expressions of the bodies for the explanation.
    * @return The compiled stylesheet. Never <code>null</code>.
    * @throws XdmParseException
    *         if the stylesheet cannot be read or is not well-formed
@@ -93,7 +95,8 @@ final class CliXsltCompileOptions
                           @NonNull final EThreading eThreading,
                           final boolean bStreamingClaim,
                           final boolean bEnforceStreamability,
-                          final boolean bSecondaryResultsAllowed) throws XdmParseException
+                          final boolean bSecondaryResultsAllowed,
+                          final boolean bExplainBodies) throws XdmParseException
   {
     final String sUri = aStylesheet.toAbsolutePath ().toUri ().toString ();
     final XsltCompileOptions aOptions = new XsltCompileOptions ().setBaseUri (sUri)
@@ -105,6 +108,7 @@ final class CliXsltCompileOptions
                                                                  .setStreamingClaim (bStreamingClaim)
                                                                  .setEnforceStreamability (bEnforceStreamability)
                                                                  .setSecondaryResultsAllowed (bSecondaryResultsAllowed)
+                                                                 .setExplainBodies (bExplainBodies)
                                                                  .setThreading (eThreading);
     if (m_aStaticParams != null)
       for (final String sParam : m_aStaticParams)

@@ -43,7 +43,7 @@ import picocli.CommandLine.Spec;
  */
 @Command (name = "explain",
           mixinStandardHelpOptions = true,
-          description = "Compile stylesheets and print how they were compiled: the template rules of each mode with the rule index bucket and pattern matcher of each, the purity of the functions, the global variables and keys, and whether the result can be written while it is built.")
+          description = "Compile stylesheets and print how they were compiled: the template rules of each mode with the rule index bucket and pattern matcher of each, the expressions of each template and function body, the purity of the functions, the global variables and keys, the streamability verdicts with --streamed, and whether the result can be written while it is built.")
 @NotThreadSafe
 final class XsltExplainCommand implements Callable <Integer>
 {
@@ -61,6 +61,11 @@ final class XsltExplainCommand implements Callable <Integer>
            defaultValue = "text",
            description = "The output format: ${COMPLETION-CANDIDATES}. Default: ${DEFAULT-VALUE}.")
   CliHelper.EExplainFormat m_eFormat;
+
+  /** Claim streaming, for the streamability verdicts. */
+  @Option (names = "--streamed",
+           description = "Claim streaming, so that the explanation lists what the streamability analysis proved guaranteed streamable.")
+  boolean m_bStreamed;
 
   /** The compile options. */
   @Mixin
@@ -96,8 +101,9 @@ final class XsltExplainCommand implements Callable <Integer>
                                                                 aResolver,
                                                                 m_aAccessOptions.m_bAllowFileAccess,
                                                                 m_aEngineOptions.m_eThreading,
+                                                                m_bStreamed,
                                                                 false,
-                                                                false,
+                                                                true,
                                                                 true);
         final ExplainNode aExplain = LargeStackRunner.run (aExec::explain, "phoxtrot-cli-xslt", m_aEngineOptions.m_eThreading);
         aExplain.setAttribute ("file", aStylesheet.toString ());

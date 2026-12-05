@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiConsumer;
 
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
@@ -557,15 +558,18 @@ public final class Mode
    * Explain the mode: its settings, whether it has a rule index ({@link #MIN_INDEXED_RULES}), and
    * its template rules in the order the rule search tries them, each with its priority, import
    * precedence, where the index keeps it (by element or attribute name, by parent name, by node
-   * kind, or tested for every node) and the explanation of its pattern.
+   * kind, or tested for every node), the explanation of its pattern and that of its template.
    *
    * @param aParent
    *        The explanation node to add to.
+   * @param aTemplateExplainer
+   *        Explains the template of a rule into the node of the rule.
    * @return The new <code>mode</code> node. Never <code>null</code>.
    * @since 0.6.0
    */
   @NonNull
-  public ExplainNode explain (@NonNull final ExplainNode aParent)
+  public ExplainNode explain (@NonNull final ExplainNode aParent,
+                              @NonNull final BiConsumer <Template, ExplainNode> aTemplateExplainer)
   {
     final ExplainNode ret = aParent.addChild ("mode");
     ret.setAttribute ("name", toString ());
@@ -581,6 +585,7 @@ public final class Mode
       aRuleNode.setAttribute ("precedence", Integer.toString (aRule.getPrecedence ()));
       _explainIndex (i, aRuleNode);
       aRule.getPattern ().pattern ().explain (aRuleNode);
+      aTemplateExplainer.accept (aRule.getTemplate (), aRuleNode);
     }
     return ret;
   }

@@ -91,7 +91,8 @@ final class XsltCheckCommand implements Callable <Integer>
                                    m_aEngineOptions.m_eThreading,
                                    m_bStreamable,
                                    m_bStreamable,
-                                   true);
+                                   true,
+                                   false);
         aLog.info (aStylesheet + ": OK" + (m_bStreamable ? " (streamability rules met)" : ""));
       }
       catch (final IllegalArgumentException ex)

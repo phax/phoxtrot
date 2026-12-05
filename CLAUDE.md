@@ -210,7 +210,10 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   of a call site may be filled (the memo plan creator does), with the value every evaluation fills it with. A new fast
   path gets its line in the explanation; `ExprPrinter` (package `ast`, internal) prints expressions back as XPath text
   (`XPathEvaluatorPropertyTest.testPrintedExpressionMeansTheSame`), and `testExplainChangesNothing` (xpath, xslt)
-  guards the rule. Template bodies are not explained (their instructions are closures without a tree to walk).
+  guards the rule. Template bodies are closures without a tree to walk: their expressions are kept only with
+  `XsltCompileOptions.setExplainBodies` (default off; `StylesheetCompiler._compileTemplate` and the function compile
+  site collect them with the expression collectors, `CompiledStylesheet.addExplainBody`, a map that stays `null`
+  otherwise), never read by a run. The streamability verdicts come from `StreamVerdicts` (streaming claim only).
 - Keep `README.md` in sync like a wiki page: status figures, the module table and the setup sections are updated in the
   same change that makes them wrong.
 - Schema documents are never read from the network. `IXdmSchemaProvider.compile (sources, bReadReferencedFiles)`

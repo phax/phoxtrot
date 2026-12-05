@@ -114,7 +114,8 @@ To see which of these rules a given expression or stylesheet gets, ask phoxtrot:
 `XsltExecutable.explain ()` (or the CLI commands `xpath explain` and `xslt explain`) list per part of an expression the
 fast path it takes (`exists`, `evaluation` of predicates, `memo`, `kept`, `name-index`) and per template rule where the
 rule index keeps it (`index="every node"` marks a rule tested against every node) and how its pattern is matched
-(`matcher="direct"` or a search).
+(`matcher="direct"` or a search). Compile with `XsltCompileOptions.setExplainBodies (true)` (the CLI always does) to
+see the expressions of each template body as well.
 
 `phoxtrot-xslt-benchmark` (JMH) has workloads for most of these rules, e.g. the groups `schematron` (rule index,
 pattern shapes, code lists), `filter` (candidate predicates), `recursion` (position predicates), `expr` (function

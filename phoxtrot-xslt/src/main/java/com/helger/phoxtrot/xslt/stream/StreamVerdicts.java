@@ -17,6 +17,7 @@
 package com.helger.phoxtrot.xslt.stream;
 
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.IdentityHashMap;
 import java.util.Set;
 
@@ -24,7 +25,10 @@ import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
 import com.helger.annotation.concurrent.NotThreadSafe;
+import com.helger.annotation.style.ReturnsMutableCopy;
+import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.CommonsHashSet;
+import com.helger.collection.commons.ICommonsList;
 import com.helger.collection.commons.ICommonsSet;
 import com.helger.phoxtrot.xdm.XdmQName;
 import com.helger.phoxtrot.xslt.tree.XslElement;
@@ -165,5 +169,43 @@ public final class StreamVerdicts
   public boolean isStreamedMerge (@Nullable final XslElement aEl)
   {
     return !m_bDeclarationsFailed && aEl != null && m_aStreamedMerges.contains (aEl);
+  }
+
+  /**
+   * @return <code>true</code> if the streamability of the declarations failed, so that nothing is
+   *         executed streamed.
+   * @since 0.6.0
+   */
+  public boolean isDeclarationsFailed ()
+  {
+    return m_bDeclarationsFailed;
+  }
+
+  /**
+   * @return The names of the accumulators proved guaranteed streamable (for the explanation).
+   *         Never <code>null</code>.
+   * @since 0.6.0
+   */
+  @NonNull
+  @ReturnsMutableCopy
+  public ICommonsSet <XdmQName> getAllStreamableAccumulators ()
+  {
+    return m_aStreamableAccumulators.getClone ();
+  }
+
+  /**
+   * @return The xsl:source-document and xsl:merge elements that are executed streamed, in the order
+   *         of their lines (for the explanation). Never <code>null</code>.
+   * @since 0.6.0
+   */
+  @NonNull
+  @ReturnsMutableCopy
+  public ICommonsList <XslElement> getAllStreamedElements ()
+  {
+    final ICommonsList <XslElement> ret = new CommonsArrayList <> (m_aSourceDocuments);
+    ret.addAll (m_aStreamedMerges);
+    // The sets are identity sets without an order: by line for a stable explanation
+    ret.sort (Comparator.comparingInt (XslElement::getLine).thenComparingInt (XslElement::getColumn));
+    return ret;
   }
 }

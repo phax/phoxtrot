@@ -135,6 +135,13 @@ public final class XsltCompileOptions
    */
   public static final boolean DEFAULT_SECONDARY_RESULTS_ALLOWED = true;
 
+  /**
+   * The expressions of template bodies and of stylesheet functions that are not pure are not kept
+   * for {@link XsltExecutable#explain()} by default: a compiled stylesheet keeps nothing for an
+   * explanation.
+   */
+  public static final boolean DEFAULT_EXPLAIN_BODIES = false;
+
   private String m_sBaseUri;
   private IResourceResolver m_aResolver;
   private final ICommonsOrderedMap <XdmQName, XdmSequence> m_aStaticParams = new CommonsLinkedHashMap <> ();
@@ -146,6 +153,7 @@ public final class XsltCompileOptions
   private boolean m_bStreamingClaim = DEFAULT_STREAMING_CLAIM;
   private boolean m_bBackwardsCompatibleClaim = DEFAULT_BACKWARDS_COMPATIBLE_CLAIM;
   private boolean m_bSecondaryResultsAllowed = DEFAULT_SECONDARY_RESULTS_ALLOWED;
+  private boolean m_bExplainBodies = DEFAULT_EXPLAIN_BODIES;
   private final ICommonsList <HostSchema> m_aHostSchemas = new CommonsArrayList <> ();
   private final ICommonsList <Consumer <FunctionLibrary>> m_aFunctionContributors = new CommonsArrayList <> ();
   private EThreading m_eThreading = EThreading.DEFAULT;
@@ -570,6 +578,38 @@ public final class XsltCompileOptions
   public XsltCompileOptions setSecondaryResultsAllowed (final boolean bSecondaryResultsAllowed)
   {
     m_bSecondaryResultsAllowed = bSecondaryResultsAllowed;
+    return this;
+  }
+
+  /**
+   * Check whether the compiled stylesheet keeps the expressions of its bodies for
+   * {@link XsltExecutable#explain()}.
+   *
+   * @return <code>true</code> if the expressions of template bodies and of stylesheet functions
+   *         are kept. Default {@link #DEFAULT_EXPLAIN_BODIES}.
+   * @since 0.6.0
+   */
+  public boolean isExplainBodies ()
+  {
+    return m_bExplainBodies;
+  }
+
+  /**
+   * Keep the expressions of template bodies and of stylesheet functions that are not pure for
+   * {@link XsltExecutable#explain()}, which then lists them per template and function. They are
+   * collected while the bodies are compiled and kept by the compiled stylesheet (one list per
+   * template and function); a run never reads them. Without this setting the explanation names the
+   * templates and functions only. The expressions of a pure function are explained either way.
+   *
+   * @param bExplainBodies
+   *        <code>true</code> to keep the expressions for the explanation.
+   * @return this for chaining
+   * @since 0.6.0
+   */
+  @NonNull
+  public XsltCompileOptions setExplainBodies (final boolean bExplainBodies)
+  {
+    m_bExplainBodies = bExplainBodies;
     return this;
   }
 }

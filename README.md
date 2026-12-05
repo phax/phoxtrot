@@ -119,8 +119,10 @@ Boolean aValid = LargeStackRunner.run (() -> Boolean.valueOf (aXPath.evaluateEff
 * `CompiledXPath.getFreeVariables ()`: the variables of the static context an expression uses, to bind only these.
 * `CompiledXPath.explain ()` and `XsltExecutable.explain ()`: how an expression or a stylesheet was compiled, as an
   `ExplainNode` tree (`getAsText ()`, `getAsXml ()`): the fast paths each part of an expression takes, and per mode the
-  template rules with their rule index bucket and pattern matcher. Explaining costs nothing at run time and changes
-  nothing a run reads; see [docs/PERFORMANCE-GUIDELINES.md](docs/PERFORMANCE-GUIDELINES.md).
+  template rules with their rule index bucket and pattern matcher. The expressions of template bodies and of stylesheet
+  functions that are not pure are listed only for a stylesheet compiled with `XsltCompileOptions.setExplainBodies
+  (true)` (off by default, so that a compiled stylesheet keeps nothing for an explanation); the streamability verdicts
+  only with the streaming claim. Explaining costs nothing at run time and changes nothing a run reads; see [docs/PERFORMANCE-GUIDELINES.md](docs/PERFORMANCE-GUIDELINES.md).
 * Threads: a `CompiledXPath`, a compiled `XsltExecutable` and a compiled `XsdSchema` may be used by several threads at
   once if they are handed over safely (a `final` or `volatile` field, a concurrent collection, an executor); the
   `StaticContext` of a compiled expression must not change afterwards, and a `DynamicContext` (with the function items
@@ -250,7 +252,7 @@ java -jar phoxtrot-cli-x.y.z-shaded.jar <group> <command> [options]
 | Command | Description |
 |---------|-------------|
 | `xslt check STYLESHEET...` | Compile stylesheets and report their static errors with module, line and column, without running them. `--streamable` claims streaming and enforces the streamability rules (XTSE3430) |
-| `xslt explain STYLESHEET...` | Compile stylesheets and print how they were compiled: per mode the template rules with the rule index bucket and the matcher of each pattern, the purity of the functions, global variables, keys, and whether the result can be written while it is built. `--format text\|xml` |
+| `xslt explain STYLESHEET...` | Compile stylesheets and print how they were compiled: per mode the template rules with the rule index bucket and the matcher of each pattern, the expressions of each template and function body, the purity of the functions, global variables, keys, and whether the result can be written while it is built. `--streamed` (claim streaming, list the streamability verdicts), `--format text\|xml` |
 | `xslt run -s STYLESHEET [SOURCE]` | Run a stylesheet and write the principal result to `-o FILE` (deleted again if the run fails) or the standard output. `-p NAME=VALUE` and `--xparam NAME=XPATH` set parameters, `--initial-template [NAME]` and `--initial-mode NAME` select the start, `--streamed` reads the source as a stream, `--result-documents DIR` allows `xsl:result-document` with `href` and writes its results to `DIR` (UTF-8), `--trace` and `--trace-instructions` print what is entered. `xsl:message` and the trace go to the error output |
 | `xpath check XPATH... / -f FILE...` | Compile expressions and report their static errors with line and column. `--declare NAME[=TYPE]` declares variables, `--static-typing` with `--context-type ITEMTYPE` raises type errors at compile time, `--xslt-functions` knows the XSLT functions |
 | `xpath explain XPATH... / -f FILE...` | Compile expressions and print how they were compiled (early exit, name index, candidate and position predicates, memo, kept values, variable lookup), without evaluating them. `--declare NAME`, `--xpath10-compatibility`, `--xslt-functions`, `--format text\|xml` |
@@ -334,9 +336,15 @@ v0.6.0 - work in progress
   their rule index bucket (by name, by parent name, by node kind, every node) and the matcher of each pattern path
   (direct, search with the last-step pre-test, search); further the purity of stylesheet functions with their body
   expressions, global variables, keys (built from the name index or by a tree walk) and whether the principal result
-  can be written while it is built. Template bodies are not explained yet. Explain adds no field and no test to the
-  evaluation paths; it changes nothing a run reads (property tests in `phoxtrot-xpath` and `phoxtrot-xslt`)
-* New CLI commands `xpath explain` and `xslt explain` (`--format text|xml`)
+  can be written while it is built. Explain adds no field and no test to the evaluation paths; it changes nothing a run reads (property tests in `phoxtrot-xpath` and `phoxtrot-xslt`)
+* New: `XsltCompileOptions.setExplainBodies (true)` keeps the expressions of template bodies and of stylesheet functions
+  that are not pure for the explanation, which then lists them per template rule, named template and function, grouped
+  by the instruction or literal result element they are written on (off by default: without it a compiled stylesheet
+  keeps nothing for an explanation, and the explanation names the templates only)
+* New: with the streaming claim, the explanation lists the streamability verdicts (per mode declared streamable whether
+  it is guaranteed streamable, the streamable accumulators, the `xsl:source-document` and `xsl:merge` executed streamed)
+* New CLI commands `xpath explain` and `xslt explain` (`--format text|xml`); `xslt explain` always lists the bodies,
+  `--streamed` claims streaming for the verdicts
 * `XsltExecutable` has a new default method `explain ()` (throws `UnsupportedOperationException` for other implementations)
 * The modules are on version 0.6.0-SNAPSHOT (new public API)
 * Benchmark switch `-Dphoxtrot.bench.explain=true` (`phoxtrot-xslt-benchmark`): every workload explains its compiled stylesheet or expression before the measured runs
