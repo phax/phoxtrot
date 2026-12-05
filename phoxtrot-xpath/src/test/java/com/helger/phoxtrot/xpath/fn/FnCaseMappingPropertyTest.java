@@ -89,13 +89,16 @@ public final class FnCaseMappingPropertyTest
   /**
    * Strings of XML characters without U+03A3 (capital sigma): the JDK applies
    * the context dependent Final_Sigma rule when lower-casing it, which is a
-   * point the specification leaves open.
+   * point the specification leaves open. Also without U+037F and U+03F3
+   * (Greek capital and small letter yot), which <code>FnString</code> keeps
+   * unchanged because the expectations of the test suite predate this case
+   * pair.
    */
   private static final IGenerator <String> STRINGS = Generators.oneOf (Generators.lists (Generators.of (SPECIAL_CHARS), 0, 8)
                                                                                  .map (x -> String.join ("", x)),
                                                                        Generators.unicodeStrings (0, 12))
                                                                .filter (s -> s.codePoints ()
-                                                                              .allMatch (c -> _isXmlChar (c) && c != 0x3a3));
+                                                                              .allMatch (c -> _isXmlChar (c) && c != 0x3a3 && c != 0x37f && c != 0x3f3));
 
   private final Map <String, CompiledXPath> m_aCache = new HashMap <> ();
   private final StaticContext m_aStaticCtx = new StaticContext ();
