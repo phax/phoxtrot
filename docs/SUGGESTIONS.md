@@ -2468,7 +2468,8 @@ declaration map of `XdmToDom`): `mvn install -Pconformance` green, QT3 0 fails, 
 `collection-006`, `copy-1221`, `document-2401`, `document-2402`, `unparsed-text-2002`, `unparsed-text-2003`), the same 7
 with `-Dxslt30.writeTo=true`, xsd 256, native 5 / 4. Task 7 (2026-12-05): the findings are
 isolated in the benchmark group `schematron` (`SchematronWorkload`, four cases) and have their own items S63 to S66,
-each with its `compare.sh` result in both orders. Task 8 waits for the release.
+each with its `compare.sh` result in both orders. Gates again on `c9edcdc` (S66, second step): the same results by
+name. Task 8 waits for the release.
 
 The 221 XSLTs by rule family. The times are median rounds summed over the family; the last column is the largest
 factor of a single XSLT.
@@ -2565,6 +2566,14 @@ Status: done (2026-12-05, `4a94bf7`). Patterns such as `cac:X//*[cbc:Y]` (ISDOC)
 every candidate allocated a `PathSearch`. The predicates of the last step are now tested first
 (`PatternMatcher.LastStepPredicates`). Workload `schematron`/`descendant` (60 rules `x{i}//*[@y]` for names the
 document does not contain, besides the real ones): 7.80 to 3.15 ms (0.40; other order 2.33), 44 to 23 MB per run.
+Second step (`c9edcdc`): the pre-test shares one context with the candidate as focus and current item for all paths of
+the union (`DynamicContext.withFocusAndCurrentItem`), the context of the path search is only created after it passed,
+a focus-free boolean predicate is tested by its effective boolean value (early exit), and a single attribute or child
+step without predicates from the context item (`[@y]` written as a path, `exists(@y)`) is answered without collecting
+nodes (`XPathEvaluator._selectsFromNode`). `compare.sh` `2e9f4f3` against `c9edcdc`, both orders: 23.0 to 7.0 MB per
+run (200 lines), 114 to 34.5 MB (1,000 lines), 17.4 to 13.9 ms and 17.0 to 13.5 ms (1,000 lines; 200 lines within the
+noise of the runs). `parent` allocates 7 % less, `preceding-exists` 30 %; the `xpath` and `expr` groups allocate the
+same, their times differ by order of the runs, not by engine.
 
 ## Suggestions from the S62 follow-up (2026-12-05)
 
