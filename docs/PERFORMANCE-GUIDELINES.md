@@ -75,6 +75,9 @@ Do:
   gives up on an expression that misses several times in a row.
 - **Use plain search strings with `fn:matches`, `fn:replace` and `fn:tokenize`** where a regular expression is not
   needed (no metacharacters, or the flag `q`): they are answered by a string search.
+- **Compare with string literals as strings**: `normalize-space(cbc:ID) = 'S'`, `@unitCode = ('C62', 'EA')` and
+  `upper-case(.) != 'X'` compare the strings directly when the other side gives strings or untyped nodes; a number,
+  an `xs:anyURI` or a schema-typed node on the other side takes the generic comparison.
 - **Compare a candidate with a value of the same type**: `[@name = $s]`, `[local-name() = 'ID']` and
   `[string(@a) = current()/@b]` with string or untyped values are compared as strings without the generic comparison
   machinery; `[@a]` and `[a]` look at the attributes or children directly.

@@ -333,6 +333,8 @@ v0.6.1 - work in progress
 * Faster template rule matching (suggestion S69): the direct pattern matcher no longer tests the last step twice,
   decides node kinds by type checks, and evaluates predicates that cannot be a number by their effective boolean value
   (early exit) with one focus context per step
+* A general comparison `=`/`!=` with string literals (`normalize-space(@code) = 'S'`, `@type = ('A', 'B')`) compares
+  strings directly when the other operand gives strings, untyped atomic values or untyped nodes (codepoint collation)
 * Benchmark case `schematron`/`samepath`: rules with the same steps and different predicates
 
 v0.6.0 - 2026-12-05

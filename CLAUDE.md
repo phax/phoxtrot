@@ -399,6 +399,12 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   evaluated), E once, then one general comparison of S with E; for `E op $v` one comparison per item of S, so that the
   pairs of atoms come in the order of the loop and the same pair decides or raises the error. Test:
   `QuantifiedComparisonTest` (against the same test with `and true()`).
+- String comparisons with literals: `ComparisonNode` decides a general `=`/`!=` of which one operand is a literal or
+  constant sequence of only xs:string items by comparing strings, when every item of the other operand is exactly
+  xs:string, xs:untypedAtomic or an untyped node (its string value), under the codepoint default collation and not in
+  XPath 1.0 compatibility mode; any other value (numbers, xs:anyURI, xs:token and other subtypes, typed nodes) is
+  compared generically with the operand already evaluated. Test: `XPathEvaluatorPropertyTest.testLiteralStringComparison`
+  (against the literal as `(L)[true()]`).
 - `generate-id` comparisons: `ComparisonNode` answers `=`, `!=`, `eq` and `ne` of two static calls of the built-in
   `fn:generate-id` (recognised by identity, `FnAccessor.GENERATE_ID`) under the codepoint collation by comparing the
   nodes, with the errors of the calls (left first), and creates no identifier; the identifiers a run gives out

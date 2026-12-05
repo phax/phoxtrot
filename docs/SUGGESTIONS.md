@@ -2721,6 +2721,12 @@ differed by up to 20 % between the orders, so the gain is small and close to the
 the structural test is only a small part, so step 4 promises little and moves behind the new step 4a. The step
 union of `xsl:apply-templates select="@*|*|comment()|processing-instruction()"` (`_evalStepUnion`) is 12 %.
 
+Step 4a done (`f31bf10`): `compare.sh c89af1a f31bf10 -f 2` (schematron and xpath groups) in both orders. The
+allocation is the steady signal: `xpath`/`rules` and `rules-absolute` (1,000 and 10,000 lines) 20 % less, `schematron`/
+`parent` 7 to 19 % less, `samepath` 6 % less; the times went the same way in the second order (`rules` 0.86/0.82,
+`samepath` 0.77) but the runs of this machine differed by up to 50 % in workloads the change does not touch (`regex`,
+`descendant`), so single figures are not reliable. Gates on `f31bf10`: QT3 0 fails, XSLT30 the 7 known fails by name, xsd native 5 / 4.
+
 New step 4a, before 4: **general comparisons of a string with a string literal.** A general comparison `=`/`!=`
 of a static call of a built-in that returns `xs:string` (`normalize-space`, `string`, `upper-case`, `lower-case`,
 `concat`, `substring`, ...; resolved to the default implementation) or of an attribute or child of untyped value
