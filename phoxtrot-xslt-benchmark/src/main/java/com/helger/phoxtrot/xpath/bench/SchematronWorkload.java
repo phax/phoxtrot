@@ -52,6 +52,10 @@ import com.helger.phoxtrot.xslt.XsltTransformRequest;
  * parents the document does not contain, as the EHF rules have them</li>
  * <li><code>descendant</code>: rules <code>p//*[q]</code> with a predicate on the last step, most
  * of them for names the document does not contain</li>
+ * <li><code>samepath</code>: many rules with the same steps and different predicates on the last
+ * step (<code>/invoice/lines/line/tax[@rate = 'R1']</code>, ...), which the node passes structurally
+ * and fails by the predicate, before the rule that matches, as the PINT rules have them (suggestion
+ * S69)</li>
  * </ul>
  * Measured: one transformation including the serialisation of the text result; not measured:
  * generating and parsing the document and compiling the stylesheet.
@@ -67,11 +71,14 @@ public final class SchematronWorkload implements IWorkload
   /** The number of rules for names the document does not contain, per pattern that has them. */
   private static final int ABSENT_RULES = 60;
 
+  /** The number of rules with the same steps that differ only in their predicate. */
+  private static final int SAME_PATH_RULES = 20;
+
   /** The number of additional codes of each code list. */
   private static final int EXTRA_CODES = 150;
 
   /** The IDs of all cases in their order. */
-  private static final List <String> CASES = List.of ("skeleton", "codelist", "parent", "descendant");
+  private static final List <String> CASES = List.of ("skeleton", "codelist", "parent", "descendant", "samepath");
 
   /**
    * One rule: its pattern, its assertion, the report of a failed assertion and the lines whose node
@@ -102,6 +109,15 @@ public final class SchematronWorkload implements IWorkload
   {
     final ICommonsList <Rule> ret = new CommonsArrayList <> ();
     for (int i = 0; i < ABSENT_RULES; ++i)
+      ret.add (new Rule (sFormat.replace ("#", Integer.toString (i)), "false()"));
+    return ret;
+  }
+
+  @NonNull
+  private static List <Rule> _samePathRules (@NonNull final String sFormat)
+  {
+    final ICommonsList <Rule> ret = new CommonsArrayList <> ();
+    for (int i = 0; i < SAME_PATH_RULES; ++i)
       ret.add (new Rule (sFormat.replace ("#", Integer.toString (i)), "false()"));
     return ret;
   }
@@ -182,6 +198,23 @@ public final class SchematronWorkload implements IWorkload
         aRules.add (new Rule ("invoice//*[qty = 0]", "false()", "concat('q', @id, ';')", aLine -> aLine.qty () == 0, aLine -> "q" + aLine.id () + ";"));
         aRules.add (new Rule ("lines//*[period]", "exists(sku)"));
         return List.of (aRules);
+      }
+      case "samepath":
+      {
+        // The values in the predicates of the leading rules never occur in the document
+        final ICommonsList <Rule> aTaxRules = new CommonsArrayList <> (_samePathRules ("/invoice/lines/line/tax[normalize-space(@rate) = 'R#']"));
+        aTaxRules.add (new Rule ("/invoice/lines/line/tax[normalize-space(@rate) = '0']",
+                                 "exists(@reason)",
+                                 "concat('t', ../@id, ';')",
+                                 aLine -> "0".equals (aLine.taxRate ()) && aLine.reason () == null,
+                                 aLine -> "t" + aLine.id () + ";"));
+        final ICommonsList <Rule> aLines = new CommonsArrayList <> (_samePathRules ("/invoice/lines/line[@cat = 'K#'][qty]"));
+        aLines.add (new Rule ("/invoice/lines/line[@cat = 'C'][qty]",
+                              "false()",
+                              "concat('c', @id, ';')",
+                              aLine -> "C".equals (aLine.cat ()),
+                              aLine -> "c" + aLine.id () + ";"));
+        return List.of (aTaxRules, aLines);
       }
       default:
         return null;

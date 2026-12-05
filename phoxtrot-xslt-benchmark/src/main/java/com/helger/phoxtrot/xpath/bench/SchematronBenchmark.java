@@ -44,7 +44,7 @@ import org.openjdk.jmh.annotations.Warmup;
 @Fork (value = 1, jvmArgsAppend = { "-Xmx3g", "-Xss8m" })
 public class SchematronBenchmark
 {
-  @Param ({ "skeleton", "codelist", "parent", "descendant" })
+  @Param ({ "skeleton", "codelist", "parent", "descendant", "samepath" })
   public String m_sCase;
 
   /** The number of invoice lines of the document. */
