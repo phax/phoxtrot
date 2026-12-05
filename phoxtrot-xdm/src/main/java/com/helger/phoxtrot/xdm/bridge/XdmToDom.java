@@ -144,7 +144,9 @@ public final class XdmToDom
         }
     }
     else
-      if (aNode.hasDeclaredNamespaces ())
+      // Optimisation: the siblings created by one literal result element share their declarations
+      // (often all namespaces of the stylesheet): once found all bound, they are not checked again
+      if (aNode.hasDeclaredNamespaces () && !aScope.isDeclaredNamespacesBound (aNode))
       {
         // Declarations that repeat the binding in scope are not written, nor one of "xml"
         for (final Map.Entry <String, String> aEntry : aNode.declaredNamespaces ().entrySet ())
@@ -155,6 +157,8 @@ public final class XdmToDom
               aDecls = new CommonsLinkedHashMap <> ();
             aDecls.put (aEntry.getKey (), aEntry.getValue ());
           }
+        if (aDecls == null)
+          aScope.setDeclaredNamespacesBound (aNode);
       }
     if (aDecls != null)
       for (final Map.Entry <String, String> aEntry : aDecls.entrySet ())

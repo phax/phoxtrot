@@ -614,6 +614,17 @@ public abstract sealed class AbstractXdmNode implements IXdmNode permits Abstrac
     return aNamespaces != null && !aNamespaces.isEmpty ();
   }
 
+  @Override
+  public final boolean isSharingDeclaredNamespaces (@Nullable final IXdmNode aOther)
+  {
+    final ICommonsOrderedMap <String, String> aNamespaces = _getNamespaces ();
+    // A shared map is never changed: a change copies it first (internalDeclareNamespace)
+    return aNamespaces != null &&
+           !aNamespaces.isEmpty () &&
+           aOther instanceof final AbstractXdmNode aOtherNode &&
+           aOtherNode._getNamespaces () == aNamespaces;
+  }
+
   @Nullable
   public final String getDeclaredNamespaceUri (@NonNull final String sPrefix)
   {

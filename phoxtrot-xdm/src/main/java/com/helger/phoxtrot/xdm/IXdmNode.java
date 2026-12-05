@@ -709,6 +709,24 @@ public sealed interface IXdmNode extends IXdmItem permits AbstractXdmNode
   boolean hasDeclaredNamespaces ();
 
   /**
+   * Check whether this element keeps the same namespace declarations as another element: both
+   * share one declaration map (see {@link #declareSharedNamespaces(ICommonsOrderedMap)}, as the
+   * elements created by one literal result element do). Answered by identity, without comparing
+   * the declarations, so <code>false</code> does not mean that they differ. This default answers
+   * <code>false</code>.
+   *
+   * @param aOther
+   *        The other node. May be <code>null</code>.
+   * @return <code>true</code> if both elements declare namespaces and share their declaration map,
+   *         so their declarations are equal.
+   * @since 0.6.0
+   */
+  default boolean isSharingDeclaredNamespaces (@Nullable final IXdmNode aOther)
+  {
+    return false;
+  }
+
+  /**
    * Look up a prefix in the namespace declarations of this element only, without copying them as
    * {@link #getDeclaredNamespaces()} does.
    *

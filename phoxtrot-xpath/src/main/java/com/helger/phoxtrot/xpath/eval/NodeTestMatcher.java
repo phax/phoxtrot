@@ -21,9 +21,12 @@ import org.jspecify.annotations.Nullable;
 
 import com.helger.annotation.concurrent.Immutable;
 import com.helger.annotation.style.PresentForCodeCoverage;
+import com.helger.phoxtrot.xdm.AbstractXdmNode;
 import com.helger.phoxtrot.xdm.ENodeKind;
 import com.helger.phoxtrot.xdm.IXdmNode;
+import com.helger.phoxtrot.xdm.XdmAttributeNode;
 import com.helger.phoxtrot.xdm.XdmConstants;
+import com.helger.phoxtrot.xdm.XdmElementNode;
 import com.helger.phoxtrot.xdm.XdmQName;
 import com.helger.phoxtrot.xdm.XdmSchemaType;
 import com.helger.phoxtrot.xdm.schema.EXdmSimpleVariety;
@@ -310,6 +313,13 @@ public final class NodeTestMatcher
   {
     if (aTest.kind () == ENodeTestKind.NAME)
     {
+      // Optimisation: a type check and a name read from the one element or attribute class
+      // instead of two calls of interface methods, which see every node class (megamorphic); this
+      // test runs for every node an axis step or a pattern step visits
+      if (ePrincipalKind == ENodeKind.ELEMENT && aNode instanceof final AbstractXdmNode aXdmNode)
+        return aXdmNode instanceof final XdmElementNode aElement && _matchesNameTest (aTest, aElement.getName ());
+      if (ePrincipalKind == ENodeKind.ATTRIBUTE && aNode instanceof final AbstractXdmNode aXdmNode)
+        return aXdmNode instanceof final XdmAttributeNode aAttr && _matchesNameTest (aTest, aAttr.getName ());
       if (aNode.getKind () != ePrincipalKind)
         return false;
       return _matchesNameTest (aTest, aNode.getName ());

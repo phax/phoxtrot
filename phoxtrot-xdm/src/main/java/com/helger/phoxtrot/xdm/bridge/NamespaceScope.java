@@ -30,6 +30,7 @@ import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.CommonsHashMap;
 import com.helger.collection.commons.ICommonsList;
 import com.helger.collection.commons.ICommonsMap;
+import com.helger.phoxtrot.xdm.IXdmNode;
 import com.helger.phoxtrot.xdm.XdmConstants;
 
 /**
@@ -49,8 +50,15 @@ final class NamespaceScope
   private final ICommonsList <String> m_aBound = new CommonsArrayList <> ();
   // The size of m_aBound when each open frame started
   private int [] m_aFrameStarts = new int [32];
+  // A unique ID per opened frame, by frame index
+  private long [] m_aFrameIDs = new long [32];
+  private long m_nLastFrameID;
   private int m_nFrames;
   private final UnaryOperator <String> m_aOuter;
+  // The element whose namespace declarations were last found all bound, and the ID of the frame
+  // that enclosed its own frame
+  private IXdmNode m_aBoundDeclsElement;
+  private long m_nBoundDeclsFrameID;
 
   /**
    * @param aOuter
@@ -66,8 +74,54 @@ final class NamespaceScope
   void pushFrame ()
   {
     if (m_nFrames == m_aFrameStarts.length)
+    {
       m_aFrameStarts = Arrays.copyOf (m_aFrameStarts, m_nFrames * 2);
+      m_aFrameIDs = Arrays.copyOf (m_aFrameIDs, m_nFrames * 2);
+    }
+    m_aFrameIDs[m_nFrames] = ++m_nLastFrameID;
     m_aFrameStarts[m_nFrames++] = m_aBound.size ();
+  }
+
+  /**
+   * @return The ID of the frame that encloses the innermost one, 0 for none (the outer scope).
+   */
+  private long _getEnclosingFrameID ()
+  {
+    return m_nFrames < 2 ? 0 : m_aFrameIDs[m_nFrames - 2];
+  }
+
+  /**
+   * Check whether the namespace declarations of an element, whose frame is the innermost one, are
+   * known to be all bound in scope: the last element recorded with
+   * {@link #setDeclaredNamespacesBound(IXdmNode)} shares its declarations
+   * ({@link IXdmNode#isSharingDeclaredNamespaces(IXdmNode)}) and had its frame in the same
+   * enclosing frame. This relies on the walk binding prefixes only in the frame of the element it
+   * just opened, before it opens any frame inside: the bindings outside the innermost frame then
+   * stay the same while the enclosing frame is open (the siblings of an element see the same
+   * scope).
+   *
+   * @param aElement
+   *        The element of the innermost frame, before it binds anything.
+   * @return <code>true</code> if each of its declarations is bound in scope to the same URI.
+   */
+  boolean isDeclaredNamespacesBound (@NonNull final IXdmNode aElement)
+  {
+    return m_aBoundDeclsElement != null &&
+           m_nBoundDeclsFrameID == _getEnclosingFrameID () &&
+           aElement.isSharingDeclaredNamespaces (m_aBoundDeclsElement);
+  }
+
+  /**
+   * Record that each namespace declaration of an element, whose frame is the innermost one, is
+   * bound in scope to the same URI, for {@link #isDeclaredNamespacesBound(IXdmNode)}.
+   *
+   * @param aElement
+   *        The element of the innermost frame, before it binds anything.
+   */
+  void setDeclaredNamespacesBound (@NonNull final IXdmNode aElement)
+  {
+    m_aBoundDeclsElement = aElement;
+    m_nBoundDeclsFrameID = _getEnclosingFrameID ();
   }
 
   /** Close the innermost frame and drop the bindings it made. */

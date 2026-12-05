@@ -2474,7 +2474,16 @@ name. Task 8 (2026-12-05, report `docs/benchmarks/2026-12-05-phive-rules-0.5.2.m
 176 of the 221 are no longer faster on Saxon and are listed for phive-rules to switch, 45 still are (22 of them below
 1 ms per round), 29 are newly above the threshold (most of them close to it, 12 below 1 ms). The largest remaining
 gaps: FACTUR-X 2.5.2 MINIMUM (2.07, 1.9 against 0.9 ms), EN 16931 CII 1.1.0 (1.83), PINT JP NTR 1.1.1 (1.64), PINT MY
-1.3.1 self-billing (1.61).
+1.3.1 self-billing (1.61). Of the remaining gaps only the newest versions of a VES count (2026-12-05: the older
+versions do not matter); PINT MY 1.3.1 self-billing and Peppol ViDA TDD 1.1 were profiled (standalone JAXP
+harness, `DOMResult` as ph-schematron, 2 s rounds, Saxon and phoxtrot in turn). ViDA 1.53 (Saxon 3.0 ms, phoxtrot
+4.6 ms over 26 files), PINT MY 1.21 (2.6 against 3.2 ms over 13 files). Neither has a dominant expression: the time is
+spread over pattern matching (`@*|node()` walks of the skeleton, rules by name), axis steps and the result conversion.
+Two fixes: literal result elements with the same declarations share one map per compilation and `XdmToDom`/
+`XdmSaxWriter` skip the declarations of a sibling sharing them (every `svrl:fired-rule` repeats the 12 namespaces of
+the stylesheet, about 10 % of the ViDA samples), and a name test decides the node kind by a type check instead of two
+megamorphic interface calls. ViDA 4.6 to 4.3 ms (1.42), PINT MY unchanged within the noise (1.2). XML parsing is
+17 to 19 % of PINT MY on both processors.
 
 The 221 XSLTs by rule family. The times are median rounds summed over the family; the last column is the largest
 factor of a single XSLT.

@@ -356,6 +356,11 @@ v0.6.0 - work in progress
   The unit tests run with 256 MB: unwinding a stack overflow through JIT-compiled frames takes native memory of about 5
   to 6 times the stack size, which the JVM keeps, so the tests that provoke an overflow on a 2 GB worker made the test
   JVM grow to about 13 GB and the GitHub runners lose contact (JDK 21 and 25)
+* `IXdmNode` has a new default method `isSharingDeclaredNamespaces (IXdmNode)` (identity of the declaration maps).
+  Literal result elements with the same namespace declarations share one map per compilation, and writing a result to
+  a DOM or as SAX events skips the declarations of an element that shares those of a sibling already found bound
+  (Schematron SVRL: every `svrl:fired-rule` repeats all namespaces of the stylesheet); a name test decides the node kind
+  by a type check. Peppol ViDA TDD 1.1 of phive-rules about 7 % faster
 * Benchmark switch `-Dphoxtrot.bench.explain=true` (`phoxtrot-xslt-benchmark`): every workload explains its compiled stylesheet or expression before the measured runs
 
 v0.5.2 - 2026-12-05

@@ -397,10 +397,15 @@ public final class CoreInstructions
     final boolean bNoInherit = sInherit != null && !XsltNames.isXsltTrue (sInherit);
     final ValidationRequest aValidation = ValidationRequest.compile (aCtx, aEl, ValidationRequest.EKind.ELEMENT);
     // The declarations of every element built by this instruction: one map, shared by all of them
-    final ICommonsOrderedMap <String, String> aDeclared = new CommonsLinkedHashMap <> ();
+    final ICommonsOrderedMap <String, String> aOwnDeclared = new CommonsLinkedHashMap <> ();
     for (final Map.Entry <String, String> aEntry : aNamespaces.entrySet ())
       if (!aEntry.getKey ().equals (aName.prefix ()) || aEntry.getValue ().equals (aName.namespaceUri ()))
-        aDeclared.put (aEntry.getKey (), aEntry.getValue ());
+        aOwnDeclared.put (aEntry.getKey (), aEntry.getValue ());
+    // Optimisation: also shared with the other literal result elements of the same declarations,
+    // so that the walks over the result (DOM, SAX) skip the declarations of a sibling from
+    // another template once found bound in scope
+    final ICommonsOrderedMap <String, String> aDeclared = aOwnDeclared.isEmpty () ? aOwnDeclared
+                                                                                  : aCompiler.getSharedLiteralNamespaces (aOwnDeclared);
     return new CompiledInstruction (aEl, (aRtCtx, aRtOut) -> {
       final IXdmNode aElement = IXdmNode.createElement (aName);
       if (aDeclared.isNotEmpty ())

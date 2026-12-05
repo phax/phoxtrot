@@ -112,12 +112,16 @@ public final class XdmSaxWriter
     if (bOutermost)
       aDecls.putAll (aElement.getInScopeNamespaces ());
     else
-      if (aElement.hasDeclaredNamespaces ())
+      // Optimisation: the siblings created by one literal result element share their declarations
+      // (often all namespaces of the stylesheet): once found all bound, they are not checked again
+      if (aElement.hasDeclaredNamespaces () && !aScope.isDeclaredNamespacesBound (aElement))
       {
         // Declarations that repeat the binding in scope are not reported
         for (final Map.Entry <String, String> aEntry : aElement.declaredNamespaces ().entrySet ())
           if (!aScope.isBoundTo (aEntry.getKey (), aEntry.getValue ()))
             aDecls.put (aEntry.getKey (), aEntry.getValue ());
+        if (aDecls.isEmpty ())
+          aScope.setDeclaredNamespacesBound (aElement);
       }
     aDecls.remove (XMLConstants.XML_NS_PREFIX);
     for (final Map.Entry <String, String> aEntry : aDecls.entrySet ())

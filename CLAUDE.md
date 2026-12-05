@@ -87,8 +87,13 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   structure. `NamespaceFixupPropertyTest` (`phoxtrot-xslt`) compares it with the two-walk form.
 - Use `hasDeclaredNamespaces ()`/`getDeclaredNamespaceUri (prefix)` where only a check or a lookup is needed:
   `getDeclaredNamespaces ()` returns a copy, also for an element without declarations. `declareSharedNamespaces`
-  lets an element without declarations keep the given map (literal result elements share one per instruction);
+  lets an element without declarations keep the given map (literal result elements share one per instruction, and
+  those with the same declarations in the same order one per compilation, `StylesheetCompiler.getSharedLiteralNamespaces`);
   every change goes through `AbstractXdmNode.internalDeclareNamespace`, which copies a shared map first.
+  `IXdmNode.isSharingDeclaredNamespaces` compares the maps by identity: `XdmToDom` and `XdmSaxWriter` skip the
+  declarations of an element that shares those of the last element found all bound under the same enclosing frame
+  (`NamespaceScope.isDeclaredNamespacesBound`, frame IDs); this relies on a walk binding prefixes only in the frame it
+  just opened, before opening one inside.
 - A union of predicate-free single `attribute::`/`child::` steps (`*|comment()`, `@*|node()`) carries its node tests in
   `IExpr.SetExpr.stepUnion ()` (derived by the 3-argument constructor) and is evaluated by
   `XPathEvaluator._evalStepUnion` in one pass per axis; any other set expression evaluates its operands.
@@ -434,7 +439,9 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   `fn:replace` and `fn:tokenize` answer a plain pattern (`FnRegex._isPlainPattern`: no flags and no metacharacter, or
   only `q`; no surrogate) with a string search, without `XPathRegex`.
 - Node test names hold interned strings (`NodeTest` constructor, `XdmQName.getInterned`), like the names the JDK
-  parsers report and the tree builders keep, so a matching name test is decided by identity.
+  parsers report and the tree builders keep, so a matching name test is decided by identity. `NodeTestMatcher.matches`
+  decides the principal node kind of a name test by a type check (`XdmElementNode`, `XdmAttributeNode`) for the
+  engine's own nodes instead of `getKind ()`/`getName ()` (megamorphic interface calls).
 - `XPathOperators` (`phoxtrot-xpath`, package `eval`) is the one place for the semantics of comparisons, arithmetic,
   cast/castable and the static function call with argument conversion; `XPathEvaluator` calls it. Change these
   operators there, never in a copy (it is the public API for generated code such as ph-sch2java's).

@@ -17,7 +17,9 @@
 package com.helger.phoxtrot.xslt.compile;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -244,6 +246,8 @@ public final class StylesheetCompiler
   private final ICommonsMap <XslElement, UserFunction> m_aOriginalFunctions = new CommonsHashMap <> ();
   // The run-time identities of the static contexts of this compilation (StaticContext.internRunTimeIdentity)
   private final ICommonsMap <Object, Object> m_aRunTimeIdentities = new CommonsHashMap <> ();
+  // The namespace declarations of the literal result elements, one map per content in declaration order
+  private final ICommonsMap <List <Map.Entry <String, String>>, ICommonsOrderedMap <String, String>> m_aLiteralNamespaces = new CommonsHashMap <> ();
   private final ICommonsMap <PackageUnit, FunctionLibrary> m_aUnitLibraries = new CommonsHashMap <> ();
   private final ICommonsMap <XslElement, FunctionLibrary> m_aDeclLibraries = new CommonsHashMap <> ();
   private final ICommonsMap <XslElement, XdmQName> m_aOriginalNames = new CommonsHashMap <> ();
@@ -352,6 +356,28 @@ public final class StylesheetCompiler
   public ICommonsMap <Object, Object> getRunTimeIdentities ()
   {
     return m_aRunTimeIdentities;
+  }
+
+  /**
+   * Get the one map of this compilation with the given namespace declarations, for the elements
+   * that literal result elements build. Literal result elements with the same declarations in the
+   * same order (usually all namespaces of the stylesheet) then share one map, so that a walk over
+   * the result recognises them by identity ({@link IXdmNode#isSharingDeclaredNamespaces(IXdmNode)})
+   * instead of comparing them per element.
+   *
+   * @param aDeclarations
+   *        The declarations, prefix to URI. Not changed afterwards.
+   * @return The map with these declarations that was first passed here, or the passed one. Must
+   *         never be changed.
+   */
+  @NonNull
+  public ICommonsOrderedMap <String, String> getSharedLiteralNamespaces (@NonNull final ICommonsOrderedMap <String, String> aDeclarations)
+  {
+    // The key keeps the order: equal maps in another order declare the namespaces in another order
+    final List <Map.Entry <String, String>> aKey = new ArrayList <> (aDeclarations.size ());
+    for (final Map.Entry <String, String> aEntry : aDeclarations.entrySet ())
+      aKey.add (Map.entry (aEntry.getKey (), aEntry.getValue ()));
+    return m_aLiteralNamespaces.computeIfAbsent (aKey, k -> aDeclarations);
   }
 
   /**
