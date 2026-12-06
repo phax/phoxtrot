@@ -49,7 +49,6 @@ import com.helger.annotation.Nonnegative;
 import com.helger.annotation.concurrent.Immutable;
 import com.helger.annotation.concurrent.NotThreadSafe;
 import com.helger.base.enforce.ValueEnforcer;
-import com.helger.base.io.nonblocking.NonBlockingStringReader;
 import com.helger.base.string.StringHex;
 import com.helger.phoxtrot.xdm.schema.IXdmSchemaSet;
 
@@ -466,7 +465,8 @@ public class XdmParser
     {
       final SAXParserFactory aFactory = SAXParserFactory.newDefaultInstance ();
       aFactory.setNamespaceAware (true);
-      aFactory.newSAXParser ().parse (new InputSource (new NonBlockingStringReader (sXml)), new DefaultHandler ());
+      // StringReader reads from the string itself, NonBlockingStringReader would copy it
+      aFactory.newSAXParser ().parse (new InputSource (new StringReader (sXml)), new DefaultHandler ());
       return true;
     }
     catch (final ParserConfigurationException | SAXException | IOException ex)

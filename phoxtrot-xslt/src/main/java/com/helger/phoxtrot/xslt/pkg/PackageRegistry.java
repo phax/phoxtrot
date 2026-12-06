@@ -16,6 +16,7 @@
  */
 package com.helger.phoxtrot.xslt.pkg;
 
+import java.io.StringReader;
 
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
@@ -23,7 +24,6 @@ import org.xml.sax.InputSource;
 
 import com.helger.annotation.concurrent.Immutable;
 import com.helger.annotation.concurrent.NotThreadSafe;
-import com.helger.base.io.nonblocking.NonBlockingStringReader;
 import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.ICommonsList;
 import com.helger.phoxtrot.xdm.IXdmNode;
@@ -155,7 +155,8 @@ public final class PackageRegistry
     {
       if (aSource.text () != null)
       {
-        final InputSource aIS = new InputSource (new NonBlockingStringReader (aSource.text ()));
+        // StringReader reads from the string itself, NonBlockingStringReader would copy it
+        final InputSource aIS = new InputSource (new StringReader (aSource.text ()));
         if (aSource.baseUri () != null)
           aIS.setSystemId (aSource.baseUri ());
         final IXdmNode aDoc = new XdmParser ().setRecordLocations (true).setLoadExternalEntities (m_aOptions.isLoadExternalEntities ()).parse (aIS);

@@ -16,6 +16,7 @@
  */
 package com.helger.phoxtrot.xdm.jaxp;
 
+import java.io.StringReader;
 import java.util.List;
 
 import javax.xml.transform.Source;
@@ -28,7 +29,6 @@ import org.xml.sax.SAXException;
 
 import com.helger.annotation.concurrent.ThreadSafe;
 import com.helger.base.enforce.ValueEnforcer;
-import com.helger.base.io.nonblocking.NonBlockingStringReader;
 import com.helger.phoxtrot.xdm.schema.IXdmSchemaProvider;
 import com.helger.phoxtrot.xdm.schema.IXdmSchemaSet;
 import com.helger.phoxtrot.xdm.schema.LocalSchemaResourceResolver;
@@ -84,14 +84,16 @@ public final class JdkSchemaProvider implements IXdmSchemaProvider
     ValueEnforcer.notNull (aSources, "Sources");
     final Source [] aJaxpSources;
     if (aSources.isEmpty ())
-      aJaxpSources = new Source [] { new StreamSource (new NonBlockingStringReader (EMPTY_SCHEMA)) };
+      // StringReader reads from the string itself, NonBlockingStringReader would copy it
+      aJaxpSources = new Source [] { new StreamSource (new StringReader (EMPTY_SCHEMA)) };
     else
     {
       aJaxpSources = new Source [aSources.size ()];
       for (int i = 0; i < aJaxpSources.length; ++i)
       {
         final XdmSchemaSource aSource = aSources.get (i);
-        final StreamSource aSS = aSource.text () != null ? new StreamSource (new NonBlockingStringReader (aSource.text ()))
+        // StringReader reads from the string itself, NonBlockingStringReader would copy it
+        final StreamSource aSS = aSource.text () != null ? new StreamSource (new StringReader (aSource.text ()))
                                                          : new StreamSource ();
         aSS.setSystemId (aSource.systemId ());
         aJaxpSources[i] = aSS;

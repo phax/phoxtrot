@@ -71,6 +71,12 @@ Measured with JDK 21 on macOS (`XdmParser` of 0.6.1, file in the page cache, mea
   give the bytes and let the parser detect the encoding.
 - **Set the system ID** whenever the document has an external DTD, external entities or is the base for `doc()`
   with relative URIs; `parse (Path)` and `new StreamSource (File)` set it themselves.
+- **No `NonBlocking*` streams or extra buffers needed**: ph-commons' `NonBlockingByteArrayInputStream`,
+  `NonBlockingStringWriter` and `NonBlockingByteArrayOutputStream` measured the same as their JDK counterparts (the
+  parser reads and the serializer writes in large chunks, so the locks of the JDK classes cost nothing measurable);
+  `NonBlockingStringReader` copies the string into a new array and parsed the 913 KB invoice about 20 % slower than
+  `StringReader`. A `BufferedInputStream` or `NonBlockingBufferedInputStream` around a file stream did not help
+  either, the JDK parser buffers its input itself.
 - **Reuse a parsed tree**: a tree from `XdmParser` is numbered and may be read by several threads at the same time
   once it was handed over safely (see `IXdmNode`); its name indexes are built on first use and then serve every later
   run against the same tree.

@@ -17,6 +17,7 @@
 package com.helger.phoxtrot.xslt.conformance;
 
 import java.io.IOException;
+import java.io.StringReader;
 import java.io.StringWriter;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
@@ -44,7 +45,6 @@ import org.xml.sax.SAXException;
 import com.helger.annotation.concurrent.Immutable;
 import com.helger.annotation.style.VisibleForTesting;
 import com.helger.base.enforce.ValueEnforcer;
-import com.helger.base.io.nonblocking.NonBlockingStringReader;
 import com.helger.base.wrapper.Wrapper;
 import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.CommonsLinkedHashMap;
@@ -578,7 +578,7 @@ public final class XSLT30CaseRunner
       if (aDoc != null)
         return new XdmSource (aDoc);
       final String sText = aResolver.resolveText (ResourceUri.of (sHref), null);
-      return sText == null ? null : new StreamSource (new NonBlockingStringReader (sText), sHref);
+      return sText == null ? null : new StreamSource (new StringReader (sText), sHref);
     };
     final PhoxtrotTransformerFactory aTF = new PhoxtrotTransformerFactory ();
     aTF.setURIResolver (aURIResolver);
@@ -893,7 +893,7 @@ public final class XSLT30CaseRunner
           if (aSrc.content () != null && !aSrc.content ().isBlank ())
           {
             // Inline content has the base URI of the file it is written in
-            final InputSource aIS = new InputSource (new NonBlockingStringReader (aSrc.content ()));
+            final InputSource aIS = new InputSource (new StringReader (aSrc.content ()));
             if (!aEnv.catalogLevel () && aSet.file () != null)
               aIS.setSystemId (XSLT30ResourceResolver.getFileUri (aSet.file ()));
             aSource = new XdmParser ().setRecordLocations (false).setLoadExternalEntities (true).parse (aIS);

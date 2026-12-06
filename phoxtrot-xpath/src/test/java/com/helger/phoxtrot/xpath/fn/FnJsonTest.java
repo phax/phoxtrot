@@ -23,11 +23,12 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.fail;
 
+import java.io.StringReader;
+
 import org.junit.Test;
 import org.xml.sax.EntityResolver;
 import org.xml.sax.InputSource;
 
-import com.helger.base.io.nonblocking.NonBlockingStringReader;
 import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.ICommonsList;
 import com.helger.phoxtrot.xpath.CompiledXPath;
@@ -151,7 +152,7 @@ public final class FnJsonTest
     final ICommonsList <String> aCalls = new CommonsArrayList <> ();
     final EntityResolver aResolver = (sPublicId, sSystemId) -> {
       aCalls.add (sSystemId);
-      return sSystemId.endsWith ("/ent.txt") ? new InputSource (new NonBlockingStringReader ("from-resolver")) : null;
+      return sSystemId.endsWith ("/ent.txt") ? new InputSource (new StringReader ("from-resolver")) : null;
     };
     aCtx = aXP.createDynamicContext ();
     aCtx.setParseXmlEntityResolver (aResolver);

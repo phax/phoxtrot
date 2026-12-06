@@ -342,6 +342,8 @@ v0.6.1 - work in progress
 * `docs/PERFORMANCE-GUIDELINES.md` has a new section "Reading input documents": how to pass a stylesheet and a source
   document from a `byte []`, an `InputStream`, a `File`/`Path` or a parsed tree, natively and through JAXP, with
   measured parse times
+* Strings are read through `StringReader` instead of `NonBlockingStringReader`, which copies the string first
+  (stylesheet text of `XsltCompiler.compile`, `fn:transform`, packages, schema texts)
 
 v0.6.0 - 2026-12-05
 * New: explain how an expression or a stylesheet was compiled. `CompiledXPath.explain ()` and

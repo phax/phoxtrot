@@ -16,6 +16,7 @@
  */
 package com.helger.phoxtrot.xslt;
 
+import java.io.StringReader;
 
 import org.jspecify.annotations.NonNull;
 import org.xml.sax.InputSource;
@@ -23,7 +24,6 @@ import org.xml.sax.InputSource;
 import com.helger.annotation.concurrent.Immutable;
 import com.helger.annotation.style.PresentForCodeCoverage;
 import com.helger.base.enforce.ValueEnforcer;
-import com.helger.base.io.nonblocking.NonBlockingStringReader;
 import com.helger.phoxtrot.xdm.IXdmNode;
 import com.helger.phoxtrot.xdm.XdmParseException;
 import com.helger.phoxtrot.xdm.XdmParser;
@@ -66,7 +66,8 @@ public final class XsltCompiler
     final IXdmNode aDoc;
     try
     {
-      final InputSource aSource = new InputSource (new NonBlockingStringReader (sStylesheet));
+      // StringReader reads from the string itself, NonBlockingStringReader would copy it
+      final InputSource aSource = new InputSource (new StringReader (sStylesheet));
       if (aOptions.getBaseUri () != null)
         aSource.setSystemId (aOptions.getBaseUri ());
       aDoc = new XdmParser ().setRecordLocations (true).setLoadExternalEntities (aOptions.isLoadExternalEntities ()).parse (aSource);

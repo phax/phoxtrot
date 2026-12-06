@@ -16,6 +16,7 @@
  */
 package com.helger.phoxtrot.xslt.jaxp;
 
+import java.io.StringReader;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -42,7 +43,6 @@ import org.xml.sax.EntityResolver;
 import com.helger.annotation.concurrent.Immutable;
 import com.helger.annotation.concurrent.NotThreadSafe;
 import com.helger.base.enforce.ValueEnforcer;
-import com.helger.base.io.nonblocking.NonBlockingStringReader;
 import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.ICommonsList;
 import com.helger.phoxtrot.xdm.ENodeKind;
@@ -477,7 +477,8 @@ public class PhoxtrotTransformerFactory extends TransformerFactory
     for (final String sHref : aHrefs)
       aSB.append ("<xsl:import href='").append (sHref.replace ("&", "&amp;").replace ("'", "&apos;").replace ("<", "&lt;")).append ("'/>");
     aSB.append ("</xsl:stylesheet>");
-    final StreamSource ret = new StreamSource (new NonBlockingStringReader (aSB.toString ()));
+    // StringReader reads from the string itself, NonBlockingStringReader would copy it
+    final StreamSource ret = new StreamSource (new StringReader (aSB.toString ()));
     ret.setSystemId (sBase);
     return ret;
   }

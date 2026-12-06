@@ -19,6 +19,7 @@ package com.helger.phoxtrot.xslt.stream;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.fail;
 
+import java.io.StringReader;
 import java.util.function.Predicate;
 
 import org.jspecify.annotations.NonNull;
@@ -26,7 +27,6 @@ import org.jspecify.annotations.Nullable;
 import org.junit.Test;
 import org.xml.sax.InputSource;
 
-import com.helger.base.io.nonblocking.NonBlockingStringReader;
 import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.CommonsHashMap;
 import com.helger.collection.commons.ICommonsList;
@@ -78,7 +78,7 @@ public final class StreamedExecutionTest
         return null;
       try
       {
-        final InputSource aIS = new InputSource (new NonBlockingStringReader (sXml));
+        final InputSource aIS = new InputSource (new StringReader (sXml));
         aIS.setSystemId (aUri.absoluteUri ());
         return new XdmParser ().parse (aIS);
       }
@@ -102,7 +102,7 @@ public final class StreamedExecutionTest
       final String sXml = m_aDocs.get (aUri.absoluteUri ());
       if (sXml == null)
         return null;
-      final InputSource aIS = new InputSource (new NonBlockingStringReader (sXml));
+      final InputSource aIS = new InputSource (new StringReader (sXml));
       aIS.setSystemId (aUri.absoluteUri ());
       return XdmStreamReader.open (aIS, false, XdmParser.DEFAULT_MAX_ELEMENT_DEPTH, aStripWhitespace);
     }

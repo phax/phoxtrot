@@ -25,6 +25,7 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import java.io.IOException;
+import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -33,7 +34,6 @@ import org.jspecify.annotations.NonNull;
 import org.junit.Test;
 import org.xml.sax.InputSource;
 
-import com.helger.base.io.nonblocking.NonBlockingStringReader;
 import com.helger.collection.commons.ICommonsOrderedMap;
 
 /**
@@ -214,7 +214,7 @@ public final class XdmParserTest
   @Test
   public void testDocumentUri () throws XdmParseException
   {
-    final InputSource aSource = new InputSource (new NonBlockingStringReader ("<a/>"));
+    final InputSource aSource = new InputSource (new StringReader ("<a/>"));
     aSource.setSystemId ("urn:test:doc");
     final IXdmNode aDoc = new XdmParser ().parse (aSource);
     assertEquals ("urn:test:doc", aDoc.getDocumentUri ());
@@ -307,7 +307,7 @@ public final class XdmParserTest
         {
           throw new IllegalStateException (ex);
         }
-        return new InputSource (new NonBlockingStringReader (aNested.getStringValue ()));
+        return new InputSource (new StringReader (aNested.getStringValue ()));
       }).parse ("<!DOCTYPE a [<!ENTITY e SYSTEM 'urn:test:e'>]><a>&e;</a>");
       assertEquals ("ext", aDoc.getStringValue ());
       assertEquals ("", _parse ("<!DOCTYPE a [<!ENTITY e SYSTEM 'file:///etc/hostname'>]><a>&e;</a>").getStringValue ());

@@ -597,6 +597,9 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   XSLT 2.0 way to sort a sequence) appends its (sorted) items at once and counts one step per item; with an
   instruction trace listener it runs the body per item. `SortKeyDef.sort` keeps the key values in one flat array and
   tests NaN by the payload type.
+- Read a `String` through `java.io.StringReader`, never `NonBlockingStringReader` (its constructor copies the string
+  into a new array: 20 % slower on a 913 KB document); the other `NonBlocking*` streams measured the same as the JDK
+  classes and are fine.
 - `XdmParser` keeps one JDK SAX parser per thread and per setting of external entities, taken out of the cache while
   in use (a nested parse on the same thread creates its own) and reset with its handlers cleared afterwards, so the
   cache holds no tree. Every per-parse setting must stay in `_parse` (set on each parse), the factory settings in

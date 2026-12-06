@@ -16,6 +16,7 @@
  */
 package com.helger.phoxtrot.xslt;
 
+import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -31,7 +32,6 @@ import org.w3c.dom.Node;
 import org.xml.sax.InputSource;
 
 import com.helger.annotation.style.PresentForCodeCoverage;
-import com.helger.base.io.nonblocking.NonBlockingStringReader;
 import com.helger.unittest.property.ChoiceSequence;
 import com.helger.unittest.property.Generators;
 import com.helger.unittest.property.IGenerator;
@@ -453,7 +453,7 @@ public final class RandomXmlDocument
     final DocumentBuilderFactory aDBF = DocumentBuilderFactory.newInstance ();
     aDBF.setNamespaceAware (true);
     aDBF.setCoalescing (true);
-    final Node ret = aDBF.newDocumentBuilder ().parse (new InputSource (new NonBlockingStringReader (sXml)));
+    final Node ret = aDBF.newDocumentBuilder ().parse (new InputSource (new StringReader (sXml)));
     ret.normalize ();
     return ret;
   }

@@ -25,6 +25,7 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import java.io.ByteArrayInputStream;
+import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 
@@ -33,7 +34,6 @@ import org.jspecify.annotations.Nullable;
 import org.junit.Test;
 import org.xml.sax.InputSource;
 
-import com.helger.base.io.nonblocking.NonBlockingStringReader;
 import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.ICommonsList;
 
@@ -49,7 +49,7 @@ public final class XdmStreamReaderTest
   @NonNull
   private static InputSource _source (@NonNull final String sXml)
   {
-    final InputSource ret = new InputSource (new NonBlockingStringReader (sXml));
+    final InputSource ret = new InputSource (new StringReader (sXml));
     ret.setSystemId ("file:/tmp/doc.xml");
     return ret;
   }
