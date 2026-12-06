@@ -39,36 +39,38 @@ The source documents are read for every transformation, so their reading counts.
 (the JDK SAX parser, kept per thread, so a new `XdmParser` per document costs nothing worth saving). How the document
 reaches it makes a difference:
 
-| You have | Native | JAXP |
+| You have | Native (`XdmParser`) | JAXP |
 | -------- | ------ | ---- |
-| a `byte []` | `parse (new InputSource (new ByteArrayInputStream (aBytes)))`, with `setSystemId` if the document has relative references | `new StreamSource (new ByteArrayInputStream (aBytes), sSystemID)` |
-| a `byte []` known to be UTF-8 without a byte order mark | `parse (new String (aBytes, StandardCharsets.UTF_8), sSystemID)` | `new StreamSource (new StringReader (sXml), sSystemID)` |
-| an `InputStream` | `parse (new InputSource (aIS))`, no `BufferedInputStream` needed | `new StreamSource (aIS, sSystemID)` |
-| a `File` or `Path` | `Files.readAllBytes (aPath)` and parse the bytes as above, or `Files.readString (aPath)` if it is UTF-8 without a byte order mark; `parse (aPath)` is the simplest form | read the bytes as for native, or `new StreamSource (aFile)` |
+| a `byte []` | `parse (aBytes, sSystemID)` | `new StreamSource (new ByteArrayInputStream (aBytes), sSystemID)` |
+| an `InputStream` | `parse (aIS, sSystemID)` (reads the stream completely, does not close it) | `new StreamSource (aIS, sSystemID)` |
+| a `File` or `Path` | `parse (aPath)`, or `parse (aPath, sSystemID)` to keep a system ID of your own | `new StreamSource (aFile)` |
+| a `String` | `parse (sXml, sSystemID)` | `new StreamSource (new StringReader (sXml), sSystemID)` |
 | a parsed `IXdmNode` | `XsltTransformRequest.setGlobalContextItem (aDoc)` | `new XdmSource (aDoc)` |
 | a W3C DOM | avoid if you can: `DomToXdm.convert` | `DOMSource`, converted per transformation |
 
-Measured with JDK 21 on macOS (`XdmParser` of 0.6.1, file in the page cache, mean time per parse):
+The byte, stream and file forms decode a document in UTF-8 with the decoder of the JDK and parse the text, which is
+faster than the decoder of the SAX parser. Whether a document is in UTF-8 is decided from its start as the parser
+would decide it (a UTF-8 byte order mark or none, an XML declaration naming UTF-8 or no encoding, or none); any other
+document, and one with a malformed UTF-8 sequence, is decoded by the parser as before, with the same result and the
+same errors. A file is read completely first (one larger than 512 MB is left to the parser). The JAXP adapter does the
+same for a `StreamSource` with a byte stream or with only a `file:` system ID; the system ID stays the document URI as
+given.
+
+Measured with JDK 21 on macOS (0.6.1, file in the page cache, mean time per parse):
 
 | Way of reading | UTF-8 invoice, 12 KB | UTF-8 invoice, 913 KB |
 | -------------- | -------------------: | --------------------: |
-| `byte []` already in memory, as byte stream | 70 µs | 701 µs |
-| `byte []` already in memory, decoded to a `String` first (decoding included) | 68 µs | 604 µs |
-| file: `Files.readString` + `parse (String)` | 85 µs | 628 µs |
-| file: `Files.readAllBytes` + byte stream | 85 µs | 755 µs |
-| file: `Files.newInputStream` as byte stream | 88 µs | 813 µs |
-| file: the same in a `BufferedInputStream` | 85 µs | 892 µs |
-| file: `parse (Path)` (system ID only, the JDK parser opens the URL) | 91 µs | 943 µs |
+| `parse (aBytes, sSystemID)` | 80 µs | 668 µs |
+| the same bytes as the byte stream of an `InputSource` (the parser decodes) | 83 µs | 827 µs |
+| `parse (aPath)` | 101 µs | 731 µs |
+| the system ID as an `InputSource` (the parser opens the file, `parse (Path)` before 0.6.1) | 102 µs | 1013 µs |
 
 - **Small documents**: the differences are within the cost of opening the file; use what is at hand.
-- **Large documents**: decoding the bytes with `new String` and parsing the string was about 14 % faster than letting
-  the parser decode the byte stream (the JDK's decoder is faster than the SAX parser's own), and reading the whole
-  file first beat both the stream and the system ID. The file measured is mostly ASCII; text with many non-ASCII
-  characters may gain less.
-- **Decode yourself only when you know the encoding**: a string or a `Reader` ignores the encoding in the XML
-  declaration (a document in ISO-8859-1 decoded as UTF-8 is read without error and with wrong characters), and a byte
-  order mark left at the start of a string fails with "Content is not allowed in prolog". For documents from outside,
-  give the bytes and let the parser detect the encoding.
+- **Large documents**: give bytes, a stream or a path rather than an `InputSource`; do not decode the bytes yourself.
+  A string or a `Reader` ignores the encoding in the XML declaration (a document in ISO-8859-1 decoded as UTF-8 is
+  read without error and with wrong characters), and a byte order mark left at the start of a string fails with
+  "Content is not allowed in prolog". The file measured is mostly ASCII; text with many non-ASCII characters may gain
+  less.
 - **Set the system ID** whenever the document has an external DTD, external entities or is the base for `doc()`
   with relative URIs; `parse (Path)` and `new StreamSource (File)` set it themselves.
 - **No `NonBlocking*` streams or extra buffers needed**: ph-commons' `NonBlockingByteArrayInputStream`,

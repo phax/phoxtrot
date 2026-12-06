@@ -415,4 +415,74 @@ public final class XdmParserPropertyTest
       }
     });
   }
+
+  /**
+   * @return The description of the tree {@link XdmParser#parse(byte[], String)} reads from the
+   *         bytes, and in the second entry that of the tree read from them as a byte stream of an
+   *         {@link InputSource}; "refused" for an {@link XdmParseException}.
+   */
+  @NonNull
+  private static String [] _parseBothWays (final byte @NonNull [] aBytes)
+  {
+    final String [] ret = new String [2];
+    try
+    {
+      ret[0] = XdmDocumentGenerator.describe (new XdmParser ().parse (aBytes, null)).toString ();
+    }
+    catch (final XdmParseException ex)
+    {
+      ret[0] = "refused";
+    }
+    try
+    {
+      ret[1] = XdmDocumentGenerator.describe (new XdmParser ().parse (_bytes (aBytes))).toString ();
+    }
+    catch (final XdmParseException ex)
+    {
+      ret[1] = "refused";
+    }
+    return ret;
+  }
+
+  /**
+   * Bytes read with {@link XdmParser#parse(byte[], String)} (UTF-8 decoded by the JDK) give the
+   * tree the parser reads from the same bytes as a byte stream, or are refused by both; also for
+   * damaged documents.
+   */
+  @Test
+  public void testBytesMatchByteStream ()
+  {
+    new PropertyChecker ().setTries (2000).forAll (_mutatedDocuments (), aBytes -> {
+      final String [] aResults = _parseBothWays (aBytes);
+      assertEquals (aResults[1], aResults[0]);
+    });
+  }
+
+  /**
+   * The same as {@link #testBytesMatchByteStream()} for documents with a byte order mark or none, an
+   * XML declaration or none and the encodings that decide which decoder reads them.
+   */
+  @Test
+  public void testBytesMatchByteStreamForEncodings ()
+  {
+    new PropertyChecker ().setTries (300)
+                          .forAll (XdmDocumentGenerator.documents (),
+                                   Generators.of ("", "UTF-8", "utf-8", "UTF8", "ISO-8859-1", "UTF-16", "UTF-16LE"),
+                                   Generators.booleans (),
+                                   (aDoc, sEncoding, aBom) -> {
+                                     final String sXml = aDoc.getAsXml ();
+                                     final String sBody = sXml.startsWith ("<?xml") ? sXml.substring (sXml.indexOf ("?>") + 2)
+                                                                                    : sXml;
+                                     final Charset aCharset = sEncoding.isEmpty () ? StandardCharsets.UTF_8
+                                                                                   : Charset.forName (sEncoding);
+                                     PropertyAssume.that (aCharset.newEncoder ().canEncode (sBody));
+                                     final String sText = (aBom.booleanValue () ? "\uFEFF" : "") +
+                                                          (sEncoding.isEmpty () ? "" : "<?xml version=\"1.0\" encoding=\"" +
+                                                                                       sEncoding +
+                                                                                       "\"?>") +
+                                                          sBody;
+                                     final String [] aResults = _parseBothWays (sText.getBytes (aCharset));
+                                     assertEquals (aResults[1], aResults[0]);
+                                   });
+  }
 }

@@ -232,6 +232,41 @@ public final class PhoxtrotTransformerFactoryTest
     assertFalse (TransformerFactory.newInstance () instanceof PhoxtrotTransformerFactory);
   }
 
+  /**
+   * Byte streams and local files are read through the UTF-8 path of the parser: the system ID stays
+   * the document URI as written, and a document in another encoding is still decoded by the parser.
+   */
+  @Test
+  public void testStreamSourceBytesAndFiles () throws Exception
+  {
+    final Transformer aT = _compile (XSL_START +
+                                     "<xsl:output method='text'/><xsl:template match='/'><xsl:value-of select='document-uri(.), string(.)' separator='|'/></xsl:template>" +
+                                     XSL_END).newTransformer ();
+    assertEquals ("urn:x:doc|\u00e4\u20ac",
+                  _transform (aT,
+                              new StreamSource (new ByteArrayInputStream ("<a>\u00e4\u20ac</a>".getBytes (StandardCharsets.UTF_8)),
+                                                "urn:x:doc")));
+    assertEquals ("urn:x:latin|\u00e4",
+                  _transform (aT,
+                              new StreamSource (new ByteArrayInputStream ("<?xml version='1.0' encoding='ISO-8859-1'?><a>\u00e4</a>".getBytes (StandardCharsets.ISO_8859_1)),
+                                                "urn:x:latin")));
+    final Path aFile = m_aTempDir.newFile ("source.xml").toPath ();
+    Files.write (aFile, "<a>f\u00e4</a>".getBytes (StandardCharsets.UTF_8));
+    // The system ID in the form of File.toURI (file:/...), not that of Path.toUri (file:///...)
+    final StreamSource aFileSource = new StreamSource (aFile.toFile ());
+    assertEquals (aFileSource.getSystemId () + "|f\u00e4", _transform (aT, aFileSource));
+    // A missing file is still reported
+    try
+    {
+      _transform (aT, new StreamSource (aFile.resolveSibling ("missing.xml").toFile ()));
+      fail ();
+    }
+    catch (final TransformerException ex)
+    {
+      // expected
+    }
+  }
+
   @Test
   public void testStreamSourceAndResultKinds () throws Exception
   {

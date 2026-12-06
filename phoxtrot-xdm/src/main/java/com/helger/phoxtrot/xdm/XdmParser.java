@@ -16,7 +16,9 @@
  */
 package com.helger.phoxtrot.xdm;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.Reader;
 import java.io.StringReader;
 import java.net.URI;
@@ -27,6 +29,8 @@ import java.nio.file.Path;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import javax.xml.XMLConstants;
 import javax.xml.parsers.ParserConfigurationException;
@@ -48,6 +52,7 @@ import org.xml.sax.helpers.DefaultHandler;
 import com.helger.annotation.Nonnegative;
 import com.helger.annotation.concurrent.Immutable;
 import com.helger.annotation.concurrent.NotThreadSafe;
+import com.helger.annotation.style.VisibleForTesting;
 import com.helger.base.enforce.ValueEnforcer;
 import com.helger.base.string.StringHex;
 import com.helger.phoxtrot.xdm.schema.IXdmSchemaSet;
@@ -103,6 +108,13 @@ public class XdmParser
    * (5th edition) allows; filled on demand
    */
   private static final Map <Integer, Boolean> JDK_NAME_CHARS = new ConcurrentHashMap <> ();
+  // The bytes within which an XML declaration must end to be looked at for its encoding
+  private static final int MAX_XML_DECLARATION_LENGTH = 512;
+  // The encoding pseudo-attribute of an XML declaration
+  private static final Pattern ENCODING_DECLARATION = Pattern.compile ("[ \\t\\r\\n]encoding[ \\t\\r\\n]*=[ \\t\\r\\n]*([\"'])([^\"']*)\\1");
+  // Documents larger than this are decoded by the parser while it reads, without a string of the
+  // whole document next to the bytes
+  private static final int MAX_DECODED_BYTES = Integer.MAX_VALUE / 4;
 
   /**
    * Entity limits of the JDK parser, set explicitly because the secure processing defaults differ
@@ -782,6 +794,104 @@ public class XdmParser
   }
 
   /**
+   * @return <code>true</code> for the XML whitespace bytes (space, tab, line feed, carriage return).
+   */
+  private static boolean _isXmlWhitespace (final byte n)
+  {
+    return n == 0x20 || n == 0x09 || n == 0x0a || n == 0x0d;
+  }
+
+  /**
+   * @return <code>true</code> if the bytes from the given offset start with an XML declaration
+   *         (<code>&lt;?xml</code> and whitespace) in an ASCII compatible encoding.
+   */
+  private static boolean _startsWithXmlDeclaration (final byte @NonNull [] aBytes, final int nStart)
+  {
+    return aBytes.length >= nStart + 6 &&
+           aBytes[nStart] == '<' &&
+           aBytes[nStart + 1] == '?' &&
+           aBytes[nStart + 2] == 'x' &&
+           aBytes[nStart + 3] == 'm' &&
+           aBytes[nStart + 4] == 'l' &&
+           _isXmlWhitespace (aBytes[nStart + 5]);
+  }
+
+  /**
+   * Decide from the start of a document given as bytes whether it is in UTF-8, as the parser would
+   * decide it (XML 1.0 appendix F): a UTF-8 byte order mark or none, the first character
+   * <code>&lt;</code> or whitespace, no zero byte among the first four (UTF-16 or UTF-32 without
+   * byte order mark), and an XML declaration that names UTF-8 or no encoding, or none. Anything else
+   * (another byte order mark or encoding, an XML declaration that does not end within
+   * {@value #MAX_XML_DECLARATION_LENGTH} bytes) is left to the parser.
+   *
+   * @param aBytes
+   *        The document.
+   * @return The offset of the text after the byte order mark (0 or 3), or -1 if the document is
+   *         not known to be in UTF-8.
+   */
+  @VisibleForTesting
+  static int getUtf8TextStart (final byte @NonNull [] aBytes)
+  {
+    int nStart = 0;
+    if (aBytes.length >= 3 && (aBytes[0] & 0xff) == 0xef && (aBytes[1] & 0xff) == 0xbb && (aBytes[2] & 0xff) == 0xbf)
+      nStart = 3;
+    if (nStart >= aBytes.length)
+      return -1;
+    final byte nFirst = aBytes[nStart];
+    if (nFirst != '<' && !_isXmlWhitespace (nFirst))
+      return -1;
+    final int nProbeEnd = Math.min (aBytes.length, nStart + 4);
+    for (int i = nStart; i < nProbeEnd; ++i)
+      if (aBytes[i] == 0)
+        return -1;
+    if (_startsWithXmlDeclaration (aBytes, nStart))
+    {
+      int nEnd = -1;
+      final int nLimit = Math.min (aBytes.length - 1, nStart + MAX_XML_DECLARATION_LENGTH);
+      for (int i = nStart + 6; i < nLimit; ++i)
+        if (aBytes[i] == '?' && aBytes[i + 1] == '>')
+        {
+          nEnd = i;
+          break;
+        }
+      if (nEnd < 0)
+        return -1;
+      final Matcher aMatcher = ENCODING_DECLARATION.matcher (new String (aBytes,
+                                                                         nStart,
+                                                                         nEnd - nStart,
+                                                                         StandardCharsets.ISO_8859_1));
+      if (aMatcher.find () && !"UTF-8".equalsIgnoreCase (aMatcher.group (2)))
+        return -1;
+    }
+    return nStart;
+  }
+
+  /**
+   * Decode a document given as bytes with the decoder of the JDK if it is in UTF-8 (see
+   * {@link #getUtf8TextStart(byte[])}), without the byte order mark.
+   *
+   * @param aBytes
+   *        The document.
+   * @return The text, or <code>null</code> if the document is not known to be in UTF-8, is larger
+   *         than {@link #MAX_DECODED_BYTES} or contains a byte sequence the decoder replaced (or a
+   *         U+FFFD of its own): the parser then decodes the bytes itself and reports a malformed
+   *         sequence as it always does.
+   */
+  @Nullable
+  private static String _getAsUtf8Text (final byte @NonNull [] aBytes)
+  {
+    if (aBytes.length > MAX_DECODED_BYTES)
+      return null;
+    final int nStart = getUtf8TextStart (aBytes);
+    if (nStart < 0)
+      return null;
+    final String ret = new String (aBytes, nStart, aBytes.length - nStart, StandardCharsets.UTF_8);
+    if (ret.indexOf ('\uFFFD') >= 0)
+      return null;
+    return ret;
+  }
+
+  /**
    * Read a document from a SAX input source.
    *
    * @param aSource
@@ -843,7 +953,46 @@ public class XdmParser
   }
 
   /**
-   * Read a document from a file.
+   * Read a document from a file with a given system ID. The file is read completely and parsed as
+   * with {@link #parse(byte[], String)} (the parser opens a file larger than
+   * {@link #MAX_DECODED_BYTES} or one that cannot be read through the system ID itself, and reports
+   * the error of the latter).
+   *
+   * @param aPath
+   *        The file to read. May not be <code>null</code>.
+   * @param sSystemId
+   *        The system ID of the document, e.g. the URI it was given by. May not be
+   *        <code>null</code>.
+   * @return The document node.
+   * @throws XdmValidationException
+   *         if a schema is set and the document is not valid against it
+   * @throws XdmParseException
+   *         if the document cannot be read
+   * @since 0.6.1
+   */
+  @NonNull
+  public IXdmNode parse (@NonNull final Path aPath, @NonNull final String sSystemId) throws XdmParseException
+  {
+    ValueEnforcer.notNull (aPath, "Path");
+    ValueEnforcer.notNull (sSystemId, "SystemId");
+    // Optimisation: reading the whole file and decoding it (parse (byte [], String)) is faster
+    // than letting the parser open the URL and read it in pieces (on a 913 KB invoice 731 instead
+    // of 1013 µs); a large file and one that cannot be read go to the parser, so that it streams
+    // the first and reports the error of the second as before
+    try
+    {
+      if (Files.size (aPath) <= MAX_DECODED_BYTES)
+        return parse (Files.readAllBytes (aPath), sSystemId);
+    }
+    catch (final IOException ex)
+    {
+      // The parser reports it below
+    }
+    return parse (new InputSource (sSystemId));
+  }
+
+  /**
+   * Read a document from a file, see {@link #parse(Path, String)}.
    *
    * @param aPath
    *        The file to read. May not be <code>null</code>. Its URI becomes the system ID of the
@@ -858,6 +1007,70 @@ public class XdmParser
   public IXdmNode parse (@NonNull final Path aPath) throws XdmParseException
   {
     ValueEnforcer.notNull (aPath, "Path");
-    return parse (new InputSource (aPath.toUri ().toString ()));
+    return parse (aPath, aPath.toUri ().toString ());
+  }
+
+  /**
+   * Read a document from bytes. A document in UTF-8 (by its byte order mark, its XML declaration
+   * or the default of XML without either) is decoded with the decoder of the JDK, which is faster
+   * than the decoder of the SAX parser; any other document, and one with a malformed UTF-8
+   * sequence, is decoded by the parser as the bytes of an {@link InputSource} would be. The result
+   * is the same in both cases, also for errors.
+   *
+   * @param aBytes
+   *        The document. May not be <code>null</code>.
+   * @param sSystemId
+   *        The system ID of the document, against which the parser resolves relative references (the
+   *        external DTD subset and external entities); <code>null</code> for none.
+   * @return The document node.
+   * @throws XdmValidationException
+   *         if a schema is set and the document is not valid against it
+   * @throws XdmParseException
+   *         if the document cannot be read
+   * @since 0.6.1
+   */
+  @NonNull
+  public IXdmNode parse (final byte @NonNull [] aBytes, @Nullable final String sSystemId) throws XdmParseException
+  {
+    ValueEnforcer.notNull (aBytes, "Bytes");
+    // Optimisation: the JDK decodes UTF-8 faster than the reader of the SAX parser (on a 913 KB
+    // invoice 668 instead of 827 µs, decoding included)
+    final String sText = _getAsUtf8Text (aBytes);
+    final InputSource aSource = sText != null ? new InputSource (new StringReader (sText))
+                                              : new InputSource (new ByteArrayInputStream (aBytes));
+    aSource.setSystemId (sSystemId);
+    return _parse (aSource, sText);
+  }
+
+  /**
+   * Read a document from a stream: all of it is read first and then parsed as with
+   * {@link #parse(byte[], String)}. The stream is not closed.
+   *
+   * @param aIS
+   *        The stream to read. May not be <code>null</code>.
+   * @param sSystemId
+   *        The system ID of the document, against which the parser resolves relative references (the
+   *        external DTD subset and external entities); <code>null</code> for none.
+   * @return The document node.
+   * @throws XdmValidationException
+   *         if a schema is set and the document is not valid against it
+   * @throws XdmParseException
+   *         if the stream cannot be read or the document cannot be parsed
+   * @since 0.6.1
+   */
+  @NonNull
+  public IXdmNode parse (@NonNull final InputStream aIS, @Nullable final String sSystemId) throws XdmParseException
+  {
+    ValueEnforcer.notNull (aIS, "InputStream");
+    final byte [] aBytes;
+    try
+    {
+      aBytes = aIS.readAllBytes ();
+    }
+    catch (final IOException ex)
+    {
+      throw new XdmParseException ("Failed to parse XML: " + ex.getMessage (), ex);
+    }
+    return parse (aBytes, sSystemId);
   }
 }

@@ -17,6 +17,11 @@
 package com.helger.phoxtrot.xslt.jaxp;
 
 import java.io.IOException;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.nio.file.FileSystemNotFoundException;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 
 import javax.xml.transform.Source;
 import javax.xml.transform.TransformerException;
@@ -138,6 +143,59 @@ final class JaxpSources
   }
 
   /**
+   * @return The local file of a <code>file:</code> system ID, or <code>null</code> for another
+   *         scheme or a URI that names no local file.
+   */
+  @Nullable
+  private static Path _getLocalFile (@Nullable final String sSystemId)
+  {
+    if (sSystemId == null || !sSystemId.regionMatches (true, 0, "file:", 0, 5))
+      return null;
+    try
+    {
+      return Paths.get (new URI (sSystemId));
+    }
+    catch (final URISyntaxException | IllegalArgumentException | FileSystemNotFoundException ex)
+    {
+      return null;
+    }
+  }
+
+  /**
+   * Parse a stream source with the faster paths of {@link XdmParser}: a byte stream with
+   * {@link XdmParser#parse(java.io.InputStream, String)}, a local file named only by its system ID
+   * with {@link XdmParser#parse(Path, String)} (both decode UTF-8 with the JDK, the latter reads
+   * the whole file at once). The system ID stays the document URI.
+   *
+   * @return The document, or <code>null</code> if the source has a public ID, a character stream
+   *         or a system ID that names no local file.
+   */
+  @Nullable
+  private static IXdmNode _parseFast (@NonNull final StreamSource aSource,
+                                      @NonNull final JaxpParserSettings aParserSettings,
+                                      final boolean bRecordLocations) throws TransformerException
+  {
+    if (aSource.getPublicId () != null)
+      return null;
+    try
+    {
+      // The byte stream wins over the character stream, as in _toInputSource
+      if (aSource.getInputStream () != null)
+        return aParserSettings.createParser (bRecordLocations).parse (aSource.getInputStream (), aSource.getSystemId ());
+      if (aSource.getReader () != null)
+        return null;
+      final Path aFile = _getLocalFile (aSource.getSystemId ());
+      if (aFile == null)
+        return null;
+      return aParserSettings.createParser (bRecordLocations).parse (aFile, aSource.getSystemId ());
+    }
+    catch (final XdmParseException ex)
+    {
+      throw new TransformerException (ex.getMessage (), ex);
+    }
+  }
+
+  /**
    * @return The document parsed with {@link XdmParser} (the JDK parser with
    *         secure processing) and the parser settings of the adapter.
    */
@@ -236,7 +294,13 @@ final class JaxpSources
       }
     }
     if (aSource instanceof final StreamSource aStreamSource)
+    {
+      // Optimisation: bytes and local files through the UTF-8 decoding of XdmParser
+      final IXdmNode ret = _parseFast (aStreamSource, aParserSettings, bRecordLocations);
+      if (ret != null)
+        return ret;
       return _parse (_toInputSource (aStreamSource), aParserSettings, bRecordLocations);
+    }
     if (aSource instanceof final SAXSource aSAXSource)
     {
       InputSource aInput = aSAXSource.getInputSource ();

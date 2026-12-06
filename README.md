@@ -342,6 +342,11 @@ v0.6.1 - work in progress
 * `docs/PERFORMANCE-GUIDELINES.md` has a new section "Reading input documents": how to pass a stylesheet and a source
   document from a `byte []`, an `InputStream`, a `File`/`Path` or a parsed tree, natively and through JAXP, with
   measured parse times
+* New `XdmParser.parse (byte [], String)`, `parse (InputStream, String)` and `parse (Path, String)`: a document in UTF-8
+  (by its byte order mark, its XML declaration or the XML default) is decoded by the JDK instead of the SAX parser,
+  any other one by the parser as before. `parse (Path)` reads the whole file this way, and so does the JAXP adapter for
+  a `StreamSource` with a byte stream or only a `file:` system ID. On a 913 KB invoice: 19 % faster than the bytes as
+  an `InputSource`, 28 % faster than `parse (Path)` before
 * Strings are read through `StringReader` instead of `NonBlockingStringReader`, which copies the string first
   (stylesheet text of `XsltCompiler.compile`, `fn:transform`, packages, schema texts)
 

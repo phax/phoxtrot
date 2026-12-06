@@ -600,6 +600,13 @@ for the architecture). Roadmap: `docs/PLAN.md`.
 - Read a `String` through `java.io.StringReader`, never `NonBlockingStringReader` (its constructor copies the string
   into a new array: 20 % slower on a 913 KB document); the other `NonBlocking*` streams measured the same as the JDK
   classes and are fine.
+- `XdmParser.parse (byte [], String)` (also behind `parse (InputStream, String)`, `parse (Path)`/`parse (Path, String)`,
+  which read the whole file unless it is larger than `MAX_DECODED_BYTES` or unreadable, and the JAXP `StreamSource`
+  with a byte stream or only a `file:` system ID, `JaxpSources._parseFast`) decodes a UTF-8 document with the JDK and
+  parses the string; `getUtf8TextStart` decides UTF-8 as XML 1.0 appendix F does (byte order mark, first byte, zero
+  bytes, the encoding of the XML declaration) and fails closed, and a decoded text with U+FFFD goes back to the
+  parser's byte stream, so malformed input gives the parser's error. Keep the system ID the caller gave (document
+  URI). Differential tests: `XdmParserPropertyTest.testBytesMatchByteStream*` (against the bytes as an `InputSource`).
 - `XdmParser` keeps one JDK SAX parser per thread and per setting of external entities, taken out of the cache while
   in use (a nested parse on the same thread creates its own) and reset with its handlers cleared afterwards, so the
   cache holds no tree. Every per-parse setting must stay in `_parse` (set on each parse), the factory settings in
