@@ -53,6 +53,7 @@ import com.helger.annotation.Nonnegative;
 import com.helger.annotation.concurrent.Immutable;
 import com.helger.annotation.concurrent.NotThreadSafe;
 import com.helger.annotation.style.VisibleForTesting;
+import com.helger.base.charset.EUnicodeBOM;
 import com.helger.base.enforce.ValueEnforcer;
 import com.helger.base.string.StringHex;
 import com.helger.phoxtrot.xdm.schema.IXdmSchemaSet;
@@ -817,6 +818,15 @@ public class XdmParser
   }
 
   /**
+   * @return The length of the UTF-8 byte order mark the bytes start with, 0 if they start without
+   *         one.
+   */
+  private static int _getUtf8BomLength (final byte @NonNull [] aBytes)
+  {
+    return EUnicodeBOM.BOM_UTF_8.isPresent (aBytes) ? EUnicodeBOM.BOM_UTF_8.getByteCount () : 0;
+  }
+
+  /**
    * Decide from the start of a document given as bytes whether it is in UTF-8, as the parser would
    * decide it (XML 1.0 appendix F): a UTF-8 byte order mark or none, the first character
    * <code>&lt;</code> or whitespace, no zero byte among the first four (UTF-16 or UTF-32 without
@@ -832,9 +842,7 @@ public class XdmParser
   @VisibleForTesting
   static int getUtf8TextStart (final byte @NonNull [] aBytes)
   {
-    int nStart = 0;
-    if (aBytes.length >= 3 && (aBytes[0] & 0xff) == 0xef && (aBytes[1] & 0xff) == 0xbb && (aBytes[2] & 0xff) == 0xbf)
-      nStart = 3;
+    final int nStart = _getUtf8BomLength (aBytes);
     if (nStart >= aBytes.length)
       return -1;
     final byte nFirst = aBytes[nStart];
@@ -1038,6 +1046,53 @@ public class XdmParser
     final String sText = _getAsUtf8Text (aBytes);
     final InputSource aSource = sText != null ? new InputSource (new StringReader (sText))
                                               : new InputSource (new ByteArrayInputStream (aBytes));
+    aSource.setSystemId (sSystemId);
+    return _parse (aSource, sText);
+  }
+
+  /**
+   * Read a document of which the caller knows that it is in UTF-8, whatever its XML declaration
+   * says. A UTF-8 byte order mark is skipped. The bytes are decoded with the decoder of the JDK
+   * without looking at the start of the document as {@link #parse(byte[], String)} does; a document
+   * with a malformed UTF-8 sequence (and one larger than {@link #MAX_DECODED_BYTES}) is decoded by
+   * the parser as UTF-8 and refused with its error. For a document of unknown encoding use
+   * {@link #parse(byte[], String)}, which decodes UTF-8 the same way when the document is in UTF-8.
+   *
+   * @param aBytes
+   *        The document in UTF-8. May not be <code>null</code>.
+   * @param sSystemId
+   *        The system ID of the document, against which the parser resolves relative references (the
+   *        external DTD subset and external entities); <code>null</code> for none.
+   * @return The document node.
+   * @throws XdmValidationException
+   *         if a schema is set and the document is not valid against it
+   * @throws XdmParseException
+   *         if the document cannot be read
+   * @since 0.6.1
+   */
+  @NonNull
+  public IXdmNode parseUtf8 (final byte @NonNull [] aBytes, @Nullable final String sSystemId) throws XdmParseException
+  {
+    ValueEnforcer.notNull (aBytes, "Bytes");
+    final int nStart = _getUtf8BomLength (aBytes);
+    final int nLength = aBytes.length - nStart;
+    String sText = null;
+    // Optimisation: the JDK decodes UTF-8 faster than the reader of the SAX parser
+    if (nLength <= MAX_DECODED_BYTES)
+    {
+      sText = new String (aBytes, nStart, nLength, StandardCharsets.UTF_8);
+      if (sText.indexOf ('\uFFFD') >= 0)
+        sText = null;
+    }
+    final InputSource aSource;
+    if (sText != null)
+      aSource = new InputSource (new StringReader (sText));
+    else
+    {
+      // The given encoding overrides the XML declaration, as the decoded text above does
+      aSource = new InputSource (new ByteArrayInputStream (aBytes, nStart, nLength));
+      aSource.setEncoding (StandardCharsets.UTF_8.name ());
+    }
     aSource.setSystemId (sSystemId);
     return _parse (aSource, sText);
   }

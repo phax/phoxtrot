@@ -29,6 +29,8 @@ import java.nio.file.Path;
 import org.jspecify.annotations.NonNull;
 import org.junit.Test;
 
+import com.helger.base.charset.EUnicodeBOM;
+
 /**
  * Test class for the byte, stream and file entry points of {@link XdmParser} and the UTF-8
  * decision of {@link XdmParser#getUtf8TextStart(byte[])}.
@@ -37,7 +39,7 @@ import org.junit.Test;
  */
 public final class XdmParserBytesTest
 {
-  private static final byte [] BOM = { (byte) 0xef, (byte) 0xbb, (byte) 0xbf };
+  private static final byte [] BOM = EUnicodeBOM.BOM_UTF_8.getAllBytes ();
 
   private static byte @NonNull [] _concat (final byte @NonNull [] a, final byte @NonNull [] b)
   {
@@ -100,6 +102,35 @@ public final class XdmParserBytesTest
       // expected
     }
     assertEquals ("urn:doc", aParser.parse ("<a/>".getBytes (StandardCharsets.UTF_8), "urn:doc").getDocumentUri ());
+  }
+
+  @Test
+  public void testParseUtf8 () throws XdmParseException
+  {
+    final XdmParser aParser = new XdmParser ();
+    assertEquals ("ä€", aParser.parseUtf8 ("<a>ä€</a>".getBytes (StandardCharsets.UTF_8), null).getStringValue ());
+    assertEquals ("x", aParser.parseUtf8 (_concat (BOM, "<a>x</a>".getBytes (StandardCharsets.UTF_8)), null).getStringValue ());
+    // UTF-8 whatever the XML declaration says
+    assertEquals ("ä",
+                  aParser.parseUtf8 ("<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><a>ä</a>".getBytes (StandardCharsets.UTF_8),
+                                     null)
+                         .getStringValue ());
+    // A U+FFFD of the document itself is kept
+    assertEquals ("\uFFFD", aParser.parseUtf8 ("<a>\uFFFD</a>".getBytes (StandardCharsets.UTF_8), null).getStringValue ());
+    // A malformed sequence is refused as the parser refuses it, also with another declared encoding
+    for (final String sDecl : new String [] { "", "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>" })
+      try
+      {
+        aParser.parseUtf8 (_concat (sDecl.getBytes (StandardCharsets.UTF_8),
+                                    new byte [] { '<', 'a', '>', (byte) 0xc3, '<', '/', 'a', '>' }),
+                           null);
+        fail (sDecl);
+      }
+      catch (final XdmParseException ex)
+      {
+        // expected
+      }
+    assertEquals ("urn:doc", aParser.parseUtf8 ("<a/>".getBytes (StandardCharsets.UTF_8), "urn:doc").getDocumentUri ());
   }
 
   /** A stream that records whether it was closed. */

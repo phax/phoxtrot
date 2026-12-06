@@ -607,6 +607,9 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   bytes, the encoding of the XML declaration) and fails closed, and a decoded text with U+FFFD goes back to the
   parser's byte stream, so malformed input gives the parser's error. Keep the system ID the caller gave (document
   URI). Differential tests: `XdmParserPropertyTest.testBytesMatchByteStream*` (against the bytes as an `InputSource`).
+  `parseUtf8 (byte [], String)` skips the decision (UTF-8 whatever the declaration says, BOM through
+  `EUnicodeBOM.BOM_UTF_8`); its fallback is the byte stream with the encoding set to UTF-8, which
+  `testUtf8BytesMatchByteStream` compares it with.
 - `XdmParser` keeps one JDK SAX parser per thread and per setting of external entities, taken out of the cache while
   in use (a nested parse on the same thread creates its own) and reset with its handlers cleared afterwards, so the
   cache holds no tree. Every per-parse setting must stay in `_parse` (set on each parse), the factory settings in

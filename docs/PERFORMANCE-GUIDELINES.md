@@ -56,6 +56,11 @@ same errors. A file is read completely first (one larger than 512 MB is left to 
 same for a `StreamSource` with a byte stream or with only a `file:` system ID; the system ID stays the document URI as
 given.
 
+If you know that the bytes are in UTF-8, `parseUtf8 (aBytes, sSystemID)` skips the look at the start of the document:
+it skips a UTF-8 byte order mark and decodes the rest as UTF-8 whatever the XML declaration says (a malformed sequence
+is refused by the parser, decoding as UTF-8). The look at the start costs a few microseconds at most, so this only
+matters for many small documents; for a document of unknown encoding use `parse`, which can never decode it wrongly.
+
 Measured with JDK 21 on macOS (0.6.1, file in the page cache, mean time per parse):
 
 | Way of reading | UTF-8 invoice, 12 KB | UTF-8 invoice, 913 KB |

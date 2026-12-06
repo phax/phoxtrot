@@ -35,6 +35,7 @@ import org.jspecify.annotations.NonNull;
 import org.junit.Test;
 import org.xml.sax.InputSource;
 
+import com.helger.base.charset.EUnicodeBOM;
 import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.ICommonsList;
 import com.helger.phoxtrot.xdm.XdmDocumentGenerator.GenDocument;
@@ -454,6 +455,60 @@ public final class XdmParserPropertyTest
   {
     new PropertyChecker ().setTries (2000).forAll (_mutatedDocuments (), aBytes -> {
       final String [] aResults = _parseBothWays (aBytes);
+      assertEquals (aResults[1], aResults[0]);
+    });
+  }
+
+  /**
+   * @return The description of the tree {@link XdmParser#parseUtf8(byte[], String)} reads from the
+   *         bytes, and in the second entry that of the tree read from them as a byte stream of an
+   *         {@link InputSource} with the encoding UTF-8; "refused" for an {@link XdmParseException}.
+   */
+  @NonNull
+  private static String [] _parseUtf8BothWays (final byte @NonNull [] aBytes)
+  {
+    final String [] ret = new String [2];
+    try
+    {
+      ret[0] = XdmDocumentGenerator.describe (new XdmParser ().parseUtf8 (aBytes, null)).toString ();
+    }
+    catch (final XdmParseException ex)
+    {
+      ret[0] = "refused";
+    }
+    try
+    {
+      final InputSource aSource = _bytes (aBytes);
+      aSource.setEncoding (StandardCharsets.UTF_8.name ());
+      ret[1] = XdmDocumentGenerator.describe (new XdmParser ().parse (aSource)).toString ();
+    }
+    catch (final XdmParseException ex)
+    {
+      ret[1] = "refused";
+    }
+    return ret;
+  }
+
+  /**
+   * Bytes read with {@link XdmParser#parseUtf8(byte[], String)} give the tree the parser reads from
+   * the same bytes as a byte stream with the encoding UTF-8, or are refused by both; also for damaged
+   * documents, with a byte order mark or none.
+   */
+  @Test
+  public void testUtf8BytesMatchByteStream ()
+  {
+    new PropertyChecker ().setTries (2000).forAll (_mutatedDocuments (), Generators.booleans (), (aBytes, aBom) -> {
+      final byte [] aInput;
+      if (aBom.booleanValue ())
+      {
+        final byte [] aBomBytes = EUnicodeBOM.BOM_UTF_8.getAllBytes ();
+        aInput = new byte [aBomBytes.length + aBytes.length];
+        System.arraycopy (aBomBytes, 0, aInput, 0, aBomBytes.length);
+        System.arraycopy (aBytes, 0, aInput, aBomBytes.length, aBytes.length);
+      }
+      else
+        aInput = aBytes;
+      final String [] aResults = _parseUtf8BothWays (aInput);
       assertEquals (aResults[1], aResults[0]);
     });
   }

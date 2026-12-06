@@ -347,6 +347,8 @@ v0.6.1 - work in progress
   any other one by the parser as before. `parse (Path)` reads the whole file this way, and so does the JAXP adapter for
   a `StreamSource` with a byte stream or only a `file:` system ID. On a 913 KB invoice: 19 % faster than the bytes as
   an `InputSource`, 28 % faster than `parse (Path)` before
+* New `XdmParser.parseUtf8 (byte [], String)` for bytes the caller knows to be in UTF-8: decoded by the JDK without
+  looking at the start of the document, a UTF-8 byte order mark skipped, the XML declaration's encoding ignored
 * Strings are read through `StringReader` instead of `NonBlockingStringReader`, which copies the string first
   (stylesheet text of `XsltCompiler.compile`, `fn:transform`, packages, schema texts)
 
