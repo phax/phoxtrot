@@ -18,6 +18,62 @@ optimise differently.
 | Write the result to an `OutputStream`, a `Writer` or a `SAXResult` when nobody needs the tree | `XsltExecutable.transform (request, OutputStream\|Writer)` and the SAX path write the result while it is built, where the stylesheet allows it (no `xsl:result-document`, not schema-aware, an explicit output method) |
 | Leave node locations, tracing and streaming off unless they are needed | Every reader parses without line and column numbers by default (`XdmParser.setRecordLocations`); a trace listener and the streaming claim are off by default and add work on the hot paths when switched on |
 | Bind only the variables an expression uses (`CompiledXPath.getFreeVariables ()`) | Unused bindings are wasted work per evaluation |
+| Parse a document once when several stylesheets or expressions run against it (native: one `IXdmNode`; JAXP: `XdmSource`) | Each `StreamSource` or DOM source is parsed or converted again per transformation, and the name indexes the first run builds on the document stay with the tree. See [Reading input documents](#reading-input-documents) |
+
+## Reading input documents
+
+Stylesheets are compiled once, so how they are read hardly matters. Keep their locations on (error messages with line
+numbers), as `XsltCompiler.compile (String, options)` and the JAXP factory do:
+
+```java
+// Native: from a file (the URI of the file becomes the base URI for xsl:include/xsl:import)
+IXdmNode aXsl = new XdmParser ().setRecordLocations (true).parse (aXslPath);
+XsltExecutable aExec = XsltCompiler.compile (aXsl, new XsltCompileOptions ());
+// Native: from a string (set the base URI if the stylesheet includes or imports modules)
+XsltExecutable aExec2 = XsltCompiler.compile (sXsl, new XsltCompileOptions ().setBaseUri (sXslUri));
+// JAXP
+Templates aTemplates = new PhoxtrotTransformerFactory ().newTemplates (new StreamSource (aXslFile));
+```
+
+The source documents are read for every transformation, so their reading counts. Every reader ends in `XdmParser`
+(the JDK SAX parser, kept per thread, so a new `XdmParser` per document costs nothing worth saving). How the document
+reaches it makes a difference:
+
+| You have | Native | JAXP |
+| -------- | ------ | ---- |
+| a `byte []` | `parse (new InputSource (new ByteArrayInputStream (aBytes)))`, with `setSystemId` if the document has relative references | `new StreamSource (new ByteArrayInputStream (aBytes), sSystemID)` |
+| a `byte []` known to be UTF-8 without a byte order mark | `parse (new String (aBytes, StandardCharsets.UTF_8), sSystemID)` | `new StreamSource (new StringReader (sXml), sSystemID)` |
+| an `InputStream` | `parse (new InputSource (aIS))`, no `BufferedInputStream` needed | `new StreamSource (aIS, sSystemID)` |
+| a `File` or `Path` | `Files.readAllBytes (aPath)` and parse the bytes as above, or `Files.readString (aPath)` if it is UTF-8 without a byte order mark; `parse (aPath)` is the simplest form | read the bytes as for native, or `new StreamSource (aFile)` |
+| a parsed `IXdmNode` | `XsltTransformRequest.setGlobalContextItem (aDoc)` | `new XdmSource (aDoc)` |
+| a W3C DOM | avoid if you can: `DomToXdm.convert` | `DOMSource`, converted per transformation |
+
+Measured with JDK 21 on macOS (`XdmParser` of 0.6.1, file in the page cache, mean time per parse):
+
+| Way of reading | UTF-8 invoice, 12 KB | UTF-8 invoice, 913 KB |
+| -------------- | -------------------: | --------------------: |
+| `byte []` already in memory, as byte stream | 70 µs | 701 µs |
+| `byte []` already in memory, decoded to a `String` first (decoding included) | 68 µs | 604 µs |
+| file: `Files.readString` + `parse (String)` | 85 µs | 628 µs |
+| file: `Files.readAllBytes` + byte stream | 85 µs | 755 µs |
+| file: `Files.newInputStream` as byte stream | 88 µs | 813 µs |
+| file: the same in a `BufferedInputStream` | 85 µs | 892 µs |
+| file: `parse (Path)` (system ID only, the JDK parser opens the URL) | 91 µs | 943 µs |
+
+- **Small documents**: the differences are within the cost of opening the file; use what is at hand.
+- **Large documents**: decoding the bytes with `new String` and parsing the string was about 14 % faster than letting
+  the parser decode the byte stream (the JDK's decoder is faster than the SAX parser's own), and reading the whole
+  file first beat both the stream and the system ID. The file measured is mostly ASCII; text with many non-ASCII
+  characters may gain less.
+- **Decode yourself only when you know the encoding**: a string or a `Reader` ignores the encoding in the XML
+  declaration (a document in ISO-8859-1 decoded as UTF-8 is read without error and with wrong characters), and a byte
+  order mark left at the start of a string fails with "Content is not allowed in prolog". For documents from outside,
+  give the bytes and let the parser detect the encoding.
+- **Set the system ID** whenever the document has an external DTD, external entities or is the base for `doc()`
+  with relative URIs; `parse (Path)` and `new StreamSource (File)` set it themselves.
+- **Reuse a parsed tree**: a tree from `XdmParser` is numbered and may be read by several threads at the same time
+  once it was handed over safely (see `IXdmNode`); its name indexes are built on first use and then serve every later
+  run against the same tree.
 
 ## Template rules and match patterns
 

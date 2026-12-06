@@ -339,6 +339,9 @@ v0.6.1 - work in progress
   built, and a step union whose tests depend on the node kind alone (`@*|*|comment()|processing-instruction()`, the
   walk of every Schematron pattern) decides each node by one kind check
 * Benchmark case `schematron`/`samepath`: rules with the same steps and different predicates
+* `docs/PERFORMANCE-GUIDELINES.md` has a new section "Reading input documents": how to pass a stylesheet and a source
+  document from a `byte []`, an `InputStream`, a `File`/`Path` or a parsed tree, natively and through JAXP, with
+  measured parse times
 
 v0.6.0 - 2026-12-05
 * New: explain how an expression or a stylesheet was compiled. `CompiledXPath.explain ()` and
