@@ -2854,3 +2854,56 @@ an API change; options, to be measured first:
 
 Workload: a `schematron` case with many rules per element name and different parent paths (the ViDA shape); check
 the gain on ViDA with the standalone harness and DOM input.
+
+## Suggestions from schopti (2026-12-07)
+
+### S71 - General comparison with a large sequence of strings as a hash lookup
+
+Status: open. Found by the Schematron optimiser schopti (`~/svn-philip/dev/sch-optimize`, rule `codelist-map`).
+
+After S64, `some $c in $ISO4217 satisfies @currencyID = $c` is one general comparison, but the comparison still walks
+the sequence: with Peppol BIS Billing 2026.11 on a 10,000-line invoice, `PEPPOL-EN16931-CL007` (20,013 evaluations
+against the 180 ISO 4217 codes) is the most expensive test (24.6 ms of 151 ms expression time in the schopti
+profiler). schopti rewrites such checks to `map:contains ($m, string ($x))` with
+`$m := map:merge (for $c in $ISO4217 return map:entry ($c, true ()))` as a global variable. Measured on the whole
+pipeline (ISO skeleton, 10,000 lines, best of 3 runs): phoxtrot +5.1 % / +5.3 % in two runs with all Peppol code
+lists rewritten (and +9 to +15 % in an earlier hand-made variant without the other schopti rewrites); Saxon HE shows
+no difference (within +-2 %), so Saxon apparently does something equivalent already (not verified in the Saxon
+sources).
+
+Proposal: when one operand of a general comparison `=` is a sequence of strings (or untyped atomics) that does not
+depend on the focus - typically a global variable, or `tokenize ('...', '\s')` of literals - and it is longer than a
+threshold (say 16), build a hash set of its string values once (per variable value, i.e. per evaluation of the
+global variable) and look up the string values of the other operand. Only valid where the comparison is a string
+comparison with the codepoint collation: both sides strings or untyped atomics (untyped atomics are cast to
+`xs:string` against strings); fall back to the existing loop for any other type, so type errors still come from the
+same pairs. The same set serves `$c = X` and `X = $seq`.
+
+Workload: the `schematron`/`codelist` case of S64 with 180 instead of 150 codes; check that nothing changes for
+short lists.
+
+### S72 - Warn about XPath 3.0/3.1 constructs in an XSLT 2.0 stylesheet
+
+Status: open. Found by the Schematron optimiser schopti (`~/svn-philip/dev/sch-optimize`).
+
+A stylesheet with `version="2.0"` promises XPath 2.0. phoxtrot (like Saxon HE) processes it as XSLT 3.0 with XPath
+3.1, which is conformant (XSLT 3.0 section 3.9; `XslElement.isXslt10Version` treats everything from 2.0 as 3.0), so
+map functions, `!`, `||`, `let`, `=>`, inline functions, map and array constructors and the lookup operator are
+silently accepted there. The stylesheet then fails on a real XSLT 2.0 processor, and nobody notices while only XSLT
+3.0 processors are used.
+
+Seen in practice: schopti rewrote code list checks of Peppol BIS Billing 2026.11 (`queryBinding="xslt2"`, so the ISO
+skeleton generates `version="2.0"`) to `map:contains`. The verification on Saxon HE 12 and phoxtrot passed, but the
+result was no longer a valid XSLT 2.0 Schematron. schopti now checks its rewrites itself on the phoxtrot AST, but the
+AST cannot see everything: `=>` is resolved into a plain function call, and the functions that XPath 3.0/3.1 added to
+`fn` (`parse-json`, `sort`, `string-join` with one argument, ...) look like any other call.
+
+Proposal: an opt-in compile option (e.g. `XsltCompileOptions.setWarnOnNewerLanguage (true)`, off by default) that
+reports a warning, with location, for every XPath 3.0/3.1 construct and every function that is not in the XPath 2.0
+function library, in an element whose effective version is 2.0 (and below 3.0). The same as an option of
+`XPathParser` / `StaticContext` (XPath language level 2.0: warn or raise XPST0003/XPST0017), so that a caller that
+only parses expressions (schopti, ph-schematron's pure engine with `queryBinding="xslt2"`) can check them; the parser
+is the only place that still knows the syntax (`=>`, the arity of a call before resolution).
+
+Workload: a version 2.0 stylesheet with one construct each; no warning for the same stylesheet with `version="3.0"`,
+and no effect when the option is off.
