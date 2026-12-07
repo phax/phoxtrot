@@ -19,6 +19,7 @@ package com.helger.phoxtrot.xpath.parser;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,6 +44,7 @@ import com.helger.phoxtrot.xdm.schema.IXdmElementDeclaration;
 import com.helger.phoxtrot.xdm.schema.IXdmSchemaSet;
 import com.helger.phoxtrot.xdm.schema.IXdmTypeDefinition;
 import com.helger.phoxtrot.xpath.XPathException;
+import com.helger.phoxtrot.xpath.XPathLanguageWarning;
 import com.helger.phoxtrot.xpath.ast.EAxis;
 import com.helger.phoxtrot.xpath.ast.EBinaryOp;
 import com.helger.phoxtrot.xpath.ast.EComparisonOp;
@@ -209,6 +211,10 @@ final class XPathParserImpl
   private int m_nDepth;
   /** Source text of the union operands of a pattern; only set while parsing a pattern. */
   private Map <IExpr, String> m_aPatternSources;
+  /** Whether the XPath 2.0 language check is on (warnings or strict). */
+  private final boolean m_bXPath20Check;
+  /** The XPath 3.0/3.1 constructs found by the XPath 2.0 language check, in text order. */
+  private final ICommonsList <XPathLanguageWarning> m_aLanguageWarnings = new CommonsArrayList <> ();
 
   /**
    * Create a parser for one source text. The whole text is tokenised here, so lexical errors are
@@ -226,6 +232,56 @@ final class XPathParserImpl
     m_sSrc = sSrc;
     m_aTokens = XPathLexer.tokenize (sSrc);
     m_aCtx = aCtx;
+    m_bXPath20Check = aCtx.isXPath20Strict () || aCtx.getXPath20WarningListener () != null;
+    if (m_bXPath20Check)
+      for (final XPathToken aTok : m_aTokens)
+        if (aTok.kind () == ETokenKind.BRACED_NAME || aTok.kind () == ETokenKind.BRACED_WILDCARD)
+          _checkXPath20 ("URI-qualified name 'Q{...}'", aTok);
+  }
+
+  /**
+   * The XPath 2.0 language check of one construct (see
+   * {@link StaticContext#setXPath20WarningListener(com.helger.phoxtrot.xpath.IXPathLanguageWarningListener)}):
+   * nothing if the check is off; the error if it is strict; otherwise the construct is recorded.
+   *
+   * @param sCode
+   *        XPST0003 for syntax, XPST0017 for a function.
+   * @param sConstruct
+   *        The description of the construct.
+   * @param aTok
+   *        The token that starts it.
+   */
+  private void _checkXPath20 (@NonNull final String sCode, @NonNull final String sConstruct, @NonNull final XPathToken aTok)
+  {
+    if (!m_bXPath20Check)
+      return;
+    final XPathException aError = _error (sCode, sConstruct + " is not allowed in XPath 2.0", aTok);
+    if (m_aCtx.isXPath20Strict ())
+      throw aError;
+    m_aLanguageWarnings.add (new XPathLanguageWarning (sCode,
+                                                       sConstruct,
+                                                       m_sSrc,
+                                                       aTok.pos (),
+                                                       aError.getExpressionLine (),
+                                                       aError.getExpressionColumn ()));
+  }
+
+  /** {@link #_checkXPath20(String, String, XPathToken)} of a syntax construct (XPST0003). */
+  private void _checkXPath20 (@NonNull final String sConstruct, @NonNull final XPathToken aTok)
+  {
+    _checkXPath20 ("XPST0003", sConstruct, aTok);
+  }
+
+  /**
+   * @return The constructs the XPath 2.0 language check found while parsing, in text order. Empty
+   *         if the check is off or strict.
+   */
+  @NonNull
+  ICommonsList <XPathLanguageWarning> getLanguageWarnings ()
+  {
+    // The URI-qualified names are checked by the constructor, before the rest
+    m_aLanguageWarnings.sort (Comparator.comparingInt (XPathLanguageWarning::offset));
+    return m_aLanguageWarnings;
   }
 
   @NonNull
@@ -459,6 +515,8 @@ final class XPathParserImpl
    */
   private void _checkFunctionCall (@NonNull final XdmQName aName, final int nArity, @NonNull final XPathToken aTok)
   {
+    if (m_bXPath20Check && !XPath20Functions.isAllowed (aName, nArity))
+      _checkXPath20 ("XPST0017", "function " + aName.getEQName () + "#" + nArity, aTok);
     if (m_aCtx.getUnknownFunctionErrorCode () != null && !XdmConstants.NS_FN.equals (aName.namespaceUri ()))
       return;
     _checkFunction (aName, nArity, aTok);
@@ -765,6 +823,7 @@ final class XPathParserImpl
         ret = NodeTest.ofKind (ENodeTestKind.COMMENT);
         break;
       case "namespace-node":
+        _checkXPath20 ("kind test namespace-node()", aKindTok);
         ret = NodeTest.ofKind (ENodeTestKind.NAMESPACE_NODE);
         break;
       case "processing-instruction":
@@ -992,11 +1051,20 @@ final class XPathParserImpl
       if (KIND_TEST_NAMES.contains (sName))
         return ItemType.node (_parseKindTest ());
       if (sName.equals ("function"))
+      {
+        _checkXPath20 ("function test", aTok);
         return _parseFunctionTest ();
+      }
       if (sName.equals ("map"))
+      {
+        _checkXPath20 ("map test", aTok);
         return _parseMapTest ();
+      }
       if (sName.equals ("array"))
+      {
+        _checkXPath20 ("array test", aTok);
         return _parseArrayTest ();
+      }
     }
 
     if (aTok.isEQName () && _peekKind (1) == ETokenKind.LPAREN)
@@ -1173,6 +1241,7 @@ final class XPathParserImpl
       {
         if (_is (ETokenKind.QUESTION) && (_peekKind (1) == ETokenKind.COMMA || _peekKind (1) == ETokenKind.RPAREN))
         {
+          _checkXPath20 ("argument placeholder '?'", _cur ());
           _next ();
           ret.add (new IExpr.PlaceholderExpr ());
         }
@@ -1441,8 +1510,10 @@ final class XPathParserImpl
         _next ();
         return new IExpr.ContextItemExpr ();
       case LBRACKET:
+        _checkXPath20 ("square array constructor", aTok);
         return _parseSquareArray ();
       case QUESTION:
+        _checkXPath20 ("unary lookup operator '?'", aTok);
         _next ();
         return new IExpr.LookupExpr (null, _parseLookupKey ());
       case NAME:
@@ -1450,13 +1521,25 @@ final class XPathParserImpl
       {
         final ETokenKind eNext = _peekKind (1);
         if (aTok.isNCName ("map") && eNext == ETokenKind.LBRACE)
+        {
+          _checkXPath20 ("map constructor", aTok);
           return _parseMapConstructor ();
+        }
         if (aTok.isNCName ("array") && eNext == ETokenKind.LBRACE)
+        {
+          _checkXPath20 ("curly array constructor", aTok);
           return _parseCurlyArray ();
+        }
         if (aTok.isNCName ("function") && eNext == ETokenKind.LPAREN)
+        {
+          _checkXPath20 ("inline function expression", aTok);
           return _parseInlineFunction ();
+        }
         if (eNext == ETokenKind.HASH)
+        {
+          _checkXPath20 ("named function reference", aTok);
           return _parseNamedFunctionRef ();
+        }
         if (eNext == ETokenKind.LPAREN)
         {
           _next ();
@@ -1505,9 +1588,13 @@ final class XPathParserImpl
           aPreds = null;
         }
         if (eKind == ETokenKind.LPAREN)
+        {
+          _checkXPath20 ("dynamic function call", _cur ());
           ret = new IExpr.DynamicCallExpr (ret, _parseArgList ());
+        }
         else
         {
+          _checkXPath20 ("postfix lookup operator '?'", _cur ());
           _next ();
           ret = new IExpr.LookupExpr (ret, _parseLookupKey ());
         }
@@ -1746,7 +1833,7 @@ final class XPathParserImpl
     final ICommonsList <IExpr> aSteps = new CommonsArrayList <> (aFirst);
     while (_is (ETokenKind.BANG))
     {
-      _next ();
+      _checkXPath20 ("simple map operator '!'", _next ());
       aSteps.add (_parsePath ());
     }
     return new IExpr.SimpleMapExpr (aSteps);
@@ -1851,7 +1938,7 @@ final class XPathParserImpl
     {
       while (_is (ETokenKind.ARROW))
       {
-        _next ();
+        _checkXPath20 ("arrow operator '=>'", _next ());
         ret = _parseArrowStep (ret);
         _enterDepth ();
       }
@@ -1996,6 +2083,8 @@ final class XPathParserImpl
       while (eOp != null)
       {
         final XPathToken aOpTok = _next ();
+        if (eOp == EOp.CONCAT)
+          _checkXPath20 ("string concatenation operator '||'", aOpTok);
         while (aOps.isNotEmpty () && aOps.getLastOrNull ().m_nPrec >= eOp.m_nPrec)
         {
           if (aOps.getLastOrNull ().m_nPrec == eOp.m_nPrec && eOp.isNonAssociative ())
@@ -2052,6 +2141,8 @@ final class XPathParserImpl
   @NonNull
   private IExpr _parseForLetQuantified (@NonNull final String sKeyword)
   {
+    if (sKeyword.equals ("let"))
+      _checkXPath20 ("let expression", _cur ());
     _next ();
     final ICommonsList <IExpr.Binding> aBindings = new CommonsArrayList <> ();
     try
@@ -2171,6 +2262,7 @@ final class XPathParserImpl
     {
       case LPAREN:
       {
+        _checkXPath20 ("parenthesised pattern", aTok);
         _next ();
         final IExpr aInner = _parsePatternUnion ();
         _expect (ETokenKind.RPAREN, "')'");
@@ -2209,6 +2301,9 @@ final class XPathParserImpl
         default:
           throw _syntax ("The axis '" + aTok.text () + "' is not allowed in a pattern", aTok);
       }
+      // XSLT 2.0 patterns know only the child and attribute axes
+      if (eAxis != EAxis.CHILD && eAxis != EAxis.ATTRIBUTE)
+        _checkXPath20 ("pattern axis '" + aTok.text () + "::'", aTok);
       _next ();
       _next ();
       final NodeTest aTest = _parseNodeTest (eAxis);
@@ -2315,6 +2410,9 @@ final class XPathParserImpl
     _expect (ETokenKind.RPAREN, "')' or ','");
     if (bRoot && !aArgs.isEmpty () && !(aArgs.size () == 1 && aArgs.get (0) instanceof IExpr.ContextItemExpr))
       throw _syntax ("Only root() without arguments is allowed at the start of a pattern", aTok);
+    // XSLT 2.0 patterns may start with id#1 and key#2 only
+    if (!(sLocal.equals ("id") && aArgs.size () == 1) && !(sLocal.equals ("key") && aArgs.size () == 2))
+      _checkXPath20 ("function " + aName.getEQName () + "#" + aArgs.size () + " at the start of a pattern", aTok);
     _checkFunction (aName, aArgs.size (), aTok);
     return new IExpr.FunctionCallExpr (aName, aArgs);
   }
@@ -2348,6 +2446,8 @@ final class XPathParserImpl
     final boolean bCall = aTok.isEQName () &&
                           _peekKind (1) == ETokenKind.LPAREN &&
                           !(aTok.isUnprefixedName () && KIND_TEST_NAMES.contains (aTok.text ()));
+    if (bVarRef)
+      _checkXPath20 ("variable reference at the start of a pattern", aTok);
     if (bVarRef || bCall)
     {
       IExpr aStart = bVarRef ? _parseVarRef () : _parsePatternFunctionCall ();
@@ -2373,6 +2473,7 @@ final class XPathParserImpl
     {
       while (_cur ().isNCName ("intersect") || _cur ().isNCName ("except"))
       {
+        _checkXPath20 ("'" + _cur ().text () + "' in a pattern", _cur ());
         final IExpr.SetExpr.ESetOp eOp = _next ().text ().equals ("intersect") ? IExpr.SetExpr.ESetOp.INTERSECT
                                                                                : IExpr.SetExpr.ESetOp.EXCEPT;
         _enterDepth ();
@@ -2398,7 +2499,9 @@ final class XPathParserImpl
       IExpr ret = _parsePatternIntersectExcept ();
       while (_is (ETokenKind.PIPE) || _cur ().isNCName ("union"))
       {
-        _next ();
+        final XPathToken aOpTok = _next ();
+        if (aOpTok.kind () != ETokenKind.PIPE)
+          _checkXPath20 ("'union' in a pattern", aOpTok);
         _enterDepth ();
         ret = new IExpr.SetExpr (IExpr.SetExpr.ESetOp.UNION, ret, _parsePatternIntersectExcept ());
       }
@@ -2476,6 +2579,7 @@ final class XPathParserImpl
     final IExpr ret;
     if (_is (ETokenKind.DOT))
     {
+      _checkXPath20 ("predicate pattern", _cur ());
       final XPathToken aStartTok = _next ();
       final ICommonsList <IExpr> aPreds = _parsePredicates ();
       ret = aPreds.isEmpty () ? new IExpr.ContextItemExpr ()

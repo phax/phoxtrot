@@ -2859,7 +2859,22 @@ the gain on ViDA with the standalone harness and DOM input.
 
 ### S71 - General comparison with a large sequence of strings as a hash lookup
 
-Status: open. Found by the Schematron optimiser schopti (`~/svn-philip/dev/sch-optimize`, rule `codelist-map`).
+Status: done (2026-12-07), with two changes. phoxtrot already had a hash index of long sequences for `=`
+(`XPathOperators`, 64 items or more, by sequence identity in the run cache), but it answered only one typed atomic
+value, never an untyped node such as `@currencyID`, an untyped value or several values, and the S64 form `E = $c`
+compared item by item. Now the index also answers strings, untyped values and untyped nodes (any number) against a
+sequence of only `xs:string` and `xs:untypedAtomic` values (`getIndexedEquality`, index kind 3), and
+`QuantifiedNode` asks it for `E = $v`; it answers only where no pair of atoms can raise an error (an atomisation
+error gives no index), so the order of the pairs does not matter. Changes against the proposal: the threshold stays
+64 (the existing one, not measured again for 16 to 63), and a sequence is indexed on its second comparison in a run
+(a bounded ring of 64 sequences seen once), so a sequence built anew per comparison is no longer indexed and kept
+for the rest of the run (it was, for one typed probe). A general `=` with 64 or more string literals uses a hash set
+built at compile time. Tests: `EqualityIndexTest`, `XPathEvaluatorPropertyTest.testLiteralStringComparison` (a list
+of 74 literals). Workload `schematron`/`codelist` (lists of about 150 codes, already above the threshold),
+`compare.sh 488c3d1 22aac20`: 1.096 to 0.773 ms (0.71); other order 0.796 against 1.847 ms; `skeleton` (no long
+lists) 0.91 and 1.43, the order of the runs. Not measured on the Peppol BIS Billing pipeline.
+
+Found by the Schematron optimiser schopti (`~/svn-philip/dev/sch-optimize`, rule `codelist-map`).
 
 After S64, `some $c in $ISO4217 satisfies @currencyID = $c` is one general comparison, but the comparison still walks
 the sequence: with Peppol BIS Billing 2026.11 on a 10,000-line invoice, `PEPPOL-EN16931-CL007` (20,013 evaluations
@@ -2884,7 +2899,24 @@ short lists.
 
 ### S72 - Warn about XPath 3.0/3.1 constructs in an XSLT 2.0 stylesheet
 
-Status: open. Found by the Schematron optimiser schopti (`~/svn-philip/dev/sch-optimize`).
+Status: done (2026-12-07), with a listener instead of a boolean switch alone. XPath:
+`StaticContext.setXPath20WarningListener (IXPathLanguageWarningListener)` reports every construct as an
+`XPathLanguageWarning` (error code, construct, expression, offset, line, column) after a successful parse,
+`StaticContext.setXPath20Strict (true)` raises XPST0003 (syntax) or XPST0017 (function) at the first one. Checked:
+`!`, `||`, `let`, `=>` (in the parser, before it becomes a plain call), inline functions, named function references,
+dynamic calls, argument placeholders, map and array constructors, lookups, `Q{uri}local`, function/map/array tests,
+`namespace-node()`, the XSLT 3.0 pattern forms (predicate patterns, a variable or a function other than `id#1`/`key#2`
+at the start, axes other than child and attribute, parentheses, `union`, `intersect`, `except`), and every call of
+an `fn` function that F&O 1.0 (second edition) and XSLT 2.0 do not define with that arity, and of any `math:`,
+`map:` or `array:` function (`XPath20Functions`, a fixed table; the arity is that of the call, so `=>` counts the
+base). XSLT: `XsltCompileOptions.setWarnOnNewerLanguage (true)` with the new
+`XsltCompileOptions.setCompileWarningListener (IXsltCompileWarningListener)` reports them as `XsltCompileWarning`
+with module, line and column of the element, for expressions, AVTs, patterns and sequence types of elements whose
+effective version is at least 2.0 and below 3.0. Not checked: static expressions (`use-when`, static variables,
+shadow attributes), `xsl:evaluate`, nested `fn:transform`, and XSLT 3.0 instructions and attributes (only XPath).
+No JAXP attribute and no CLI option yet. Tests: `XPath20CheckTest`, `WarnOnNewerLanguageTest`.
+
+Found by the Schematron optimiser schopti (`~/svn-philip/dev/sch-optimize`).
 
 A stylesheet with `version="2.0"` promises XPath 2.0. phoxtrot (like Saxon HE) processes it as XSLT 3.0 with XPath
 3.1, which is conformant (XSLT 3.0 section 3.9; `XslElement.isXslt10Version` treats everything from 2.0 as 3.0), so

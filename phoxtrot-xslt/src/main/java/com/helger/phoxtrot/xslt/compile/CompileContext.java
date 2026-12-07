@@ -16,6 +16,7 @@
  */
 package com.helger.phoxtrot.xslt.compile;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 import org.jspecify.annotations.NonNull;
@@ -37,6 +38,9 @@ import com.helger.phoxtrot.xpath.fn.FunctionLibrary;
 import com.helger.phoxtrot.xpath.parser.XPathParser;
 import com.helger.phoxtrot.xpath.pattern.XsltPattern;
 import com.helger.phoxtrot.xpath.pattern.XsltPatternParser;
+import com.helger.phoxtrot.xslt.IXsltCompileWarningListener;
+import com.helger.phoxtrot.xslt.XsltCompileOptions;
+import com.helger.phoxtrot.xslt.XsltCompileWarning;
 import com.helger.phoxtrot.xslt.XsltException;
 import com.helger.phoxtrot.xslt.instr.CoreInstructions;
 import com.helger.phoxtrot.xslt.instr.IInstruction;
@@ -246,6 +250,35 @@ public final class CompileContext
   }
 
   /**
+   * Report the XPath 3.0/3.1 constructs of the expressions on an element of
+   * version 2.0 (at least 2.0, below 3.0) to the compile warning listener, if
+   * {@link XsltCompileOptions#isWarnOnNewerLanguage()} is on. A parse-time
+   * setting of the static context only.
+   */
+  private void _setXPath20Check (@NonNull final StaticContext aStaticCtx, @NonNull final XslElement aEl)
+  {
+    final XsltCompileOptions aOptions = m_aCompiler.getOptions ();
+    final IXsltCompileWarningListener aListener = aOptions.getCompileWarningListener ();
+    if (aListener == null || !aOptions.isWarnOnNewerLanguage ())
+      return;
+    final BigDecimal aVersion = aEl.getEffectiveVersion ();
+    if (aVersion.compareTo (XslElement.VERSION_20) < 0 || aVersion.compareTo (XslElement.VERSION_30) >= 0)
+      return;
+    aStaticCtx.setXPath20WarningListener (aWarning -> aListener.onWarning (new XsltCompileWarning ("XPath 2.0 is promised by version " +
+                                                                                                   aVersion.toPlainString () +
+                                                                                                   ", but " +
+                                                                                                   aWarning.getMessage () +
+                                                                                                   " in '" +
+                                                                                                   aWarning.expression () +
+                                                                                                   "' on " +
+                                                                                                   aEl.getName ().getEQName (),
+                                                                                                   aEl.getModule ().getUri (),
+                                                                                                   aEl.getLine (),
+                                                                                                   aEl.getColumn (),
+                                                                                                   aWarning)));
+  }
+
+  /**
    * Create the XPath static context for expressions on an element: the
    * variables of {@link #getVariablesInScope()}, minus the globals that the
    * package of the element cannot see when several packages are compiled
@@ -300,6 +333,7 @@ public final class CompileContext
     ret.setSchemaSet (m_aCompiler.getStylesheet ().getSchemaSet ());
     if (isXslt10Behaviour (aEl))
       ret.setXPath10Compatibility (true).setUnknownFunctionErrorCode ("XTDE1425");
+    _setXPath20Check (ret, aEl);
     // A later change of a run-time field drops the identity again
     ret.internRunTimeIdentity (m_aCompiler.getRunTimeIdentities ());
     return ret;

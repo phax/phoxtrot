@@ -108,7 +108,8 @@ Boolean aValid = LargeStackRunner.run (() -> Boolean.valueOf (aXPath.evaluateEff
 * Source compatible within 0.x (changes only with a note in "News and noteworthy"): in `com.helger.phoxtrot.xpath`
   `XPathCompiler`, `CompiledXPath`, `XPathException`, `EThreading`, `LargeStackRunner`, `ExplainNode`,
   `XPathStreamabilityAnalyzer`, `XPathStreamabilityResult`, `XPathStreamabilityReason`, `XPathStreamabilityBinding`,
-  `EStreamabilityVerdict`, `EStreamabilityConstruct` and `EStreamContextMode`; `StaticContext`, `DynamicContext`, `IResourceResolver`, `ResourceUri`, `VariableFrame`, `VariableFrameLayout` and `VariableSlot` (`context`);
+  `EStreamabilityVerdict`, `EStreamabilityConstruct`, `EStreamContextMode`, `XPathLanguageWarning` and
+  `IXPathLanguageWarningListener`; `StaticContext`, `DynamicContext`, `IResourceResolver`, `ResourceUri`, `VariableFrame`, `VariableFrameLayout` and `VariableSlot` (`context`);
   `FunctionLibrary` and `IXPathFunction` (`fn`); `SeqType`, `ItemType` and `EOccurrence` (`ast`); `EPosture`, `ESweep`,
   `PostureSweep` and `EStreamFunctionCategory` (`stream`); the value types of `value`, `XPathOperators` (`eval`) and the node model
   of `phoxtrot-xdm`. Everything else in `ast` (expression nodes), `eval`, `parser`, `ops`, `pattern` and `stream` is
@@ -351,6 +352,14 @@ v0.6.1 - work in progress
   looking at the start of the document, a UTF-8 byte order mark skipped, the XML declaration's encoding ignored
 * Strings are read through `StringReader` instead of `NonBlockingStringReader`, which copies the string first
   (stylesheet text of `XsltCompiler.compile`, `fn:transform`, packages, schema texts)
+* New: an XPath 2.0 language check (suggestion S72). `StaticContext.setXPath20WarningListener` reports every XPath
+  3.0/3.1 construct (`!`, `||`, `let`, `=>`, inline functions, function references and dynamic calls, maps, arrays,
+  lookups, `Q{uri}local`, function/map/array tests, `namespace-node()`, the XSLT 3.0 pattern forms) and every function
+  outside F&O 1.0 and XSLT 2.0 (by name and arity; `math:`, `map:`, `array:`) with its position to a new
+  `IXPathLanguageWarningListener`, `StaticContext.setXPath20Strict (true)` rejects them (XPST0003, XPST0017). For XSLT,
+  `XsltCompileOptions.setWarnOnNewerLanguage (true)` with a new `XsltCompileOptions.setCompileWarningListener`
+  (`IXsltCompileWarningListener`, `XsltCompileWarning`) reports them for elements of version 2.0 with the location
+  of the element. Both are off by default and change nothing at run time
 * General `=` against a long sequence (64 or more items, suggestion S71): the hash index of the sequence now also
   answers untyped nodes and values and several strings (`@currencyID = $ISO4217`, and the code list form
   `some $c in $ISO4217 satisfies @currencyID = $c`), not only one typed atomic value; it is built on the second

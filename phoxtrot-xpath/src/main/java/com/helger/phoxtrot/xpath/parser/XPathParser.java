@@ -19,12 +19,15 @@ package com.helger.phoxtrot.xpath.parser;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 import org.jspecify.annotations.NonNull;
 
 import com.helger.annotation.concurrent.Immutable;
 import com.helger.annotation.style.PresentForCodeCoverage;
 import com.helger.base.enforce.ValueEnforcer;
+import com.helger.phoxtrot.xpath.IXPathLanguageWarningListener;
+import com.helger.phoxtrot.xpath.XPathLanguageWarning;
 import com.helger.phoxtrot.xpath.ast.IExpr;
 import com.helger.phoxtrot.xpath.ast.SeqType;
 import com.helger.phoxtrot.xpath.context.StaticContext;
@@ -74,11 +77,46 @@ public final class XPathParser
   public record PatternParseResult (@NonNull IExpr pattern, @NonNull Map <IExpr, String> sources)
   {}
 
+  /**
+   * A parse result with the constructs the XPath 2.0 language check found.
+   *
+   * @param value
+   *        The parse result.
+   * @param warnings
+   *        The constructs, in text order.
+   */
+  @Immutable
+  private record Checked <T> (@NonNull T value, @NonNull List <XPathLanguageWarning> warnings)
+  {}
+
   @PresentForCodeCoverage
   private static final XPathParser INSTANCE = new XPathParser ();
 
   private XPathParser ()
   {}
+
+  /**
+   * Run a parse in the stack guard and hand the constructs the XPath 2.0 language check found to
+   * the listener of the static context, after the parse succeeded and on the calling thread (the
+   * stack guard may run the parse on a helper thread, and a parse it repeats must not report
+   * twice).
+   */
+  @NonNull
+  private static <T> T _parseChecked (@NonNull final String sSrc,
+                                      @NonNull final StaticContext aStaticCtx,
+                                      @NonNull final Function <XPathParserImpl, T> aParse)
+  {
+    final Checked <T> aChecked = XPathParserImpl.runWithStackGuard ( () -> {
+      final XPathParserImpl aParser = new XPathParserImpl (sSrc, aStaticCtx);
+      final T ret = aParse.apply (aParser);
+      return new Checked <> (ret, aParser.getLanguageWarnings ());
+    }, sSrc);
+    final IXPathLanguageWarningListener aListener = aStaticCtx.getXPath20WarningListener ();
+    if (aListener != null)
+      for (final XPathLanguageWarning aWarning : aChecked.warnings ())
+        aListener.onWarning (aWarning);
+    return aChecked.value ();
+  }
 
   /**
    * Parse an XPath expression into its AST.
@@ -100,15 +138,15 @@ public final class XPathParser
   {
     ValueEnforcer.notNull (sExpr, "Expr");
     ValueEnforcer.notNull (aStaticCtx, "StaticCtx");
-    return XPathParserImpl.runWithStackGuard ( () -> {
-      final IExpr ret = new XPathParserImpl (sExpr, aStaticCtx).parseExpression ();
+    return _parseChecked (sExpr, aStaticCtx, aParser -> {
+      final IExpr ret = aParser.parseExpression ();
       if (aStaticCtx.isStaticTyping ())
       {
         XPathStaticAxes.checkStaticEmptyPaths (ret);
         XPathStaticTyping.checkTypes (ret, aStaticCtx);
       }
       return ret;
-    }, sExpr);
+    });
   }
 
   /**
@@ -131,10 +169,10 @@ public final class XPathParser
     ValueEnforcer.notNull (sPattern, "Pattern");
     ValueEnforcer.notNull (aStaticCtx, "StaticCtx");
     final Map <IExpr, String> aSources = new IdentityHashMap <> ();
-    final IExpr ret = XPathParserImpl.runWithStackGuard ( () -> {
+    final IExpr ret = _parseChecked (sPattern, aStaticCtx, aParser -> {
       aSources.clear ();
-      return new XPathParserImpl (sPattern, aStaticCtx).parsePattern (aSources);
-    }, sPattern);
+      return aParser.parsePattern (aSources);
+    });
     return new PatternParseResult (ret, aSources);
   }
 
@@ -152,8 +190,7 @@ public final class XPathParser
   {
     ValueEnforcer.notNull (sType, "Type");
     ValueEnforcer.notNull (aStaticCtx, "StaticCtx");
-    return XPathParserImpl.runWithStackGuard ( () -> new XPathParserImpl (sType, aStaticCtx).parseSequenceTypeOnly (),
-                                               sType);
+    return _parseChecked (sType, aStaticCtx, XPathParserImpl::parseSequenceTypeOnly);
   }
 
   /**

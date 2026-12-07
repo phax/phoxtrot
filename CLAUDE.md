@@ -119,6 +119,7 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   `com.helger.phoxtrot.xpath/package-info.java`): `XPathCompiler`, `CompiledXPath`, `XPathException`, `EThreading`,
   `LargeStackRunner`, `ExplainNode`, `XPathStreamabilityAnalyzer` (with `XPathStreamabilityResult`, `XPathStreamabilityReason`,
   `XPathStreamabilityBinding`, `EStreamabilityVerdict`, `EStreamabilityConstruct`, `EStreamContextMode`),
+  `XPathLanguageWarning`, `IXPathLanguageWarningListener`,
   `StaticContext`, `DynamicContext`, `IResourceResolver`, `ResourceUri`, `VariableFrame`, `VariableFrameLayout`,
   `VariableSlot`, `FunctionLibrary`, `IXPathFunction`,
   `SeqType`, `ItemType`, `EOccurrence`, `EPosture`, `ESweep`, `PostureSweep`, `EStreamFunctionCategory`, the `value`
@@ -143,7 +144,17 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   (`warning-on-no-match`/`-multiple-match`) go only to the listener (`Engine.addWarning`). `XsltTransformer.run`/
   `_runTo` attach the run's messages to the thrown error (`XsltException.getCollectedMessages`, a plain
   `XPathException` is wrapped; outer run before a nested `fn:transform`, which gets the caller's listener unless
-  `enable-messages` is false). The compiler produces no warnings, so `XsltCompileOptions` has no listener.
+  `enable-messages` is false). Compiler warnings go only to `XsltCompileOptions.setCompileWarningListener`
+  (`IXsltCompileWarningListener`, `XsltCompileWarning`); the only one so far is the XPath 2.0 language check below.
+- XPath 2.0 language check (S72): `StaticContext.setXPath20WarningListener`/`setXPath20Strict` are parse-time fields
+  (not in `RunTimeKey`, their setters keep the run-time identity). `XPathParserImpl._checkXPath20` is called where
+  each XPath 3.0/3.1 construct and each XSLT 3.0 pattern form is recognised (a new one gets a call), function calls
+  by name and arity against `XPath20Functions` (F&O 1.0 second edition and XSLT 2.0, fn namespace; math/map/array
+  always); the parser collects the warnings and `XPathParser._parseChecked` hands them to the listener after the
+  stack guard, on the calling thread. XSLT: `CompileContext._setXPath20Check` sets the listener on the static contexts
+  of elements with effective version 2.0 up to 3.0 when `XsltCompileOptions.isWarnOnNewerLanguage` and a compile
+  warning listener are set; static expressions (`StylesheetLoader`), `xsl:evaluate` and nested `fn:transform` are
+  not checked. Tests: `XPath20CheckTest`, `WarnOnNewerLanguageTest`.
 - Tracing: `XsltTransformRequest.setTraceListener` (`IXsltTraceListener`, also JAXP `ATTR_TRACE_LISTENER`) is called
   only from `Engine._invokeRule`/`callTemplate` (template rules, named templates), `UserFunction._invoke` (function
   bodies), `XsltTransformer._runTraced` (start/end) and, if `isTraceInstructions ()` at engine creation, from

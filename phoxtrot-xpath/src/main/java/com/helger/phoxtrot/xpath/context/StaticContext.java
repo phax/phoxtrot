@@ -35,6 +35,7 @@ import com.helger.collection.commons.ICommonsSet;
 import com.helger.phoxtrot.xdm.XdmConstants;
 import com.helger.phoxtrot.xdm.XdmQName;
 import com.helger.phoxtrot.xdm.schema.IXdmSchemaSet;
+import com.helger.phoxtrot.xpath.IXPathLanguageWarningListener;
 import com.helger.phoxtrot.xpath.XPathException;
 import com.helger.phoxtrot.xpath.ast.ItemType;
 import com.helger.phoxtrot.xpath.ast.SeqType;
@@ -92,6 +93,9 @@ public final class StaticContext
   private boolean m_bXPath10Compatibility = false;
   private String m_sUnknownFunctionErrorCode;
   private boolean m_bStaticTyping = false;
+  // The XPath 2.0 language check: parse time only, no run-time field
+  private IXPathLanguageWarningListener m_aXPath20WarningListener;
+  private boolean m_bXPath20Strict = false;
   private ItemType m_aContextItemStaticType;
   // The declared types of variables declared with a type; null for none
   private ICommonsMap <XdmQName, SeqType> m_aVariableTypes;
@@ -427,6 +431,73 @@ public final class StaticContext
     // Any change of a run-time field ends the run-time equivalence with other contexts
     m_aRunTimeIdentity = null;
     m_bStaticTyping = bStaticTyping;
+    return this;
+  }
+
+  /**
+   * Get the listener of the XPath 2.0 language check.
+   *
+   * @return The listener that receives every XPath 3.0/3.1 construct and every function outside the
+   *         XPath 2.0 function library the parser finds, or <code>null</code> for none (the
+   *         default).
+   * @since 0.6.1
+   */
+  @Nullable
+  public IXPathLanguageWarningListener getXPath20WarningListener ()
+  {
+    return m_aXPath20WarningListener;
+  }
+
+  /**
+   * Report every XPath 3.0/3.1 construct (<code>!</code>, <code>||</code>, <code>let</code>,
+   * <code>=&gt;</code>, inline functions, named function references, dynamic calls, argument
+   * placeholders, map and array constructors, lookups, <code>Q{uri}local</code> names, function,
+   * map and array tests, <code>namespace-node()</code>, the XSLT 3.0 pattern forms) and every call
+   * of a function that is not in the XPath 2.0 function library (F&amp;O 1.0 and the XSLT 2.0
+   * functions by name and arity, every function of the <code>math</code>, <code>map</code> and
+   * <code>array</code> namespaces) to a listener, after the expression was parsed. The expression
+   * is still compiled as XPath 3.1. For callers that promise XPath 2.0 (an XSLT 2.0 stylesheet, a
+   * Schematron with <code>queryBinding="xslt2"</code>). This is a parse-time setting only: it does
+   * not change how an expression is evaluated.
+   *
+   * @param aListener
+   *        The listener, or <code>null</code> to switch the warnings off.
+   * @return this for chaining
+   * @since 0.6.1
+   */
+  @NonNull
+  public StaticContext setXPath20WarningListener (@Nullable final IXPathLanguageWarningListener aListener)
+  {
+    m_aXPath20WarningListener = aListener;
+    return this;
+  }
+
+  /**
+   * Check whether the strict XPath 2.0 language check is on.
+   *
+   * @return <code>true</code> if the parser rejects XPath 3.0/3.1 constructs. Default
+   *         <code>false</code>.
+   * @since 0.6.1
+   */
+  public boolean isXPath20Strict ()
+  {
+    return m_bXPath20Strict;
+  }
+
+  /**
+   * Reject the constructs that {@link #setXPath20WarningListener(IXPathLanguageWarningListener)}
+   * reports: the first one is a static error, XPST0003 for syntax and XPST0017 for a function. A
+   * parse-time setting only. With both set, the strict check wins.
+   *
+   * @param bXPath20Strict
+   *        <code>true</code> to switch the strict check on.
+   * @return this for chaining
+   * @since 0.6.1
+   */
+  @NonNull
+  public StaticContext setXPath20Strict (final boolean bXPath20Strict)
+  {
+    m_bXPath20Strict = bXPath20Strict;
     return this;
   }
 

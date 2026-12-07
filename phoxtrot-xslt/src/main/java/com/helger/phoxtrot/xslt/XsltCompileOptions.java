@@ -142,6 +142,11 @@ public final class XsltCompileOptions
    */
   public static final boolean DEFAULT_EXPLAIN_BODIES = false;
 
+  /**
+   * XPath 3.0/3.1 constructs in elements of version 2.0 are not reported by default.
+   */
+  public static final boolean DEFAULT_WARN_ON_NEWER_LANGUAGE = false;
+
   private String m_sBaseUri;
   private IResourceResolver m_aResolver;
   private final ICommonsOrderedMap <XdmQName, XdmSequence> m_aStaticParams = new CommonsLinkedHashMap <> ();
@@ -154,6 +159,8 @@ public final class XsltCompileOptions
   private boolean m_bBackwardsCompatibleClaim = DEFAULT_BACKWARDS_COMPATIBLE_CLAIM;
   private boolean m_bSecondaryResultsAllowed = DEFAULT_SECONDARY_RESULTS_ALLOWED;
   private boolean m_bExplainBodies = DEFAULT_EXPLAIN_BODIES;
+  private IXsltCompileWarningListener m_aCompileWarningListener;
+  private boolean m_bWarnOnNewerLanguage = DEFAULT_WARN_ON_NEWER_LANGUAGE;
   private final ICommonsList <HostSchema> m_aHostSchemas = new CommonsArrayList <> ();
   private final ICommonsList <Consumer <FunctionLibrary>> m_aFunctionContributors = new CommonsArrayList <> ();
   private EThreading m_eThreading = EThreading.DEFAULT;
@@ -610,6 +617,71 @@ public final class XsltCompileOptions
   public XsltCompileOptions setExplainBodies (final boolean bExplainBodies)
   {
     m_bExplainBodies = bExplainBodies;
+    return this;
+  }
+
+  /**
+   * Get the compile warning listener.
+   *
+   * @return The listener that receives the warnings of the compiler, or <code>null</code> for none
+   *         (the default).
+   * @since 0.6.1
+   */
+  @Nullable
+  public IXsltCompileWarningListener getCompileWarningListener ()
+  {
+    return m_aCompileWarningListener;
+  }
+
+  /**
+   * Set the listener that receives the warnings of the compiler. The compiler reports warnings
+   * only for checks that are switched on (see {@link #setWarnOnNewerLanguage(boolean)}). A nested
+   * <code>fn:transform</code> does not inherit it.
+   *
+   * @param aListener
+   *        The listener, or <code>null</code> for none.
+   * @return this for chaining
+   * @since 0.6.1
+   */
+  @NonNull
+  public XsltCompileOptions setCompileWarningListener (@Nullable final IXsltCompileWarningListener aListener)
+  {
+    m_aCompileWarningListener = aListener;
+    return this;
+  }
+
+  /**
+   * Check whether XPath 3.0/3.1 constructs in elements of version 2.0 are reported.
+   *
+   * @return <code>true</code> if they are reported. Default {@link #DEFAULT_WARN_ON_NEWER_LANGUAGE}.
+   * @since 0.6.1
+   */
+  public boolean isWarnOnNewerLanguage ()
+  {
+    return m_bWarnOnNewerLanguage;
+  }
+
+  /**
+   * Report every XPath 3.0/3.1 construct and every function outside the XPath 2.0 function library
+   * (F&amp;O 1.0 and the XSLT 2.0 functions) in an expression, pattern or sequence type of an
+   * element whose effective version is at least 2.0 and below 3.0 to the
+   * {@link #setCompileWarningListener(IXsltCompileWarningListener) compile warning listener}, with
+   * the location of the element (see
+   * {@link com.helger.phoxtrot.xpath.context.StaticContext#setXPath20WarningListener(com.helger.phoxtrot.xpath.IXPathLanguageWarningListener)}
+   * for the constructs). Such a stylesheet is still processed as XSLT 3.0 (XSLT 3.0 section 3.9),
+   * but would fail on an XSLT 2.0 processor. The static expressions (<code>use-when</code>, static
+   * variables and parameters, shadow attributes) and XSLT 3.0 instructions are not checked. Nothing
+   * is reported without a listener.
+   *
+   * @param bWarnOnNewerLanguage
+   *        <code>true</code> to report the constructs.
+   * @return this for chaining
+   * @since 0.6.1
+   */
+  @NonNull
+  public XsltCompileOptions setWarnOnNewerLanguage (final boolean bWarnOnNewerLanguage)
+  {
+    m_bWarnOnNewerLanguage = bWarnOnNewerLanguage;
     return this;
   }
 }
