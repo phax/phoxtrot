@@ -26,6 +26,7 @@ import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
 import com.helger.annotation.concurrent.Immutable;
+import com.helger.annotation.concurrent.NotThreadSafe;
 import com.helger.annotation.style.PresentForCodeCoverage;
 import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.ICommonsList;
@@ -75,6 +76,10 @@ public final class XPathOperators
   /** Marks a sequence for which no equality index can be built. */
   private static final Object NO_INDEX = new Object ();
   private static final String RUN_CACHE_EQ_INDEX = "xpath:eq-index";
+  /** The minimum size of a sequence for the equality index. */
+  static final int EQUALITY_INDEX_MIN_SIZE = 64;
+  /** The number of sequences seen once that the equality index remembers. */
+  private static final int EQUALITY_INDEX_SEEN_ONCE = 64;
 
   @PresentForCodeCoverage
   private static final XPathOperators INSTANCE = new XPathOperators ();
@@ -141,112 +146,230 @@ public final class XPathOperators
   }
 
   /**
-   * Build (or get from the run cache) a hash index of a long sequence for general equality: kind 0
-   * = numbers as doubles (untypedAtomic cast to xs:double), 1 = integers exactly, 2 = strings by
-   * codepoints.
+   * The equality indexes of one run (in its run cache): the indexes by sequence identity, and the
+   * long sequences seen only once so far. A sequence gets an index only when it is compared a
+   * second time (rent or buy): a sequence built anew for each comparison (a path in a predicate) is
+   * then neither indexed nor kept for the rest of the run, while a variable value compared again
+   * and again (a code list) is indexed on its second comparison.
+   */
+  @NotThreadSafe
+  private static final class EqualityIndexes
+  {
+    private final IdentityHashMap <XdmSequence, Object []> m_aIndexes = new IdentityHashMap <> ();
+    // A ring of the sequences seen once, by identity; bounded, so that it keeps no sequence for long
+    private final XdmSequence [] m_aSeenOnce = new XdmSequence [EQUALITY_INDEX_SEEN_ONCE];
+    private int m_nNextSeenOnce;
+
+    /**
+     * @return The slots of the indexes of the sequence (one per kind), or <code>null</code> the
+     *         first time the sequence is seen; the caller then compares without an index.
+     */
+    @Nullable
+    Object [] getSlots (@NonNull final XdmSequence aSeq)
+    {
+      final Object [] ret = m_aIndexes.get (aSeq);
+      if (ret != null)
+        return ret;
+      for (int i = 0; i < m_aSeenOnce.length; ++i)
+        if (m_aSeenOnce[i] == aSeq)
+        {
+          // Seen before: from now on indexed
+          m_aSeenOnce[i] = null;
+          final Object [] aSlots = new Object [4];
+          m_aIndexes.put (aSeq, aSlots);
+          return aSlots;
+        }
+      m_aSeenOnce[m_nNextSeenOnce] = aSeq;
+      m_nNextSeenOnce = (m_nNextSeenOnce + 1) % m_aSeenOnce.length;
+      return null;
+    }
+  }
+
+  /**
+   * @return The slots of the equality indexes of a long sequence from the run cache, or
+   *         <code>null</code> the first time the sequence is compared (see
+   *         {@link EqualityIndexes}).
+   */
+  @Nullable
+  private static Object [] _getEqualityIndexSlots (@NonNull final XdmSequence aSeq, @NonNull final DynamicContext aCtx)
+  {
+    final Map <String, Object> aCache = aCtx.getRunCache ();
+    EqualityIndexes aIndexes = (EqualityIndexes) aCache.get (RUN_CACHE_EQ_INDEX);
+    if (aIndexes == null)
+    {
+      aIndexes = new EqualityIndexes ();
+      aCache.put (RUN_CACHE_EQ_INDEX, aIndexes);
+    }
+    return aIndexes.getSlots (aSeq);
+  }
+
+  /**
+   * Build (or get from the slots) a hash index of a long sequence for general equality: kind 0 =
+   * numbers as doubles (untypedAtomic cast to xs:double), 1 = integers exactly, 2 = strings by
+   * codepoints (any string-like value), 3 = strings by codepoints (only exactly xs:string and
+   * xs:untypedAtomic values). No index is built for a sequence whose atomisation raises an error,
+   * so that the comparison without the index raises it as before.
    *
    * @return The set of keys or <code>null</code> if no index is possible.
    */
   @Nullable
   @SuppressWarnings ("unchecked")
   private static Set <Object> _getEqualityIndex (@NonNull final XdmSequence aSeq,
+                                                 final Object @NonNull [] aSlots,
                                                  final int nKind,
                                                  @NonNull final DynamicContext aCtx)
   {
-    final Map <String, Object> aCache = aCtx.getRunCache ();
-    IdentityHashMap <XdmSequence, Object []> aIndexes = (IdentityHashMap <XdmSequence, Object []>) aCache.get (RUN_CACHE_EQ_INDEX);
-    if (aIndexes == null)
-    {
-      aIndexes = new IdentityHashMap <> ();
-      aCache.put (RUN_CACHE_EQ_INDEX, aIndexes);
-    }
-    final Object [] aSlots = aIndexes.computeIfAbsent (aSeq, k -> new Object [3]);
     if (aSlots[nKind] == null)
     {
-      final Set <Object> aSet = new HashSet <> ();
-      Object aResult = aSet;
-      for (final IXdmItem aItem : atomize (aSeq))
+      XdmSequence aAtoms;
+      try
       {
-        final XdmAtomic aAtom = (XdmAtomic) aItem;
-        final EAtomicType eType = aAtom.getType ();
-        if (nKind == 0 && eType == EAtomicType.UNTYPED_ATOMIC)
+        aAtoms = atomize (aSeq);
+      }
+      catch (final XPathException ex)
+      {
+        aAtoms = null;
+      }
+      final Set <Object> aSet = new HashSet <> ();
+      Object aResult = aAtoms == null ? NO_INDEX : aSet;
+      if (aAtoms != null)
+        for (final IXdmItem aItem : aAtoms)
         {
-          try
+          final XdmAtomic aAtom = (XdmAtomic) aItem;
+          final EAtomicType eType = aAtom.getType ();
+          if (nKind == 0 && eType == EAtomicType.UNTYPED_ATOMIC)
           {
-            final double d = AtomicCaster.castFromString (aAtom.getString (),
-                                                          EAtomicType.DOUBLE,
-                                                          aCtx.getStaticContext ()).getAsDouble ();
-            // NaN equals nothing; +0 and -0 are equal
-            if (!Double.isNaN (d))
-              aSet.add (Double.valueOf (d == 0 ? 0d : d));
-          }
-          catch (final XPathException ex)
-          {
-            aResult = NO_INDEX;
-            break;
-          }
-        }
-        else
-          if (nKind == 1 && eType.isIntegerFamily ())
-            aSet.add (aAtom.getBigInteger ());
-          else
-            if (nKind == 2 && aAtom.isStringLike ())
-              aSet.add (aAtom.getString ());
-            else
+            try
+            {
+              final double d = AtomicCaster.castFromString (aAtom.getString (),
+                                                            EAtomicType.DOUBLE,
+                                                            aCtx.getStaticContext ()).getAsDouble ();
+              // NaN equals nothing; +0 and -0 are equal
+              if (!Double.isNaN (d))
+                aSet.add (Double.valueOf (d == 0 ? 0d : d));
+            }
+            catch (final XPathException ex)
             {
               aResult = NO_INDEX;
               break;
             }
-      }
+          }
+          else
+            if (nKind == 1 && eType.isIntegerFamily ())
+              aSet.add (aAtom.getBigInteger ());
+            else
+              if ((nKind == 2 && aAtom.isStringLike ()) ||
+                  (nKind == 3 && (eType == EAtomicType.STRING || eType == EAtomicType.UNTYPED_ATOMIC)))
+                aSet.add (aAtom.getString ());
+              else
+              {
+                aResult = NO_INDEX;
+                break;
+              }
+        }
       aSlots[nKind] = aResult;
     }
     return aSlots[nKind] == NO_INDEX ? null : (Set <Object>) aSlots[nKind];
   }
 
   /**
-   * General equality of one atomic value against a long sequence via a hash index (the same long
-   * sequence is typically compared many times, e.g. in a predicate).
+   * @return <code>true</code> if every item is exactly an xs:string or xs:untypedAtomic value or a
+   *         node without type annotation, so that it compares with xs:string and xs:untypedAtomic
+   *         values as a string, without an error.
+   */
+  private static boolean _isAllStringProbes (@NonNull final XdmSequence aProbes)
+  {
+    final int nSize = aProbes.size ();
+    for (int i = 0; i < nSize; ++i)
+    {
+      final IXdmItem aItem = aProbes.get (i);
+      if (aItem instanceof final XdmAtomic aAtomic)
+      {
+        final EAtomicType eType = aAtomic.getType ();
+        if (eType != EAtomicType.STRING && eType != EAtomicType.UNTYPED_ATOMIC)
+          return false;
+      }
+      else
+        if (!(aItem instanceof final IXdmNode aNode) || aNode.getSchemaType () != null || aNode.getTypeAnnotation () != null)
+          return false;
+    }
+    return true;
+  }
+
+  /**
+   * General equality of probes against a long sequence via a hash index of the long sequence (the
+   * same long sequence is typically compared many times, e.g. a code list in a predicate): one
+   * atomic value that is not xs:untypedAtomic, or any number of xs:string and xs:untypedAtomic
+   * values and untyped nodes against a sequence of only xs:string and xs:untypedAtomic values. The
+   * index answers only where no pair of atoms can raise an error, so the order in which the pairs
+   * would be compared does not matter. Only with the codepoint collation and outside XPath 1.0
+   * compatibility mode (the caller checks the mode).
    *
    * @return The result or <code>null</code> if the fast path does not apply.
    */
   @Nullable
-  private static Boolean _getIndexedEquality (@NonNull final XdmSequence aLeft,
-                                              @NonNull final XdmSequence aRight,
-                                              @NonNull final DynamicContext aCtx)
+  static Boolean getIndexedEquality (@NonNull final XdmSequence aLeft,
+                                     @NonNull final XdmSequence aRight,
+                                     @NonNull final DynamicContext aCtx)
   {
-    final boolean bLeftBig = aLeft.size () >= 64;
+    final boolean bLeftBig = aLeft.size () >= EQUALITY_INDEX_MIN_SIZE;
     final XdmSequence aBig = bLeftBig ? aLeft : aRight;
-    final XdmSequence aOne = bLeftBig ? aRight : aLeft;
-    if (aBig.size () < 64 || aOne.size () != 1 || !(aOne.get (0) instanceof final XdmAtomic aProbe))
+    final XdmSequence aProbes = bLeftBig ? aRight : aLeft;
+    if (aBig.size () < EQUALITY_INDEX_MIN_SIZE || aProbes.isEmpty ())
       return null;
     if (getDefaultCollation (aCtx) != null)
       return null;
-    final EAtomicType eType = aProbe.getType ();
-    if (eType == EAtomicType.UNTYPED_ATOMIC)
-      return null;
-    if (eType.isIntegerFamily ())
+    if (aProbes.isSingleton () &&
+        aProbes.get (0) instanceof final XdmAtomic aProbe &&
+        aProbe.getType () != EAtomicType.UNTYPED_ATOMIC)
     {
-      final Set <Object> aInts = _getEqualityIndex (aBig, 1, aCtx);
-      if (aInts != null)
-        return Boolean.valueOf (aInts.contains (aProbe.getBigInteger ()));
-    }
-    if (eType.isNumeric ())
-    {
-      final Set <Object> aDoubles = _getEqualityIndex (aBig, 0, aCtx);
-      if (aDoubles != null)
+      final EAtomicType eType = aProbe.getType ();
+      if (!eType.isNumeric () && !aProbe.isStringLike ())
+        return null;
+      final Object [] aSlots = _getEqualityIndexSlots (aBig, aCtx);
+      if (aSlots == null)
+        return null;
+      if (eType.isIntegerFamily ())
       {
-        final double d = aProbe.getAsDouble ();
-        return Boolean.valueOf (!Double.isNaN (d) && aDoubles.contains (Double.valueOf (d == 0 ? 0d : d)));
+        final Set <Object> aInts = _getEqualityIndex (aBig, aSlots, 1, aCtx);
+        if (aInts != null)
+          return Boolean.valueOf (aInts.contains (aProbe.getBigInteger ()));
       }
-      return null;
-    }
-    if (aProbe.isStringLike ())
-    {
-      final Set <Object> aStrings = _getEqualityIndex (aBig, 2, aCtx);
+      if (eType.isNumeric ())
+      {
+        final Set <Object> aDoubles = _getEqualityIndex (aBig, aSlots, 0, aCtx);
+        if (aDoubles != null)
+        {
+          final double d = aProbe.getAsDouble ();
+          return Boolean.valueOf (!Double.isNaN (d) && aDoubles.contains (Double.valueOf (d == 0 ? 0d : d)));
+        }
+        return null;
+      }
+      final Set <Object> aStrings = _getEqualityIndex (aBig, aSlots, 2, aCtx);
       if (aStrings != null)
         return Boolean.valueOf (aStrings.contains (aProbe.getString ()));
+      return null;
     }
-    return null;
+    // Optimisation: untyped values and several probes (@currencyID = $codes, the S64 form "some $c
+    // in $codes satisfies @currencyID = $c") against a list of strings: one lookup per probe
+    // instead of one comparison per pair
+    if (!_isAllStringProbes (aProbes))
+      return null;
+    final Object [] aSlots = _getEqualityIndexSlots (aBig, aCtx);
+    if (aSlots == null)
+      return null;
+    final Set <Object> aStrings = _getEqualityIndex (aBig, aSlots, 3, aCtx);
+    if (aStrings == null)
+      return null;
+    final int nSize = aProbes.size ();
+    for (int i = 0; i < nSize; ++i)
+    {
+      final IXdmItem aItem = aProbes.get (i);
+      final String sValue = aItem instanceof final XdmAtomic aAtomic ? aAtomic.getString () : ((IXdmNode) aItem).getStringValue ();
+      if (aStrings.contains (sValue))
+        return Boolean.TRUE;
+    }
+    return Boolean.FALSE;
   }
 
   /**
@@ -530,9 +653,11 @@ public final class XPathOperators
    * compatibility mode its comparison rules apply (XPath 3.1 section 3.7.2); its first rule, which
    * turns the other operand of a single xs:boolean into its effective boolean value, is applied to
    * the operand before atomisation, so that a node (also an empty element or document node) is
-   * <code>true</code>. For <code>=</code> one atomic value against a
-   * long sequence is answered from a hash index of the sequence kept in the run cache of the
-   * dynamic context (pass the same sequence object again to reuse it).
+   * <code>true</code>. For <code>=</code> against a long sequence (at least 64 items),
+   * one atomic value, or any number of strings, untyped values and untyped nodes against a sequence
+   * of strings and untyped values, is answered from a hash index of the long sequence kept in the
+   * run cache of the dynamic context: built when the same sequence object is compared a second
+   * time, and reused for it afterwards.
    *
    * @param eOp
    *        A general comparison operator.
@@ -562,7 +687,7 @@ public final class XPathOperators
                                   aCtx);
     if (eOp == EComparisonOp.GENERAL_EQ && !aCtx.getStaticContext ().isXPath10Compatibility ())
     {
-      final Boolean aFast = _getIndexedEquality (aLeft, aRight, aCtx);
+      final Boolean aFast = getIndexedEquality (aLeft, aRight, aCtx);
       if (aFast != null)
         return aFast.booleanValue ();
     }

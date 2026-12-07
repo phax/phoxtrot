@@ -136,7 +136,11 @@ Do:
   the `match` ends in exact names) and returns the nodes of a value without copying.
 - **Write code list checks as `some $c in $list satisfies $c = @code`** (or simply `@code = $list`): with one binding
   without `as`, a general comparison and an operand that does not reference the variable, phoxtrot evaluates it as
-  one comparison instead of a loop over the list.
+  one comparison instead of a loop over the list. A list of 64 or more items that is the same value each time (a
+  global variable, a variable outside the loop) gets a hash index on its second comparison in a run: with `=`, one
+  typed atomic value, or strings, untyped values and untyped nodes against a list of only `xs:string` and untyped
+  values, is then one lookup per value. A list built anew for each comparison (a path in the predicate) is compared
+  item by item; so is any other combination of types.
 - **Keep code lists and other constants in global variables or in variables with a literal `select`**: a variable
   bound to a literal is the same object on every binding, and invariant local variables are computed once per run.
 - **Keep repeated sub-expressions in a variable outside the loop**, or rely on the memo of loop-invariant calls and
@@ -146,7 +150,8 @@ Do:
   needed (no metacharacters, or the flag `q`): they are answered by a string search.
 - **Compare with string literals as strings**: `normalize-space(cbc:ID) = 'S'`, `@unitCode = ('C62', 'EA')` and
   `upper-case(.) != 'X'` compare the strings directly when the other side gives strings or untyped nodes; a number,
-  an `xs:anyURI` or a schema-typed node on the other side takes the generic comparison.
+  an `xs:anyURI` or a schema-typed node on the other side takes the generic comparison. With `=` and 64 or more
+  literals (a code list written inline) the literals are a hash set built at compile time.
 - **Compare a candidate with a value of the same type**: `[@name = $s]`, `[local-name() = 'ID']` and
   `[string(@a) = current()/@b]` with string or untyped values are compared as strings without the generic comparison
   machinery; `[@a]` and `[a]` look at the attributes or children directly.

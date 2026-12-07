@@ -393,6 +393,19 @@ public final class XPathEvaluatorPropertyTest
    * Operands compared with string literals (see {@link #LITERAL_STRINGS}): strings, untyped values,
    * nodes and values the string comparison must leave to the generic one.
    */
+  /**
+   * @return A literal list long enough for the hash set of the string comparison with literals,
+   *         with duplicates and the values of the documents.
+   */
+  @NonNull
+  private static String _getLongLiteralList ()
+  {
+    final StringBuilder aSB = new StringBuilder ("('a', '1', '', 'a'");
+    for (int i = 0; i < 70; ++i)
+      aSB.append (", 'x").append (i).append ('\'');
+    return aSB.append (')').toString ();
+  }
+
   private static final String [] LITERAL_OPERANDS = { "@x",
                                                       "normalize-space(@x)",
                                                       "upper-case(string(.))",
@@ -412,7 +425,13 @@ public final class XPathEvaluatorPropertyTest
                                                       "error()" };
 
   /** Literals of only xs:string items, compared with {@link #LITERAL_OPERANDS}. */
-  private static final String [] LITERAL_STRINGS = { "'a'", "'1'", "''", "' a '", "('a', 'b')", "('1', 'x', '')" };
+  private static final String [] LITERAL_STRINGS = { "'a'",
+                                                     "'1'",
+                                                     "''",
+                                                     "' a '",
+                                                     "('a', 'b')",
+                                                     "('1', 'x', '')",
+                                                     _getLongLiteralList () };
 
   private static final String [] [] LOOP_INVARIANT_PAIRS = { { "let $a := //* return for $x in //* return count($a[@x = $x/@y])",
                                                                "let $a := //* return for $x in //* return count((function ($q) { $q })($a)[@x = $x/@y])" },

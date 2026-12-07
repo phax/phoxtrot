@@ -400,8 +400,16 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   comparison and an E that does not reference `$v` (`ExprWalker.getFreeVariables`) is evaluated by
   `XPathEvaluator.QuantifiedNode` without the loop (not in XPath 1.0 compatibility mode): S first (empty: false, E not
   evaluated), E once, then one general comparison of S with E; for `E op $v` one comparison per item of S, so that the
-  pairs of atoms come in the order of the loop and the same pair decides or raises the error. Test:
+  pairs of atoms come in the order of the loop and the same pair decides or raises the error; `E = $v` first asks the
+  equality index (below), which answers only where no pair can raise an error. Test:
   `QuantifiedComparisonTest` (against the same test with `and true()`).
+- Equality index: a general `=` against a sequence of at least `XPathOperators.EQUALITY_INDEX_MIN_SIZE` (64) items
+  is answered from a hash set of it (`XPathOperators.getIndexedEquality`, run cache `EqualityIndexes`, by sequence
+  identity) for one typed atomic value (numbers, strings) or for strings, untyped values and untyped nodes against only
+  xs:string/xs:untypedAtomic items, with the codepoint collation and outside XPath 1.0 compatibility mode. A sequence
+  gets its index on its second comparison in a run (a bounded ring remembers those seen once), so a sequence built
+  per comparison is never indexed or kept; an atomisation error gives no index. It may only answer where no pair of
+  atoms can raise an error. Test: `EqualityIndexTest` (against the same comparison made once per run).
 - String comparisons with literals: `ComparisonNode` decides a general `=`/`!=` of which one operand is a literal or
   constant sequence of only xs:string items by comparing strings, when every item of the other operand is exactly
   xs:string, xs:untypedAtomic or an untyped node (its string value), under the codepoint default collation and not in

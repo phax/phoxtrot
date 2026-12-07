@@ -3279,6 +3279,9 @@ public final class XPathEvaluator
     // For a general = or != with one operand of only xs:string literals: their strings, and the
     // other operand; otherwise null
     private final String [] m_aLiteralStrings;
+    // For a general = with at least XPathOperators.EQUALITY_INDEX_MIN_SIZE literal strings: the
+    // strings as an unmodifiable set, otherwise null
+    private final Set <String> m_aLiteralStringSet;
     private final AbstractCompiledExpr m_aLiteralOther;
     private final boolean m_bLiteralLeft;
 
@@ -3328,6 +3331,10 @@ public final class XPathEvaluator
       final String [] aRightStrings = bGeneralEquality ? _getLiteralStrings (m_aRight) : null;
       final String [] aLeftStrings = bGeneralEquality && aRightStrings == null ? _getLiteralStrings (m_aLeft) : null;
       m_aLiteralStrings = aRightStrings != null ? aRightStrings : aLeftStrings;
+      m_aLiteralStringSet = m_eOp == EComparisonOp.GENERAL_EQ &&
+                            m_aLiteralStrings != null &&
+                            m_aLiteralStrings.length >= XPathOperators.EQUALITY_INDEX_MIN_SIZE ? Set.copyOf (Arrays.asList (m_aLiteralStrings))
+                                                                                               : null;
       m_aLiteralOther = aRightStrings != null ? m_aLeft : aLeftStrings != null ? m_aRight : null;
       m_bLiteralLeft = aLeftStrings != null;
     }
@@ -3361,10 +3368,18 @@ public final class XPathEvaluator
             return null;
       }
       final boolean bEqual = m_eOp == EComparisonOp.GENERAL_EQ;
+      final Set <String> aLiteralSet = m_aLiteralStringSet;
       for (int i = 0; i < nSize; ++i)
       {
         final IXdmItem aItem = aValue.get (i);
         final String sValue = aItem instanceof final XdmAtomic aAtomic ? aAtomic.getString () : ((IXdmNode) aItem).getStringValue ();
+        if (aLiteralSet != null)
+        {
+          // Optimisation: a long literal list (a code list written inline) is one hash lookup
+          if (aLiteralSet.contains (sValue))
+            return Boolean.TRUE;
+          continue;
+        }
         for (final String sLiteral : m_aLiteralStrings)
           if (sLiteral.equals (sValue) == bEqual)
             return Boolean.TRUE;
@@ -3460,8 +3475,12 @@ public final class XPathEvaluator
         if (m_aPositionBound != null)
           aNode.setAttribute ("evaluation", "position comparison");
         else
-          if (m_aLiteralStrings != null)
-            aNode.setAttribute ("evaluation", "string comparison with literals (strings, untyped values; codepoint collation)");
+          if (m_aLiteralStringSet != null)
+            aNode.setAttribute ("evaluation",
+                                "string comparison with literals by hash set (strings, untyped values; codepoint collation)");
+          else
+            if (m_aLiteralStrings != null)
+              aNode.setAttribute ("evaluation", "string comparison with literals (strings, untyped values; codepoint collation)");
       aEC.add (m_aLeft, aNode, null);
       aEC.add (m_aRight, aNode, null);
     }
@@ -4062,6 +4081,15 @@ public final class XPathEvaluator
       final XdmSequence aOperand = m_aComparedOperand.evaluate (aCtx);
       if (m_bVariableLeft)
         return XPathOperators.generalCompare (m_eComparisonOp, aSeq, aOperand, aCtx);
+      if (m_eComparisonOp == EComparisonOp.GENERAL_EQ)
+      {
+        // Optimisation: E = $v over a long S (a code list) from the equality index of S, one lookup
+        // per atom of E; the index answers only where no pair can raise an error, so the order of
+        // the pairs does not matter
+        final Boolean aFast = XPathOperators.getIndexedEquality (aOperand, aSeq, aCtx);
+        if (aFast != null)
+          return aFast.booleanValue ();
+      }
       for (final IXdmItem aItem : aSeq)
       {
         aCtx.checkInterrupt ();

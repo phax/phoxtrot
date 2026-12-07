@@ -351,6 +351,11 @@ v0.6.1 - work in progress
   looking at the start of the document, a UTF-8 byte order mark skipped, the XML declaration's encoding ignored
 * Strings are read through `StringReader` instead of `NonBlockingStringReader`, which copies the string first
   (stylesheet text of `XsltCompiler.compile`, `fn:transform`, packages, schema texts)
+* General `=` against a long sequence (64 or more items, suggestion S71): the hash index of the sequence now also
+  answers untyped nodes and values and several strings (`@currencyID = $ISO4217`, and the code list form
+  `some $c in $ISO4217 satisfies @currencyID = $c`), not only one typed atomic value; it is built on the second
+  comparison of the same sequence in a run, so a sequence compared only once is no longer indexed and kept for the rest
+  of the run. With 64 or more string literals (`@code = ('AED', 'AFN', ...)`) the literals are a hash set
 
 v0.6.0 - 2026-12-05
 * New: explain how an expression or a stylesheet was compiled. `CompiledXPath.explain ()` and
