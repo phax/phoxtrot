@@ -22,6 +22,7 @@ import static org.junit.Assert.fail;
 
 import org.junit.Test;
 
+import com.helger.phoxtrot.xdm.XdmConstants;
 import com.helger.phoxtrot.xdm.XdmQName;
 import com.helger.phoxtrot.xpath.context.StaticContext;
 
@@ -60,12 +61,17 @@ public final class CliHelperTest
     final XdmQName aName = CliHelper.parseName ("p:local", aSC);
     assertEquals ("urn:p", aName.namespaceUri ());
     assertEquals ("local", aName.localName ());
+
+    // The prefix xml is always declared
+    assertEquals (new XdmQName (XdmConstants.NS_XML, "lang"), CliHelper.parseName ("xml:lang", null));
+    // The JAXP form keeps the URI as it is
+    assertEquals (new XdmQName (" urn:x ", "local"), CliHelper.parseName ("{ urn:x }local", null));
   }
 
   @Test
   public void testParseNameErrors ()
   {
-    for (final String sName : new String [] { "", "1abc", "{urn:x", "Q{urn:x}1", "a:b:c", "p:local" })
+    for (final String sName : new String [] { "", "1abc", "{urn:x", "Q{urn:x", "Q{urn:x}1", "Q{a{b}c", "a:b:c", "p:local" })
       try
       {
         CliHelper.parseName (sName, null);
@@ -75,5 +81,38 @@ public final class CliHelperTest
       {
         // expected
       }
+  }
+
+  @Test
+  public void testParseNameErrorMessages ()
+  {
+    final StaticContext aSC = new StaticContext ();
+    try
+    {
+      CliHelper.parseName ("p:local", aSC);
+      fail ();
+    }
+    catch (final IllegalArgumentException ex)
+    {
+      assertEquals ("The prefix of the name 'p:local' is not declared (use --ns p=URI)", ex.getMessage ());
+    }
+    try
+    {
+      CliHelper.parseName ("Q{urn:x", aSC);
+      fail ();
+    }
+    catch (final IllegalArgumentException ex)
+    {
+      assertEquals ("The name 'Q{urn:x' has no closing brace", ex.getMessage ());
+    }
+    try
+    {
+      CliHelper.parseName ("a:b:c", aSC);
+      fail ();
+    }
+    catch (final IllegalArgumentException ex)
+    {
+      assertEquals ("The name 'a:b:c' is no QName", ex.getMessage ());
+    }
   }
 }

@@ -92,14 +92,15 @@ final class CliHelper
   }
 
   /**
-   * Parse a name given on the command line: <code>local</code>, <code>prefix:local</code> (with a
-   * namespace of the static context), <code>Q{uri}local</code> or <code>{uri}local</code>.
+   * Parse a name given on the command line: <code>local</code> (no namespace), <code>prefix:local</code>
+   * (with a namespace of the static context), <code>Q{uri}local</code> or <code>{uri}local</code>. All
+   * forms except the last are resolved by {@link StaticContext#resolveQName(String)}.
    *
    * @param sName
    *        The name. May not be <code>null</code>.
    * @param aStaticCtx
    *        The static context with the namespaces of prefixed names, <code>null</code> to allow
-   *        no prefix.
+   *        only the prefix <code>xml</code>.
    * @return The expanded name. Never <code>null</code>.
    * @throws IllegalArgumentException
    *         if the name has none of these forms or its prefix is not declared
@@ -107,32 +108,31 @@ final class CliHelper
   @NonNull
   static XdmQName parseName (@NonNull final String sName, @Nullable final StaticContext aStaticCtx)
   {
-    final String s = sName.startsWith ("Q{") ? sName.substring (1) : sName;
-    if (s.startsWith ("{"))
+    if (sName.startsWith ("{"))
     {
-      final int nEnd = s.indexOf ('}');
+      // The JAXP form {uri}local, which XPath does not know: the URI is taken as it is
+      final int nEnd = sName.indexOf ('}');
       if (nEnd < 0)
         throw new IllegalArgumentException ("The name '" + sName + "' has no closing brace");
-      final String sLocal = s.substring (nEnd + 1);
+      final String sLocal = sName.substring (nEnd + 1);
       if (!XmlNames.isNCName (sLocal))
         throw new IllegalArgumentException ("The local part of the name '" + sName + "' is no NCName");
-      return new XdmQName (s.substring (1, nEnd), sLocal);
+      return new XdmQName (sName.substring (1, nEnd), sLocal);
     }
-    final int nColon = sName.indexOf (':');
-    if (nColon < 0)
+    final StaticContext aCtx = aStaticCtx != null ? aStaticCtx : new StaticContext ().removeAllNamespacesExceptXml ();
+    try
     {
-      if (!XmlNames.isNCName (sName))
-        throw new IllegalArgumentException ("The name '" + sName + "' is no NCName");
-      return new XdmQName (sName);
+      return aCtx.resolveQName (sName);
     }
-    final String sPrefix = sName.substring (0, nColon);
-    final String sLocal = sName.substring (nColon + 1);
-    if (!XmlNames.isNCName (sPrefix) || !XmlNames.isNCName (sLocal))
-      throw new IllegalArgumentException ("The name '" + sName + "' is no QName");
-    final String sUri = aStaticCtx == null ? null : aStaticCtx.getNamespaceUri (sPrefix);
-    if (sUri == null)
-      throw new IllegalArgumentException ("The prefix of the name '" + sName + "' is not declared (use --ns " + sPrefix + "=URI)");
-    return new XdmQName (sUri, sLocal, sPrefix);
+    catch (final XPathException ex)
+    {
+      if ("XPST0081".equals (ex.getCode ()))
+      {
+        final String sPrefix = sName.substring (0, sName.indexOf (':'));
+        throw new IllegalArgumentException ("The prefix of the name '" + sName + "' is not declared (use --ns " + sPrefix + "=URI)", ex);
+      }
+      throw new IllegalArgumentException (ex.getDescription (), ex);
+    }
   }
 
   /**

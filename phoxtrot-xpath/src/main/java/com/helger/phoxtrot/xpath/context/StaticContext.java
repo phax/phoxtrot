@@ -28,12 +28,14 @@ import org.jspecify.annotations.Nullable;
 import com.helger.annotation.concurrent.Immutable;
 import com.helger.annotation.concurrent.NotThreadSafe;
 import com.helger.base.enforce.ValueEnforcer;
+import com.helger.base.string.XmlWhitespace;
 import com.helger.collection.commons.CommonsHashMap;
 import com.helger.collection.commons.CommonsHashSet;
 import com.helger.collection.commons.ICommonsMap;
 import com.helger.collection.commons.ICommonsSet;
 import com.helger.phoxtrot.xdm.XdmConstants;
 import com.helger.phoxtrot.xdm.XdmQName;
+import com.helger.phoxtrot.xdm.XmlNames;
 import com.helger.phoxtrot.xdm.schema.IXdmSchemaSet;
 import com.helger.phoxtrot.xpath.IXPathLanguageWarningListener;
 import com.helger.phoxtrot.xpath.XPathException;
@@ -187,6 +189,63 @@ public final class StaticContext
   public String getNamespaceUri (@NonNull final String sPrefix)
   {
     return m_aNamespaces.get (sPrefix);
+  }
+
+  /**
+   * Resolve a name given as a string against the namespaces of this static context, as a variable name written in an
+   * expression is resolved. Three forms are accepted, without leading or trailing whitespace:
+   * <ul>
+   * <li><code>local</code>: an NCName. It is in no namespace: like a variable name, an unprefixed name takes neither
+   * the default element namespace ({@link #getDefaultElementNamespace()}) nor the default function namespace.</li>
+   * <li><code>prefix:local</code>: two NCNames. The prefix is looked up with {@link #getNamespaceUri(String)} (the
+   * predeclared prefixes such as <code>xml</code> included) and kept in the result.</li>
+   * <li><code>Q{uri}local</code>: an EQName. The URI is taken as the lexer reads a braced URI literal (whitespace
+   * collapsed, no <code>{</code> inside, empty for no namespace); the local part is an NCName.</li>
+   * </ul>
+   * The lexical form is checked before the prefix is looked up.
+   *
+   * @param sLexical
+   *        The name. May not be <code>null</code>.
+   * @return The expanded name. Never <code>null</code>.
+   * @throws XPathException
+   *         FOCA0002 if the string has none of these forms (as <code>fn:QName</code> for an invalid lexical QName),
+   *         XPST0081 if the prefix is not bound or bound to the empty string (as the parser for a prefix in an
+   *         expression).
+   */
+  @NonNull
+  public XdmQName resolveQName (@NonNull final String sLexical)
+  {
+    ValueEnforcer.notNull (sLexical, "Lexical");
+    if (sLexical.startsWith ("Q{"))
+    {
+      final int nEnd = sLexical.indexOf ('}');
+      if (nEnd < 0)
+        throw XPathException.of ("FOCA0002", "The name '" + sLexical + "' has no closing brace");
+      final String sUri = sLexical.substring (2, nEnd);
+      if (sUri.indexOf ('{') >= 0)
+        throw XPathException.of ("FOCA0002", "The URI of the name '" + sLexical + "' contains '{'");
+      final String sLocal = sLexical.substring (nEnd + 1);
+      if (!XmlNames.isNCName (sLocal))
+        throw XPathException.of ("FOCA0002", "The local part of the name '" + sLexical + "' is no NCName");
+      return new XdmQName (XmlWhitespace.collapseXmlWhitespace (sUri), sLocal);
+    }
+    final int nColon = sLexical.indexOf (':');
+    if (nColon < 0)
+    {
+      if (!XmlNames.isNCName (sLexical))
+        throw XPathException.of ("FOCA0002", "The name '" + sLexical + "' is no NCName");
+      // No namespace, as for a variable name: the default element namespace does not apply
+      return new XdmQName (sLexical);
+    }
+    final String sPrefix = sLexical.substring (0, nColon);
+    final String sLocal = sLexical.substring (nColon + 1);
+    if (!XmlNames.isNCName (sPrefix) || !XmlNames.isNCName (sLocal))
+      throw XPathException.of ("FOCA0002", "The name '" + sLexical + "' is no QName");
+    final String sUri = m_aNamespaces.get (sPrefix);
+    if (sUri == null || sUri.isEmpty ())
+      throw XPathException.of ("XPST0081",
+                               "The prefix '" + sPrefix + "' of the name '" + sLexical + "' is not bound to a namespace");
+    return new XdmQName (sUri, sLocal, sPrefix);
   }
 
   /**
