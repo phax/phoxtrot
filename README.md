@@ -7,9 +7,6 @@
 > If this project saved you some time or made your day a little easier, a star would mean a lot — it helps others find it too.
 <!-- ph-badge-end -->
 
-> **Experimental.** This project is at an early stage. APIs, module layout and behaviour may change without notice,
-> also between releases. Do not use it in production yet.
-
 A pure Java implementation of XPath 3.1 and XSLT 3.0, intended as an Apache 2.0 licensed alternative to Saxon.
 XML parsing is left to the JDK; everything on top of it, including an XML Schema 1.0 validator, is implemented here.
 
