@@ -70,6 +70,7 @@ import com.helger.phoxtrot.xslt.IXsltTraceListener;
 import com.helger.phoxtrot.xslt.XsltException;
 import com.helger.phoxtrot.xslt.XsltMessage;
 import com.helger.phoxtrot.xslt.XsltTraceTemplate;
+import com.helger.phoxtrot.xslt.XsltTraceVariable;
 import com.helger.phoxtrot.xslt.XsltTransformRequest;
 import com.helger.phoxtrot.xslt.XsltTransformResult;
 import com.helger.phoxtrot.xslt.model.AttributeSet;
@@ -153,6 +154,8 @@ public final class Engine
   private final IXsltTraceListener m_aTraceListener;
   // The trace listener if it wants instructions, null otherwise
   private final IXsltTraceListener m_aInstructionTraceListener;
+  // The trace listener if it wants pattern matches, expressions and global variables, null otherwise
+  private final IXsltTraceListener m_aExpressionTraceListener;
 
   /**
    * Set up the run-wide state of one transformation. The execution budget is the shared one of the
@@ -166,7 +169,7 @@ public final class Engine
    * from it: the root context, whose state always holds {@link #CURRENT_OUTPUT_URI} (the base
    * output URI of the request, or the empty string) so that its absence marks temporary output
    * state, and the pattern context with an empty state. The trace listener of the request is asked
-   * once whether it traces instructions.
+   * once whether it traces instructions and once whether it traces expressions.
    *
    * @param aSheet
    *        The compiled stylesheet.
@@ -185,6 +188,8 @@ public final class Engine
     m_aTraceListener = aRequest.getTraceListener ();
     m_aInstructionTraceListener = m_aTraceListener != null && m_aTraceListener.isTraceInstructions () ? m_aTraceListener
                                                                                                       : null;
+    m_aExpressionTraceListener = m_aTraceListener != null && m_aTraceListener.isTraceExpressions () ? m_aTraceListener
+                                                                                                    : null;
     final StaticContext aSC = new StaticContext ();
     aSC.setFunctionLibrary (aSheet.getFunctionLibrary ());
     final XslModule aPrincipal = aSheet.getPrincipalModule ();
@@ -303,6 +308,31 @@ public final class Engine
   public IXsltTraceListener getInstructionTraceListener ()
   {
     return m_aInstructionTraceListener;
+  }
+
+  /**
+   * Get the trace listener for pattern matches, expressions and global variables.
+   *
+   * @return The trace listener of the request if it traces expressions
+   *         ({@link IXsltTraceListener#isTraceExpressions()} was <code>true</code> when this engine
+   *         was created), <code>null</code> otherwise.
+   */
+  @Nullable
+  public IXsltTraceListener getExpressionTraceListener ()
+  {
+    return m_aExpressionTraceListener;
+  }
+
+  /**
+   * Get the step count the trace listener measures with: the executed instructions of the
+   * execution budget (shared with the transformations started by <code>fn:transform</code>) plus
+   * the XPath steps of this run. Only the difference of two values is meaningful.
+   *
+   * @return The current step count.
+   */
+  public long getTraceStepCount ()
+  {
+    return m_aBudget.getSteps () + m_aRootDyn.getStepCount ();
   }
 
   /**
@@ -463,7 +493,7 @@ public final class Engine
    * @return The value.
    */
   @NonNull
-  private XdmSequence _computeGlobal (@NonNull final VariableDef aDef)
+  private XdmSequence _evaluateGlobal (@NonNull final VariableDef aDef)
   {
     final XdmQName aName = aDef.getName ();
     final String sVisibility = aDef.getElement ().getAttr ("visibility");
@@ -499,6 +529,39 @@ public final class Engine
     if (aValue == null)
       aValue = aDef.evaluate (aCtx);
     return aValue;
+  }
+
+  /**
+   * Evaluate one global variable or parameter with {@link #_evaluateGlobal(VariableDef)}. With an
+   * expression trace listener the evaluation is enclosed in its global variable enter and leave
+   * calls; the leave call also happens when the evaluation ends with an error.
+   *
+   * @param aDef
+   *        The global variable or parameter.
+   * @return The value.
+   */
+  @NonNull
+  private XdmSequence _computeGlobal (@NonNull final VariableDef aDef)
+  {
+    final IXsltTraceListener aTrace = m_aExpressionTraceListener;
+    if (aTrace == null)
+      return _evaluateGlobal (aDef);
+    final XslElement aEl = aDef.getElement ();
+    final XsltTraceVariable aInfo = new XsltTraceVariable (aDef.getName (),
+                                                           aDef.getKind () == VariableDef.EKind.GLOBAL_PARAM,
+                                                           aEl.getModule ().getUri (),
+                                                           aEl.getLine (),
+                                                           aEl.getColumn ());
+    aTrace.onGlobalVariableEnter (aInfo);
+    final long nStart = getTraceStepCount ();
+    try
+    {
+      return _evaluateGlobal (aDef);
+    }
+    finally
+    {
+      aTrace.onGlobalVariableLeave (aInfo, getTraceStepCount () - nStart);
+    }
   }
 
   /**
@@ -660,6 +723,62 @@ public final class Engine
   }
 
   /**
+   * Describe a template for the trace listener.
+   *
+   * @param aTemplate
+   *        The template.
+   * @param aRule
+   *        The rule it was invoked as, <code>null</code> for a named template.
+   * @param aMode
+   *        The mode of the rule, <code>null</code> for a named template.
+   * @return The description: match pattern alternative, mode and priority of the rule
+   *         (<code>null</code>, <code>null</code> and NaN for a named template), the template name
+   *         and the location of its element.
+   */
+  @NonNull
+  private static XsltTraceTemplate _createTraceTemplate (@NonNull final Template aTemplate,
+                                                         @Nullable final TemplateRule aRule,
+                                                         @Nullable final Mode aMode)
+  {
+    final XslElement aEl = aTemplate.getElement ();
+    return new XsltTraceTemplate (aRule != null ? aRule.getPattern ().pattern ().getSource () : null,
+                                  aMode != null ? aMode.getName () : null,
+                                  aTemplate.getName (),
+                                  aRule != null ? aRule.getPriority () : Double.NaN,
+                                  aEl.getModule ().getUri (),
+                                  aEl.getLine (),
+                                  aEl.getColumn ());
+  }
+
+  /**
+   * Match the pattern of a template rule against an item. With an expression trace listener the
+   * match is enclosed in its pattern match enter and leave calls; the leave call also happens when
+   * the match ends with an error (then as not matched).
+   */
+  private boolean _isPatternMatch (@NonNull final TemplateRule aRule,
+                                   @NonNull final Mode aMode,
+                                   @NonNull final IXdmItem aItem,
+                                   @NonNull final XsltContext aCtx)
+  {
+    final IXsltTraceListener aTrace = m_aExpressionTraceListener;
+    if (aTrace == null)
+      return aRule.getPattern ().matches (aItem, aCtx);
+    final XsltTraceTemplate aInfo = _createTraceTemplate (aRule.getTemplate (), aRule, aMode);
+    aTrace.onPatternMatchEnter (aInfo, aItem);
+    final long nStart = getTraceStepCount ();
+    boolean bMatched = false;
+    try
+    {
+      bMatched = aRule.getPattern ().matches (aItem, aCtx);
+      return bMatched;
+    }
+    finally
+    {
+      aTrace.onPatternMatchLeave (aInfo, aItem, bMatched, getTraceStepCount () - nStart);
+    }
+  }
+
+  /**
    * Test one rule of a mode for {@link #_findRule}: its import precedence must lie in the range and
    * its pattern must match the item. With <code>bCheckMultiple</code> the following rules of the
    * same precedence and priority are tested as well (on-multiple-match="fail" or
@@ -683,7 +802,7 @@ public final class Engine
     final int nPrec = aRule.getPrecedence ();
     if (nPrec < nMinPrecedence || nPrec > nMaxPrecedence)
       return false;
-    if (!aRule.getPattern ().matches (aItem, aCtx))
+    if (!_isPatternMatch (aRule, aMode, aItem, aCtx))
       return false;
     if (bCheckMultiple)
     {
@@ -693,7 +812,7 @@ public final class Engine
         final TemplateRule aOther = aRules.get (j);
         if (aOther.getPrecedence () != nPrec || aOther.getPriority () != aRule.getPriority ())
           break;
-        if (aOther.getTemplate () != aRule.getTemplate () && aOther.getPattern ().matches (aItem, aCtx))
+        if (aOther.getTemplate () != aRule.getTemplate () && _isPatternMatch (aOther, aMode, aItem, aCtx))
         {
           if (aMode.isFailOnMultipleMatch ())
             throw XsltException.at (aRule.getTemplate ().getElement (),
@@ -1007,33 +1126,6 @@ public final class Engine
     }
   }
 
-  /**
-   * Describe a template for the trace listener.
-   *
-   * @param aTemplate
-   *        The template.
-   * @param aRule
-   *        The rule it was invoked as, <code>null</code> for a named template.
-   * @param aMode
-   *        The mode of the rule, <code>null</code> for a named template.
-   * @return The description: match pattern alternative, mode and priority of the rule
-   *         (<code>null</code>, <code>null</code> and NaN for a named template), the template name
-   *         and the location of its element.
-   */
-  @NonNull
-  private static XsltTraceTemplate _createTraceTemplate (@NonNull final Template aTemplate,
-                                                         @Nullable final TemplateRule aRule,
-                                                         @Nullable final Mode aMode)
-  {
-    final XslElement aEl = aTemplate.getElement ();
-    return new XsltTraceTemplate (aRule != null ? aRule.getPattern ().pattern ().getSource () : null,
-                                  aMode != null ? aMode.getName () : null,
-                                  aTemplate.getName (),
-                                  aRule != null ? aRule.getPriority () : Double.NaN,
-                                  aEl.getModule ().getUri (),
-                                  aEl.getLine (),
-                                  aEl.getColumn ());
-  }
 
   /**
    * Invoke a template rule for an item (apply-templates, next-match, apply-imports). With a trace

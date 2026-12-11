@@ -1250,7 +1250,7 @@ public final class NumberInstruction extends AbstractInstruction
                                                        "'");
       }
     final String sFormat = aEl.getAttr ("format");
-    final Avt aFormat = aCtx.compileAvt (aEl, sFormat == null ? "1" : sFormat);
+    final Avt aFormat = aCtx.compileAvt (aEl, "format", sFormat == null ? "1" : sFormat);
     final Avt aGroupSep = aCtx.compileOptionalAvt (aEl, "grouping-separator");
     final Avt aGroupSize = aCtx.compileOptionalAvt (aEl, "grouping-size");
     if (aGroupSize != null && aGroupSize.isConstant () && _parseGroupingSize (aGroupSize.getConstantValue ()) < 0)
@@ -1259,7 +1259,7 @@ public final class NumberInstruction extends AbstractInstruction
                               "The grouping-size value '" + aGroupSize.getConstantValue () + "' of xsl:number is not an integer");
     final Avt aOrdinal = aCtx.compileOptionalAvt (aEl, "ordinal");
     final String sStartAt = aEl.getAttr ("start-at");
-    final Avt aStartAt = aCtx.compileAvt (aEl, sStartAt == null ? "1" : sStartAt);
+    final Avt aStartAt = aCtx.compileAvt (aEl, "start-at", sStartAt == null ? "1" : sStartAt);
     final ICommonsList <BigInteger> aConstStartAt = aStartAt.isConstant () ? _parseStartAt (aStartAt.getConstantValue ()) : null;
     if (aStartAt.isConstant () && aConstStartAt == null)
       throw XsltException.at (aEl,

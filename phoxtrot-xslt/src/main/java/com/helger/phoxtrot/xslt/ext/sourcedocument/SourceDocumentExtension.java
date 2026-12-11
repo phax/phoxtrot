@@ -141,7 +141,7 @@ public final class SourceDocumentExtension implements IXsltExtension
   @NonNull
   private static IInstruction _compileSourceDocument (@NonNull final CompileContext aCtx, @NonNull final XslElement aEl)
   {
-    final Avt aHref = aCtx.compileAvt (aEl, aEl.getAttr ("href"));
+    final Avt aHref = aCtx.compileAvt (aEl, "href", aEl.getAttr ("href"));
     final String sStreamable = aEl.getAttr ("streamable");
     if (sStreamable != null && !XsltNames.isXsltBooleanLexical (sStreamable))
       throw XsltException.at (aEl, "XTSE0020", "streamable='" + sStreamable + "' is not an XSLT boolean");

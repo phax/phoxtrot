@@ -269,7 +269,7 @@ public final class NodeInstructions
   @NonNull
   private static IInstruction _compileElement (@NonNull final CompileContext aCtx, @NonNull final XslElement aEl)
   {
-    final Avt aName = aCtx.compileAvt (aEl, aEl.getAttr ("name"));
+    final Avt aName = aCtx.compileAvt (aEl, "name", aEl.getAttr ("name"));
     final Avt aNamespace = aCtx.compileOptionalAvt (aEl, "namespace");
     final ICommonsList <XdmQName> aSets = CoreInstructions.getUseAttributeSets (aCtx, aEl, false);
     final SequenceConstructor aBody = aCtx.compileContent (aEl);
@@ -300,7 +300,7 @@ public final class NodeInstructions
   @NonNull
   private static IInstruction _compileAttribute (@NonNull final CompileContext aCtx, @NonNull final XslElement aEl)
   {
-    final Avt aName = aCtx.compileAvt (aEl, aEl.getAttr ("name"));
+    final Avt aName = aCtx.compileAvt (aEl, "name", aEl.getAttr ("name"));
     final Avt aNamespace = aCtx.compileOptionalAvt (aEl, "namespace");
     final XPathExpr aSelect = aCtx.compileOptionalExpression (aEl, "select");
     final SequenceConstructor aBody = aSelect == null ? aCtx.compileContent (aEl) : null;
@@ -348,7 +348,7 @@ public final class NodeInstructions
   @NonNull
   private static IInstruction _compileProcessingInstruction (@NonNull final CompileContext aCtx, @NonNull final XslElement aEl)
   {
-    final Avt aName = aCtx.compileAvt (aEl, aEl.getAttr ("name"));
+    final Avt aName = aCtx.compileAvt (aEl, "name", aEl.getAttr ("name"));
     final XPathExpr aSelect = aCtx.compileOptionalExpression (aEl, "select");
     final SequenceConstructor aBody = aSelect == null ? aCtx.compileContent (aEl) : null;
     return new CompiledInstruction (aEl, (aRtCtx, aRtOut) -> {
@@ -378,7 +378,7 @@ public final class NodeInstructions
   @NonNull
   private static IInstruction _compileNamespace (@NonNull final CompileContext aCtx, @NonNull final XslElement aEl)
   {
-    final Avt aName = aCtx.compileAvt (aEl, aEl.getAttr ("name"));
+    final Avt aName = aCtx.compileAvt (aEl, "name", aEl.getAttr ("name"));
     final XPathExpr aSelect = aCtx.compileOptionalExpression (aEl, "select");
     final SequenceConstructor aBody = aSelect == null ? aCtx.compileContent (aEl) : null;
     return new CompiledInstruction (aEl, (aRtCtx, aRtOut) -> {

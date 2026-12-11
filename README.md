@@ -195,7 +195,8 @@ aTransformer.transform (new DOMSource (aDoc), new DOMResult ());
   attribute `PhoxtrotTransformerFactory.ATTR_MESSAGE_LISTENER`).
 * Tracing: an `IXsltTraceListener` (`PhoxtrotTransformer.setTraceListener`, factory attribute
   `PhoxtrotTransformerFactory.ATTR_TRACE_LISTENER`) follows the template rules, named templates, stylesheet functions
-  and optionally instructions of each transformation; the same listener as `XsltTransformRequest.setTraceListener`.
+  and optionally instructions and expressions (pattern matches, XPath expressions, global variables) of each
+  transformation; the same listener as `XsltTransformRequest.setTraceListener`.
 * Current date-time: `PhoxtrotTransformer.setCurrentDateTime` fixes the value of `fn:current-dateTime()` (its offset
   also being the implicit timezone) for the transformations of a transformer, e.g. for reproducible output.
 * Threads: compilations and transformations run on the thread the factory attribute
@@ -362,6 +363,21 @@ v0.6.1 - work in progress
   `some $c in $ISO4217 satisfies @currencyID = $c`), not only one typed atomic value; it is built on the second
   comparison of the same sequence in a run, so a sequence compared only once is no longer indexed and kept for the rest
   of the run. With 64 or more string literals (`@code = ('AED', 'AFN', ...)`) the literals are a hash set
+* Expression tracing (suggestion S73): an `IXsltTraceListener` whose new `isTraceExpressions ()` returns `true` gets
+  every match attempt of a template rule pattern (`onPatternMatchEnter`/`onPatternMatchLeave`, with the result), every
+  evaluation of an XPath expression of the stylesheet (`onExpressionEnter`/`onExpressionLeave`, with
+  `XsltTraceExpression`: element, attribute, source text and location) and of every global variable and parameter
+  (`onGlobalVariableEnter`/`onGlobalVariableLeave`, `XsltTraceVariable`). The leave calls carry the steps counted in
+  between (instructions plus XPath steps), a cost measure that does not depend on the machine. A run without it is
+  unchanged
+* New `StaticContext.resolveQName (String)` (suggestion S74): resolves `local` (no namespace), `prefix:local` and
+  `Q{uri}local` against the namespaces of a static context (FOCA0002 for an invalid lexical form, XPST0081 for an
+  unbound prefix); the command line client uses it for the names on its command line, so `xml:` names are accepted
+  there now, a prefix bound to the empty namespace is refused, and the URI of a `Q{uri}local` name is whitespace
+  collapsed as in XPath
+* New `IXdmNode.forEachDescendantOrSelf (boolean, Consumer)` (suggestion S75): an iterative, read-only walk over a node
+  and its descendants in document order, the attributes of each element optionally directly after it, that neither
+  needs nor changes the document order numbering
 
 v0.6.0 - 2026-12-05
 * New: explain how an expression or a stylesheet was compiled. `CompiledXPath.explain ()` and

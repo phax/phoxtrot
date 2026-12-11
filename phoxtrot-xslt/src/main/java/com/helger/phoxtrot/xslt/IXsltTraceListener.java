@@ -74,10 +74,22 @@ import com.helger.phoxtrot.xdm.IXdmItem;
  * ({@link com.helger.phoxtrot.xdm.XdmDocumentNode#isStreamed()}): only the
  * current record and its ancestors are available, and its subtree may be
  * dropped after the leave call.</li>
+ * <li>Expressions are only reported when {@link #isTraceExpressions()}
+ * returns <code>true</code> at the start of the run: every match attempt of a
+ * template rule pattern, every evaluation of an XPath expression of the
+ * stylesheet (attributes, attribute and text value templates) and the
+ * evaluation of every global variable and parameter. These calls nest like
+ * the others: an expression evaluated while a pattern is matched or a global
+ * variable is evaluated is reported inside its enter and leave calls, and a
+ * global variable is reported inside the expression that first reads it. The
+ * leave calls carry the steps counted in between (see
+ * {@link #onExpressionLeave(XsltTraceExpression, long)}), so a listener gets
+ * the exclusive cost of a call by subtracting the steps of the calls nested in
+ * it.</li>
  * </ul>
- * Not reported as templates or functions: pattern matching, XPath
- * evaluation, the bodies of keys, accumulators and attribute sets (their
- * instructions are reported with instruction tracing).
+ * Not reported as templates or functions: the bodies of keys, accumulators
+ * and attribute sets (their instructions are reported with instruction
+ * tracing, their expressions with expression tracing).
  *
  * @author Philip Helger
  */
@@ -202,5 +214,142 @@ public interface IXsltTraceListener
    *        The instruction. Never <code>null</code>.
    */
   default void onInstructionLeave (@NonNull final XsltTraceInstruction aInstruction)
+  {}
+
+  /**
+   * Asked once at the start of each run.
+   *
+   * @return <code>true</code> to receive the pattern match, expression and
+   *         global variable calls
+   *         ({@link #onPatternMatchEnter(XsltTraceTemplate, IXdmItem)},
+   *         {@link #onExpressionEnter(XsltTraceExpression)},
+   *         {@link #onGlobalVariableEnter(XsltTraceVariable)} and their leave
+   *         calls), <code>false</code> (the default) to receive none of them.
+   *         Expression tracing calls the listener for every evaluated
+   *         expression and can slow a transformation down considerably.
+   * @since 0.6.1
+   */
+  default boolean isTraceExpressions ()
+  {
+    return false;
+  }
+
+  /**
+   * Called before the pattern of a template rule is matched against an item,
+   * if {@link #isTraceExpressions()} returned <code>true</code>. Only the
+   * rules that are really tested are reported: the rules are tested in the
+   * order of their import precedence and priority until one matches, and
+   * rules that the rule index of a mode excludes for the item (by node kind or
+   * name) are not tested at all. With <code>on-multiple-match="fail"</code> or
+   * <code>warning-on-multiple-match="yes"</code> the following rules of the
+   * same precedence and priority are tested and reported as well.
+   *
+   * @param aTemplate
+   *        The template rule, as for
+   *        {@link #onTemplateRuleEnter(XsltTraceTemplate, IXdmItem)}. Never
+   *        <code>null</code>.
+   * @param aItem
+   *        The item the pattern is matched against. Never <code>null</code>.
+   * @since 0.6.1
+   */
+  default void onPatternMatchEnter (@NonNull final XsltTraceTemplate aTemplate, @NonNull final IXdmItem aItem)
+  {}
+
+  /**
+   * Called after the pattern of a template rule was matched against an item,
+   * also when the match ended with an error. Paired with the preceding
+   * {@link #onPatternMatchEnter(XsltTraceTemplate, IXdmItem)} with the same
+   * template and item.
+   *
+   * @param aTemplate
+   *        The template rule. Never <code>null</code>.
+   * @param aItem
+   *        The item the pattern was matched against. Never <code>null</code>.
+   * @param bMatched
+   *        <code>true</code> if the pattern matched the item,
+   *        <code>false</code> if it did not or the match ended with an error.
+   * @param nSteps
+   *        The steps counted between the enter and this call, see
+   *        {@link #onExpressionLeave(XsltTraceExpression, long)}.
+   * @since 0.6.1
+   */
+  default void onPatternMatchLeave (@NonNull final XsltTraceTemplate aTemplate,
+                                    @NonNull final IXdmItem aItem,
+                                    final boolean bMatched,
+                                    final long nSteps)
+  {}
+
+  /**
+   * Called before an XPath expression of the stylesheet is evaluated, if
+   * {@link #isTraceExpressions()} returned <code>true</code>. Reported are the
+   * evaluations of the expressions in attributes of instructions and
+   * declarations (also a default expression of an absent attribute), and of
+   * the expression parts of attribute and text value templates. Not reported:
+   * the predicates of patterns (they are part of the pattern match), static
+   * expressions (<code>use-when</code>, static variables and shadow
+   * attributes, evaluated at compile time), the expression of
+   * <code>xsl:evaluate</code> (its <code>xpath</code> attribute is reported),
+   * and the predicates of a path that a streamed run tests on each record. A
+   * local variable or parameter whose value is evaluated lazily is reported
+   * where its value is first needed, inside the expression or instruction
+   * that reads it.
+   *
+   * @param aExpression
+   *        The expression. Never <code>null</code>.
+   * @since 0.6.1
+   */
+  default void onExpressionEnter (@NonNull final XsltTraceExpression aExpression)
+  {}
+
+  /**
+   * Called after an XPath expression of the stylesheet was evaluated, also
+   * when the evaluation ended with an error. Paired with the preceding
+   * {@link #onExpressionEnter(XsltTraceExpression)} with the same argument.
+   *
+   * @param aExpression
+   *        The expression. Never <code>null</code>.
+   * @param nSteps
+   *        The steps counted between the enter and this call, including
+   *        those of every call nested in between: the executed instructions
+   *        (the step count of the execution budget, which a transformation
+   *        started by <code>fn:transform</code> shares) plus the XPath steps
+   *        of this run (counted by the XPath evaluator in its loops and
+   *        function calls; those of a transformation started by
+   *        <code>fn:transform</code> are not included). Unlike a time, the
+   *        steps do not depend on the machine, on the load or on the cost of
+   *        the listener itself.
+   * @since 0.6.1
+   */
+  default void onExpressionLeave (@NonNull final XsltTraceExpression aExpression, final long nSteps)
+  {}
+
+  /**
+   * Called before a global variable or parameter is evaluated, if
+   * {@link #isTraceExpressions()} returned <code>true</code>. A global
+   * variable is evaluated once per run, when it is first read (or at the start
+   * of the run for the global parameters, which are all checked), so this is
+   * nested inside the expression or instruction that first reads it. Static
+   * variables and parameters are evaluated at compile time and not reported.
+   *
+   * @param aVariable
+   *        The variable or parameter. Never <code>null</code>.
+   * @since 0.6.1
+   */
+  default void onGlobalVariableEnter (@NonNull final XsltTraceVariable aVariable)
+  {}
+
+  /**
+   * Called after a global variable or parameter was evaluated, also when the
+   * evaluation ended with an error. Paired with the preceding
+   * {@link #onGlobalVariableEnter(XsltTraceVariable)} with the same argument.
+   *
+   * @param aVariable
+   *        The variable or parameter. Never <code>null</code>.
+   * @param nSteps
+   *        The steps counted between the enter and this call, see
+   *        {@link #onExpressionLeave(XsltTraceExpression, long)}.
+   * @since 0.6.1
+   */
+  default void onGlobalVariableLeave (@NonNull final XsltTraceVariable aVariable, final long nSteps)
   {}
 }

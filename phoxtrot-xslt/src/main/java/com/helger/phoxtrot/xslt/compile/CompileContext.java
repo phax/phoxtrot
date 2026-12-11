@@ -348,6 +348,9 @@ public final class CompileContext
    *
    * @param aEl
    *        The element (namespaces, base URI, ...).
+   * @param aAttrName
+   *        The name of the attribute the expression belongs to (for the trace
+   *        listener), <code>null</code> for a text value template.
    * @param sExpr
    *        The expression text.
    * @param bTextValueTemplate
@@ -360,6 +363,7 @@ public final class CompileContext
    */
   @NonNull
   private XPathExpr _compileExpression (@NonNull final XslElement aEl,
+                                        @Nullable final XdmQName aAttrName,
                                         @NonNull final String sExpr,
                                         final boolean bTextValueTemplate)
   {
@@ -372,7 +376,7 @@ public final class CompileContext
       final StreamabilityIndex aIndex = m_aCompiler.getStreamabilityIndex ();
       if (aIndex != null)
         aIndex.addExpression (aEl, sExpr, aExpr);
-      final XPathExpr ret = new XPathExpr (sExpr, aExpr, aSC, aEl);
+      final XPathExpr ret = new XPathExpr (sExpr, aExpr, aSC, aEl, aAttrName);
       m_aCompiler.noteCompiledExpression (ret);
       return ret;
     }
@@ -390,6 +394,10 @@ public final class CompileContext
    *
    * @param aEl
    *        The element (namespaces, base URI, ...).
+   * @param sAttr
+   *        The name (no namespace) of the attribute the expression belongs to,
+   *        also when it is the default of an absent attribute (for the trace
+   *        listener).
    * @param sExpr
    *        The expression text.
    * @return The compiled expression.
@@ -398,9 +406,11 @@ public final class CompileContext
    *         located at the element
    */
   @NonNull
-  public XPathExpr compileExpression (@NonNull final XslElement aEl, @NonNull final String sExpr)
+  public XPathExpr compileExpression (@NonNull final XslElement aEl,
+                                      @NonNull final String sAttr,
+                                      @NonNull final String sExpr)
   {
-    return _compileExpression (aEl, sExpr, false);
+    return _compileExpression (aEl, new XdmQName (sAttr), sExpr, false);
   }
 
   /**
@@ -420,7 +430,7 @@ public final class CompileContext
     final String s = aEl.getAttr (sAttr);
     if (s == null)
       throw XsltException.at (aEl, "XTSE0010", "xsl:" + aEl.getLocalName () + " requires the attribute " + sAttr);
-    return compileExpression (aEl, s);
+    return compileExpression (aEl, sAttr, s);
   }
 
   /**
@@ -437,17 +447,20 @@ public final class CompileContext
   public XPathExpr compileOptionalExpression (@NonNull final XslElement aEl, @NonNull final String sAttr)
   {
     final String s = aEl.getAttr (sAttr);
-    return s == null ? null : compileExpression (aEl, s);
+    return s == null ? null : compileExpression (aEl, sAttr, s);
   }
 
   /**
    * Split the template text into fixed text and expression parts with
    * {@link AvtParser#split(String)} and compile each expression part with
-   * {@link #compileExpression(XslElement, String)}; fixed text parts are kept
-   * as strings.
+   * {@link #compileExpression(XslElement, String, String)}; fixed text parts
+   * are kept as strings.
    *
    * @param aEl
    *        The element for the static context and error location.
+   * @param aAttrName
+   *        The name of the attribute of an attribute value template,
+   *        <code>null</code> for a text value template.
    * @param sText
    *        The template text.
    * @param bTvt
@@ -459,7 +472,10 @@ public final class CompileContext
    *         in one of its expressions, located at the element
    */
   @NonNull
-  private Avt _compileAvt (@NonNull final XslElement aEl, @NonNull final String sText, final boolean bTvt)
+  private Avt _compileAvt (@NonNull final XslElement aEl,
+                           @Nullable final XdmQName aAttrName,
+                           @NonNull final String sText,
+                           final boolean bTvt)
   {
     final ICommonsList <Object> aParts;
     try
@@ -473,25 +489,46 @@ public final class CompileContext
     final ICommonsList <Object> aCompiled = new CommonsArrayList <> ();
     for (final Object aPart : aParts)
       if (aPart instanceof final AvtParser.ExprPart aExpr)
-        aCompiled.add (_compileExpression (aEl, aExpr.text (), bTvt));
+        aCompiled.add (_compileExpression (aEl, aAttrName, aExpr.text (), bTvt));
       else
         aCompiled.add (aPart);
     return new Avt (aCompiled, bTvt);
   }
 
   /**
-   * Compile an attribute value template (or text value template).
+   * Compile an attribute value template.
    *
    * @param aEl
    *        The element for the static context.
+   * @param aAttrName
+   *        The name of the attribute (for the trace listener), also when the
+   *        template is the default of an absent attribute.
    * @param sText
    *        The template text.
    * @return The compiled template.
    */
   @NonNull
-  public Avt compileAvt (@NonNull final XslElement aEl, @NonNull final String sText)
+  public Avt compileAvt (@NonNull final XslElement aEl, @NonNull final XdmQName aAttrName, @NonNull final String sText)
   {
-    return _compileAvt (aEl, sText, false);
+    return _compileAvt (aEl, aAttrName, sText, false);
+  }
+
+  /**
+   * Compile an attribute value template of an attribute without namespace.
+   *
+   * @param aEl
+   *        The element for the static context.
+   * @param sAttr
+   *        The name (no namespace) of the attribute (for the trace listener),
+   *        also when the template is the default of an absent attribute.
+   * @param sText
+   *        The template text.
+   * @return The compiled template.
+   */
+  @NonNull
+  public Avt compileAvt (@NonNull final XslElement aEl, @NonNull final String sAttr, @NonNull final String sText)
+  {
+    return compileAvt (aEl, new XdmQName (sAttr), sText);
   }
 
   /**
@@ -506,7 +543,7 @@ public final class CompileContext
   @NonNull
   public Avt compileTextValueTemplate (@NonNull final XslElement aEl, @NonNull final String sText)
   {
-    return _compileAvt (aEl, sText, true);
+    return _compileAvt (aEl, null, sText, true);
   }
 
   /**
@@ -523,7 +560,7 @@ public final class CompileContext
   public Avt compileOptionalAvt (@NonNull final XslElement aEl, @NonNull final String sAttr)
   {
     final String s = aEl.getAttr (sAttr);
-    return s == null ? null : compileAvt (aEl, s);
+    return s == null ? null : compileAvt (aEl, sAttr, s);
   }
 
   /**

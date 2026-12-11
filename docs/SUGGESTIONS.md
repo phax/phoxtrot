@@ -2939,3 +2939,116 @@ is the only place that still knows the syntax (`=>`, the arity of a call before 
 
 Workload: a version 2.0 stylesheet with one construct each; no warning for the same stylesheet with `version="3.0"`,
 and no effect when the option is off.
+
+## Suggestions from schotspot (2026-12-11)
+
+Source: `../schotspot` (Schematron hotspot finder: end-to-end benchmark of the ISO skeleton and SchXslt2 on Saxon and
+phoxtrot, and a per-expression profile per dispatch style). Its profiler (`ExpressionProfiler`) cannot measure the
+real Schematron XSLT, so it compiles the rule contexts, lets and tests itself (`XsltPatternParser`, `XPathCompiler`,
+global lets in a generated stylesheet) and emulates the dispatch of each style by hand. That emulation is the source
+of most of its complexity and of all its documented limitations.
+
+### S73 - Expression-level tracing: pattern matching, XPath evaluation and global variables
+
+Status: done (2026-12-11), version 0.6.1-SNAPSHOT, with enter/leave pairs and a step delta in the leave calls.
+`IXsltTraceListener.isTraceExpressions ()` (asked once per run) switches on `onPatternMatchEnter`/
+`onPatternMatchLeave (template, item, bMatched, nSteps)` for every match attempt of a template rule pattern that the
+engine really makes (the rule index leaves out rules that cannot match by node kind or name; an error while matching
+counts as no match, as XSLT 3.0 section 5.5.4 says), `onExpressionEnter`/`onExpressionLeave (XsltTraceExpression,
+nSteps)` for every evaluation of a stylesheet expression (`XsltTraceExpression`: element name, attribute name - also
+for a default such as `child::node()`, `null` for a text value template -, source text, module, line, column; the
+attribute name is passed at compile time) and `onGlobalVariableEnter`/`onGlobalVariableLeave (XsltTraceVariable,
+nSteps)`. The steps are inclusive (executed instructions of the execution budget plus the XPath steps of the run), so
+a listener gets the exclusive cost by subtracting the nested calls; a global variable is nested in the expression that
+first reads it, a lazy local variable in the place that reads it. The XPath step count is coarse (it is counted in
+function calls and loops, `count(//*)` is one step). Not reported: pattern predicates (part of the match), static
+expressions, the expression built by `xsl:evaluate` (its `xpath` attribute is) and the predicates a streamed run tests
+per record. Test: `XsltExpressionTraceTest`. Without the option the run pays one field read and null check per
+expression evaluation (not measured with the benchmarks).
+
+`IXsltTraceListener` reports templates, functions and (on request) instructions, but by its own Javadoc not pattern
+matching and not XPath evaluation. Instruction tracing gets part of the way for Schematron (an assert becomes an
+`xsl:choose`/`xsl:if` in the generated XSLT), but:
+- the cost of matching rule contexts is invisible; on SchXslt2, where every rule of every pattern is matched per node,
+  this is often the hotspot;
+- a local variable evaluated lazily "may do its work after its leave call", so `sch:let` costs land elsewhere;
+- a global variable (global and pattern lets) is evaluated lazily on first use and its cost is booked on whatever
+  instruction first reads it.
+
+Because of this schotspot emulates the dispatch: per pattern, first matching rule fires (ISO); one traversal, all
+rules of all patterns per node, first match per pattern fires, later matches suppressed but evaluated, group rules
+always fire (SchXslt2, derived from its `transpile.xsl`). It then needs a fidelity check (failed assert and successful
+report IDs per document against a real pipeline) to show that the emulation behaves like the real thing, and it cannot
+handle phases, pattern `@documents`, `@visit-each`, rule lets with element content, or the exact order between
+`sch:pattern` and `sch:group`.
+
+Proposal: opt-in callbacks on `IXsltTraceListener`, asked once per run like `isTraceInstructions ()` (e.g.
+`isTraceExpressions ()`), so that a run without them pays nothing:
+- `onPatternMatch (XsltTraceTemplate, IXdmItem, boolean bMatched)` for every match attempt of a template rule
+  pattern, or enter/leave around it, so that the listener can measure time and steps;
+- `onExpressionEnter` / `onExpressionLeave` for the XPath expressions of instructions, with the owning element (name,
+  module, line, column), the attribute name (`test`, `select`, `match`, ...) and the source text of the expression;
+- `onGlobalVariableEnter` / `onGlobalVariableLeave` (name, module, line, column) around the evaluation of a global
+  variable or parameter.
+
+The step count of the run (`DynamicContext.getStepCount ()`) at enter and leave would be useful as well, or a step
+delta in the leave call: the listener has no `DynamicContext`, and steps are the deterministic cost measure (time is
+distorted by the callbacks themselves).
+
+The callbacks run synchronously on the worker thread, so a listener can also read the thread allocation counter
+there.
+
+Effect on schotspot: the profile would run the real compiled Schematron (ISO or SchXslt2 XSLT, generated by
+ph-schematron) on phoxtrot. Fidelity would hold by construction, and the emulation, `ProfilingStylesheetBuilder` and
+the limitations above would go away. ph-schematron already installs a phoxtrot trace listener on its transformer
+(`PhoxtrotXsltProcessor.installTemplateTelemetry`), so the wiring exists. Mapping back to the Schematron is done in
+schotspot: the skeleton and SchXslt2 copy the `context` and `test` texts verbatim into the generated XSLT; whether
+text and position are enough to map them back must still be checked against real Schematrons (EN 16931, Peppol BIS,
+XRechnung).
+
+Workload: a stylesheet with several template rules in one mode, a global variable used by two templates and an
+`xsl:if` per template; check that every match attempt is reported once (matched or not), that the global variable is
+reported once with its cost outside the first user, and that results and timings without the option are unchanged.
+
+### S74 - Public lexical QName resolution against a static context
+
+Status: done (2026-12-11), version 0.6.1-SNAPSHOT. `StaticContext.resolveQName (String)` accepts `local` (no
+namespace, like a variable name: neither default namespace applies), `prefix:local` (also the predeclared prefixes such
+as `xml`) and `Q{uri}local` (URI read as the lexer does: whitespace collapsed, no `{`); FOCA0002 for an invalid
+lexical form (as `fn:QName`), XPST0081 for an unbound prefix or one bound to the empty string. `CliHelper.parseName`
+keeps its JAXP form `{uri}local` and delegates the rest (same messages; `xml:` names are now accepted without a static
+context). `JaxpValueConverter.parseName` is unchanged: it has no static context and its Clark form takes the URI
+literally. Tests: `StaticContextResolveQNameTest`, `CliHelperTest`.
+
+schotspot resolves `sch:let/@name` against the namespaces of `sch:ns` with its own helper (`QNameHelper`: split at the
+colon, `StaticContext.getNamespaceUri`). phoxtrot already has this logic twice, but not publicly:
+`CliHelper.parseName (String, StaticContext)` (package-private in `phoxtrot-cli`; `local`, `prefix:local`,
+`Q{uri}local`, `{uri}local`, with NCName checks) and `JaxpValueConverter.parseName (String)` (no prefixes).
+
+Proposal: a public method in `phoxtrot-xpath`, e.g. `StaticContext.resolveQName (String sLexical)` or a static helper
+next to `XdmQName`, that accepts `local`, `prefix:local` and `Q{uri}local`, checks the NCName parts and raises an error
+for an undeclared prefix. `CliHelper` and `JaxpValueConverter` could use it as well.
+
+Workload: none (API only); unit tests for the forms and the errors.
+
+### S75 - Walk over the descendant-or-self nodes of a tree
+
+Status: done (2026-12-11), version 0.6.1-SNAPSHOT. `IXdmNode.forEachDescendantOrSelf (boolean bIncludeAttributes,
+Consumer <? super IXdmNode>)` (implemented once in `AbstractXdmNode`): pre-order document order, the attributes of a
+node directly after it, no namespace nodes; an explicit stack of (parent, next index), no object per node; numbering and
+name indexes are neither needed nor changed. The existing internal walks were left as they are (they visit elements
+only and are faster as direct loops). Tests: `XdmDescendantOrSelfWalkTest` (including 100,000 levels),
+`XdmDescendantOrSelfWalkPropertyTest` (against a reference walk and against `getOrder ()`/`getEndOrder ()` after
+numbering).
+
+schotspot collects all nodes that a rule context is matched against (document node, elements and, if needed,
+attributes, in document order) with its own iterative stack over `getChildAtIndex`/`getAttributeAtIndex`. Similar
+walks exist inside phoxtrot (`AbstractXdmDomNode` collects descendant elements iteratively, `assignDocumentOrder`
+takes an element visitor but renumbers the tree).
+
+Proposal: a public, iterative, read-only walk on `IXdmNode`, e.g.
+`forEachDescendantOrSelf (boolean bIncludeAttributes, Consumer <? super IXdmNode>)` or an `Iterable`, in document order
+and without changing the numbering.
+
+Workload: none (API only); a property test against the `descendant-or-self::node()` axis (plus attributes) on
+`XdmDocumentGenerator` trees.

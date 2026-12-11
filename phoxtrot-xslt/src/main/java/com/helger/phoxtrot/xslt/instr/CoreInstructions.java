@@ -388,7 +388,7 @@ public final class CoreInstructions
                                      : new XdmQName (aAlias.resultUri (),
                                                      aAttrName.localName (),
                                                      aAlias.resultUri ().isEmpty () ? "" : aAlias.resultPrefix ()));
-      aAttrValues.add (aCtx.compileAvt (aEl, aEntry.getValue ()));
+      aAttrValues.add (aCtx.compileAvt (aEl, aAttrName, aEntry.getValue ()));
     }
     final ICommonsList <XdmQName> aSets = getUseAttributeSets (aCtx, aEl, true);
     final SequenceConstructor aBody = aCtx.compileSequenceConstructor (aEl, aEl.getChildren ());
@@ -565,7 +565,7 @@ public final class CoreInstructions
     {
       if (bContent)
         throw XsltException.at (aEl, "XTSE0620", "xsl:" + aEl.getLocalName () + " has both a select attribute and content");
-      aSelect = aCtx.compileExpression (aEl, sSelect);
+      aSelect = aCtx.compileExpression (aEl, "select", sSelect);
     }
     else
       if (bContent)

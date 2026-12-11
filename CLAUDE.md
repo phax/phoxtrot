@@ -158,8 +158,13 @@ for the architecture). Roadmap: `docs/PLAN.md`.
 - Tracing: `XsltTransformRequest.setTraceListener` (`IXsltTraceListener`, also JAXP `ATTR_TRACE_LISTENER`) is called
   only from `Engine._invokeRule`/`callTemplate` (template rules, named templates), `UserFunction._invoke` (function
   bodies), `XsltTransformer._runTraced` (start/end) and, if `isTraceInstructions ()` at engine creation, from
-  `SequenceConstructor`/`ConditionalContent` (instructions). Every leave is in a `finally`. The hot paths test one field
-  (`Engine.m_aTraceListener`, `getInstructionTraceListener ()`) that is null by default; keep it that way. Nested
+  `SequenceConstructor`/`ConditionalContent` (instructions) and, if `isTraceExpressions ()` at engine creation, from
+  `Engine._isPatternMatch` (template rule match attempts), `XPathExpr.evaluate`/`evaluateBoolean` (every stylesheet
+  expression; `XPathExpr` knows its attribute name from `CompileContext.compileExpression (el, attr, expr)`/
+  `compileAvt (el, attr, text)`, `null` for a text value template) and `Engine._computeGlobal` (global variables).
+  Their leave calls carry the steps in between (`Engine.getTraceStepCount`: execution budget plus XPath steps of the
+  run). Every leave is in a `finally`. The hot paths test one field (`Engine.m_aTraceListener`,
+  `getInstructionTraceListener ()`, `getExpressionTraceListener ()`) that is null by default; keep it that way. Nested
   `fn:transform` passes the listener on.
 - JAXP adapter (`phoxtrot-xslt`, package `com.helger.phoxtrot.xslt.jaxp`): `PhoxtrotTransformerFactory`,
   `PhoxtrotTemplates` (wraps an `XsltExecutable`, thread-safe), `PhoxtrotTransformer`. Never register it in

@@ -134,7 +134,7 @@ public final class SortKeyDef
     if (aBody != null && aBody.isEmpty ())
     {
       // Neither select nor content: the sort key is the item itself
-      aSelect = aCtx.compileExpression (aEl, ".");
+      aSelect = aCtx.compileExpression (aEl, "select", ".");
       aBody = null;
     }
     // XTSE0020 for an invalid lang written without curly brackets (XTDE0030

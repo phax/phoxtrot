@@ -1709,7 +1709,7 @@ public final class StylesheetCompiler
     {
       if (bContent)
         throw XsltException.at (aEl, "XTSE1205", "xsl:key has both a use attribute and content");
-      aUse = aCtx.compileExpression (aEl, aEl.getAttr ("use"));
+      aUse = aCtx.compileExpression (aEl, "use", aEl.getAttr ("use"));
     }
     else
     {

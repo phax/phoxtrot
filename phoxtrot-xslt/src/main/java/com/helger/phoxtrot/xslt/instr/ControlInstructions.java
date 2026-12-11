@@ -287,8 +287,8 @@ public final class ControlInstructions
   @NonNull
   private static IInstruction _compileApplyTemplates (@NonNull final CompileContext aCtx, @NonNull final XslElement aEl)
   {
-    final XPathExpr aSelect = aEl.hasAttr ("select") ? aCtx.compileExpression (aEl, aEl.getAttr ("select"))
-                                                    : aCtx.compileExpression (aEl, "child::node()");
+    final XPathExpr aSelect = aEl.hasAttr ("select") ? aCtx.compileExpression (aEl, "select", aEl.getAttr ("select"))
+                                                    : aCtx.compileExpression (aEl, "select", "child::node()");
     final Mode aMode = _resolveApplyMode (aCtx, aEl);
     final ICommonsList <SortKeyDef> aSorts = aCtx.compileSortKeys (aEl);
     final ICommonsList <VariableDef> aParams = aCtx.compileWithParams (aEl);
@@ -414,7 +414,7 @@ public final class ControlInstructions
   private static IInstruction _compileAnalyzeString (@NonNull final CompileContext aCtx, @NonNull final XslElement aEl)
   {
     final XPathExpr aSelect = aCtx.compileRequiredExpression (aEl, "select");
-    final Avt aRegex = aCtx.compileAvt (aEl, aEl.getAttr ("regex"));
+    final Avt aRegex = aCtx.compileAvt (aEl, "regex", aEl.getAttr ("regex"));
     final Avt aFlags = aCtx.compileOptionalAvt (aEl, "flags");
     SequenceConstructor aMatching = null;
     SequenceConstructor aNonMatching = null;
