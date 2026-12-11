@@ -328,7 +328,7 @@ basis of this project. See [NOTICE](NOTICE).
 
 # News and noteworthy
 
-v0.6.1 - work in progress
+v0.6.1 - 2026-12-11
 * Faster template rule matching (suggestion S69): the direct pattern matcher no longer tests the last step twice,
   decides node kinds by type checks, and evaluates predicates that cannot be a number by their effective boolean value
   (early exit) with one focus context per step
