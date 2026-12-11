@@ -17,6 +17,7 @@
 package com.helger.phoxtrot.xdm;
 
 import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
@@ -715,6 +716,69 @@ public abstract sealed class AbstractXdmNode implements IXdmNode permits Abstrac
   {
     final AbstractXdmNode aRoot = getRoot ();
     return aRoot.isDocument () ? aRoot : null;
+  }
+
+  /**
+   * Hand a node and, if requested, its attributes to the consumer of
+   * {@link #forEachDescendantOrSelf(boolean, Consumer)}.
+   */
+  private static void _visitWithAttributes (@NonNull final AbstractXdmNode aNode,
+                                            final boolean bIncludeAttributes,
+                                            @NonNull final Consumer <? super IXdmNode> aConsumer)
+  {
+    aConsumer.accept (aNode);
+    if (bIncludeAttributes)
+      for (int i = 0; i < aNode.getAttributeCount (); ++i)
+        aConsumer.accept (aNode.getAttributeAtIndex (i));
+  }
+
+  /**
+   * The walk of {@link IXdmNode#forEachDescendantOrSelf(boolean, Consumer)}: pre-order with an
+   * explicit stack of (parent, index of the next child) pairs in two arrays, so the depth of the
+   * tree never threatens the Java stack and no object is created per node. Only parents with
+   * children are pushed. Neither the numbering nor the name indexes are read or written.
+   */
+  public final void forEachDescendantOrSelf (final boolean bIncludeAttributes,
+                                             @NonNull final Consumer <? super IXdmNode> aConsumer)
+  {
+    ValueEnforcer.notNull (aConsumer, "Consumer");
+    _visitWithAttributes (this, bIncludeAttributes, aConsumer);
+    // Shortcut: a node without children (attribute, text, leaf element) needs no stack
+    if (!(this instanceof final AbstractXdmParentNode aSelf) || aSelf.getChildCount () == 0)
+      return;
+
+    AbstractXdmParentNode [] aParents = new AbstractXdmParentNode [16];
+    int [] aNextIndex = new int [16];
+    aParents[0] = aSelf;
+    int nDepth = 1;
+    while (nDepth > 0)
+    {
+      final int nTop = nDepth - 1;
+      final AbstractXdmParentNode aParent = aParents[nTop];
+      final int nIndex = aNextIndex[nTop];
+      if (nIndex >= aParent.getChildCount ())
+      {
+        // All children of this parent were visited
+        aParents[nTop] = null;
+        nDepth = nTop;
+        continue;
+      }
+      aNextIndex[nTop] = nIndex + 1;
+      final AbstractXdmNode aChild = aParent.getChildAtIndex (nIndex);
+      _visitWithAttributes (aChild, bIncludeAttributes, aConsumer);
+      if (aChild instanceof final AbstractXdmParentNode aChildParent && aChildParent.getChildCount () > 0)
+      {
+        if (nDepth == aParents.length)
+        {
+          final int nNewLength = nDepth * 2;
+          aParents = Arrays.copyOf (aParents, nNewLength);
+          aNextIndex = Arrays.copyOf (aNextIndex, nNewLength);
+        }
+        aParents[nDepth] = aChildParent;
+        aNextIndex[nDepth] = 0;
+        nDepth++;
+      }
+    }
   }
 
   /**

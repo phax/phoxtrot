@@ -669,6 +669,31 @@ public sealed interface IXdmNode extends IXdmItem permits AbstractXdmNode
   ICommonsList <IXdmNode> getAllAttributes ();
 
   /**
+   * Hand this node and all its descendants to a consumer, in document order: a node, then (if
+   * requested) its attributes in their order, then its children in order, each with its own
+   * attributes and descendants before the next sibling. This is the <code>descendant-or-self</code>
+   * axis of this node, with the attributes of each element directly after it. Namespace nodes are
+   * never visited. For an attribute, text, comment or processing instruction node only the node
+   * itself is visited.<br>
+   * The walk is iterative, so the depth of the tree does not matter, and read-only: it neither
+   * needs nor changes the document order numbering (see {@link #assignDocumentOrder()}) and
+   * builds no index, so it works the same on numbered, unnumbered and parentless trees. For a
+   * {@link XdmDocumentNode#isStreamed() streamed} document only the nodes present at the time of
+   * the call are visited (those not yet read or already dropped are not).<br>
+   * The consumer must not change the structure of the tree (children, attributes) during the walk;
+   * if it does, which nodes are visited is undefined, and the walk may fail. An exception thrown by
+   * the consumer ends the walk and is passed on to the caller.
+   *
+   * @param bIncludeAttributes
+   *        <code>true</code> to visit the attributes of each element directly after the element,
+   *        <code>false</code> to visit no attributes (except this node itself, if it is one).
+   * @param aConsumer
+   *        Called once per visited node. May not be <code>null</code>.
+   * @since 0.6.1
+   */
+  void forEachDescendantOrSelf (boolean bIncludeAttributes, @NonNull Consumer <? super IXdmNode> aConsumer);
+
+  /**
    * Find an attribute by expanded name.
    *
    * @param sNamespaceUri
