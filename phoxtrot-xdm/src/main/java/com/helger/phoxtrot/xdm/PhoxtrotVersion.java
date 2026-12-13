@@ -16,15 +16,8 @@
  */
 package com.helger.phoxtrot.xdm;
 
-import java.io.InputStream;
-
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
 import com.helger.annotation.concurrent.Immutable;
-import com.helger.base.classloader.ClassLoaderHelper;
-import com.helger.base.rt.NonBlockingProperties;
-import com.helger.base.rt.PropertiesHelper;
+import com.helger.base.version.BuildVersionInfo;
 
 /**
  * The version number and build timestamp of phoxtrot, read once from the properties file that
@@ -40,35 +33,12 @@ public final class PhoxtrotVersion
   /** Build timestamp - from properties file */
   public static final String BUILD_TIMESTAMP;
 
-  private static final Logger LOGGER = LoggerFactory.getLogger (PhoxtrotVersion.class);
-
   static
   {
-    String sProjectVersion = null;
-    String sProjectTimestamp = null;
-    final InputStream aIS = ClassLoaderHelper.getResourceAsStream (PhoxtrotVersion.class.getClassLoader (),
-                                                                   "phoxtrot-version.properties");
-    if (aIS != null)
-    {
-      final NonBlockingProperties aProps = PropertiesHelper.loadProperties (aIS);
-      if (aProps != null)
-      {
-        sProjectVersion = aProps.get ("version");
-        sProjectTimestamp = aProps.get ("timestamp");
-      }
-    }
-    if (sProjectVersion == null)
-    {
-      sProjectVersion = "undefined";
-      LOGGER.error ("Failed to load phoxtrot version number. If that happens during development, please rebuild the project.");
-    }
-    BUILD_VERSION = sProjectVersion;
-    if (sProjectTimestamp == null)
-    {
-      sProjectTimestamp = "undefined";
-      LOGGER.error ("Failed to load phoxtrot timestamp. If that happens during development, please rebuild the project.");
-    }
-    BUILD_TIMESTAMP = sProjectTimestamp;
+    final BuildVersionInfo aInfo = BuildVersionInfo.readFromClassPath (PhoxtrotVersion.class,
+                                                                       "phoxtrot-version.properties");
+    BUILD_VERSION = aInfo.getVersion ();
+    BUILD_TIMESTAMP = aInfo.getTimestamp ();
   }
 
   private PhoxtrotVersion ()

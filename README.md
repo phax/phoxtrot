@@ -328,6 +328,10 @@ basis of this project. See [NOTICE](NOTICE).
 
 # News and noteworthy
 
+v0.6.2 - work in progress
+* Requires at least ph-commons 12.9.2
+* `PhoxtrotVersion` now reads the version via `BuildVersionInfo` from ph-commons 12.9.2
+
 v0.6.1 - 2026-12-11
 * Faster template rule matching (suggestion S69): the direct pattern matcher no longer tests the last step twice,
   decides node kinds by type checks, and evaluates predicates that cannot be a number by their effective boolean value
