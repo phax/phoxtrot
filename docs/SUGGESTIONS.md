@@ -3057,6 +3057,34 @@ Workload: none (API only); a property test against the `descendant-or-self::node
 
 ### S76 - Disjunctions of `self::` name tests and parent chains: dispatch by name, no sequences
 
+Status: done (2026-12-15): steps 1 to 3 in one change (`948708a`), step 4 measured. Benchmark cases
+`schematron`/`scope-rules` (v0), `scope-paths` (v2) and `scope-names` (v3) added (`88aacf3`; 68 paths under 30
+names, every `note` reported). A JFR profile of `scope-paths` before the change confirmed the cause: `BinaryNode.evaluate`,
+`getEbv` and `Atomizer.getEffectiveBooleanValue` 29 % of the samples, and the `self::`/`parent::` steps through
+`_collectAxisCandidates` (`ListBuilder`, `Builder`, the node test lambda) 77 % of the allocation. Implemented:
+`LogicalNode` (n-ary `and`/`or`, flattened iteratively, `tryEarlyEbv`), `FunctionCallNode.tryEarlyEbv` for
+`not`/`boolean`/`exists`/`empty`, the dispatch of an `or` by the names of the context node and its parent (from
+`MIN_DISPATCH_OPERANDS` = 4 operands with a `self::N`/`parent::N` name test, also as the first operand of an `and`),
+and `self::`/`parent::` steps tested on their one node in `_selectsFromNode` (one focus for the predicates). The trie
+over the parent names of step 3 was not built: the parent chains of one name are an `or` of `parent::N[...]` operands,
+which the same dispatch covers from four chains on, and fewer chains cost one parent lookup each.
+
+`compare.sh 88aacf3 948708a -f 2 -prof gc` (schematron and xpath groups) in both orders, ms per run and allocation:
+
+| Case | 200 lines | 1,000 lines | Allocation |
+| ---- | --------: | ----------: | ---------: |
+| `scope-paths` | 2.75 to 0.45, 2.85 to 0.43 | 16.5 to 2.24, 21.2 to 1.95 | 0.09 |
+| `scope-names` | 1.74 to 0.39, 1.68 to 0.41 | 8.57 to 3.02, 15.1 to 1.71 | 0.16 |
+| `scope-rules` | 0.31 to 0.37, 0.36 to 0.36 | 1.60 to 1.95, 2.27 to 1.84 | 1.00 |
+
+The other schematron and xpath cases allocate the same (`parent` within its spread) and their times moved by up to
+20 % in both directions between the orders (noise of this machine). Step 4: after the change both predicate forms
+allocate the same (941 KB at 200 lines against 652 KB for `scope-rules`) and run 0.39 to 0.45 ms against 0.31 to
+0.36 ms for `scope-rules`, so they are within about 25 % of v0 but not yet as fast; a profile of `scope-paths` shows
+the evaluation of the dispatched operands under the `not (...)` call (17 % of the samples) and the rule matching
+(`DirectPath.match`, `_matchesUnionPaths`) as the largest parts, no single overhead. Gates on `948708a`: QT3 0 fails,
+XSLT30 the 7 known fails by name, xsd native 5 / 4 (`-Dxslt30.writeTo=true` not run: no output path changed).
+
 Found by the Schematron optimiser schopti (`../schopti`) on the shape of real scope checks (whitelists). A scope
 check has one pattern with an empty rule per allowed absolute path and a last rule `//*` with
 `assert test="false()"`, so every element that no earlier rule matched is reported. The same check can be written
