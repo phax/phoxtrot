@@ -16,8 +16,10 @@
  */
 package com.helger.phoxtrot.xpath.bench;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
@@ -26,6 +28,7 @@ import org.jspecify.annotations.Nullable;
 
 import com.helger.annotation.concurrent.Immutable;
 import com.helger.annotation.concurrent.NotThreadSafe;
+import com.helger.base.string.StringImplode;
 import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.ICommonsList;
 import com.helger.phoxtrot.xdm.IXdmNode;
@@ -56,6 +59,14 @@ import com.helger.phoxtrot.xslt.XsltTransformRequest;
  * step (<code>/invoice/lines/line/tax[@rate = 'R1']</code>, ...), which the node passes structurally
  * and fails by the predicate, before the rule that matches, as the PINT rules have them (suggestion
  * S69)</li>
+ * <li><code>scope-rules</code>, <code>scope-paths</code>, <code>scope-names</code>: a scope check
+ * (whitelist) of 68 allowed element paths under 30 names, most of them for elements the document
+ * does not contain, in which <code>note</code> is not allowed (suggestion S76):
+ * <code>scope-rules</code> as one rule with an empty assertion per allowed path and a last rule
+ * <code>//*</code>; <code>scope-paths</code> as one rule
+ * <code>*[not((self::C and parent::B[parent::A[not(parent::*)]]) or ...)]</code> with one operand
+ * per path in path order; <code>scope-names</code> as <code>scope-paths</code> with the operands
+ * grouped by the element name (<code>self::C and (parent::B[...] or parent::X[...])</code>)</li>
  * </ul>
  * Measured: one transformation including the serialisation of the text result; not measured:
  * generating and parsing the document and compiling the stylesheet.
@@ -77,8 +88,18 @@ public final class SchematronWorkload implements IWorkload
   /** The number of additional codes of each code list. */
   private static final int EXTRA_CODES = 150;
 
+  /** The number of element names of the scope check that the document does not contain. */
+  private static final int SCOPE_ABSENT_NAMES = 16;
+
   /** The IDs of all cases in their order. */
-  private static final List <String> CASES = List.of ("skeleton", "codelist", "parent", "descendant", "samepath");
+  private static final List <String> CASES = List.of ("skeleton",
+                                                      "codelist",
+                                                      "parent",
+                                                      "descendant",
+                                                      "samepath",
+                                                      "scope-rules",
+                                                      "scope-paths",
+                                                      "scope-names");
 
   /**
    * One rule: its pattern, its assertion, the report of a failed assertion and the lines whose node
@@ -120,6 +141,74 @@ public final class SchematronWorkload implements IWorkload
     for (int i = 0; i < SAME_PATH_RULES; ++i)
       ret.add (new Rule (sFormat.replace ("#", Integer.toString (i)), "false()"));
     return ret;
+  }
+
+  /**
+   * @return The allowed element paths of the scope check, each as its element names from the
+   *         document element down, in the order of a document: every element that the document
+   *         contains except <code>note</code>, the names of the document below other parents, and
+   *         names the document does not contain below the document element, the supplier and the
+   *         lines.
+   */
+  @NonNull
+  private static List <List <String>> _getScopePaths ()
+  {
+    final ICommonsList <List <String>> ret = new CommonsArrayList <> ();
+    ret.add (List.of ("invoice"));
+    for (int i = 0; i < SCOPE_ABSENT_NAMES; ++i)
+      ret.add (List.of ("invoice", "ext" + i));
+    ret.add (List.of ("invoice", "supplier"));
+    for (final String sName : new String [] { "name", "country", "item", "sku", "qty", "price" })
+      ret.add (List.of ("invoice", "supplier", sName));
+    for (int i = 0; i < SCOPE_ABSENT_NAMES; ++i)
+      ret.add (List.of ("invoice", "supplier", "ext" + i));
+    ret.add (List.of ("invoice", "lines"));
+    ret.add (List.of ("invoice", "lines", "line"));
+    for (final String sName : new String [] { "item", "sku", "qty", "price", "tax", "period" })
+      ret.add (List.of ("invoice", "lines", "line", sName));
+    for (int i = 0; i < SCOPE_ABSENT_NAMES; ++i)
+      ret.add (List.of ("invoice", "lines", "line", "ext" + i));
+    for (final String sName : new String [] { "start", "end", "name", "country" })
+      ret.add (List.of ("invoice", "lines", "line", "period", sName));
+    return ret;
+  }
+
+  /**
+   * @return The test of the ancestors of a scope path for its last element:
+   *         <code>parent::B[parent::A[not(parent::*)]]</code> for <code>/A/B/C</code>,
+   *         <code>not(parent::*)</code> for <code>/A</code>.
+   */
+  @NonNull
+  private static String _getScopeParentChain (@NonNull final List <String> aPath)
+  {
+    String ret = "not(parent::*)";
+    for (int i = 0; i < aPath.size () - 1; ++i)
+      ret = "parent::" + aPath.get (i) + "[" + ret + "]";
+    return ret;
+  }
+
+  /**
+   * @param bGrouped
+   *        <code>true</code> to group the operands by the element name
+   * @return The rule context <code>*[not(...)]</code> of the scope check as one predicate.
+   */
+  @NonNull
+  private static String _getScopePredicateMatch (final boolean bGrouped)
+  {
+    final List <List <String>> aPaths = _getScopePaths ();
+    final ICommonsList <String> aOperands = new CommonsArrayList <> ();
+    if (bGrouped)
+    {
+      final Map <String, ICommonsList <String>> aChains = new LinkedHashMap <> ();
+      for (final List <String> aPath : aPaths)
+        aChains.computeIfAbsent (aPath.get (aPath.size () - 1), k -> new CommonsArrayList <> ()).add (_getScopeParentChain (aPath));
+      for (final Map.Entry <String, ICommonsList <String>> aEntry : aChains.entrySet ())
+        aOperands.add ("(self::" + aEntry.getKey () + " and (" + StringImplode.getImploded (" or ", aEntry.getValue ()) + "))");
+    }
+    else
+      for (final List <String> aPath : aPaths)
+        aOperands.add ("(self::" + aPath.get (aPath.size () - 1) + " and " + _getScopeParentChain (aPath) + ")");
+    return "*[not(" + StringImplode.getImploded (" or ", aOperands) + ")]";
   }
 
   /**
@@ -216,6 +305,21 @@ public final class SchematronWorkload implements IWorkload
                               aLine -> "c" + aLine.id () + ";"));
         return List.of (aTaxRules, aLines);
       }
+      case "scope-rules":
+      {
+        final ICommonsList <Rule> aRules = new CommonsArrayList <> ();
+        for (final List <String> aPath : _getScopePaths ())
+          aRules.add (new Rule ("/" + StringImplode.getImploded ("/", aPath), "true()"));
+        aRules.add (new Rule ("//*", "false()", "concat('n', ../@id, ';')", aLine -> true, aLine -> "n" + aLine.id () + ";"));
+        return List.of (aRules);
+      }
+      case "scope-paths":
+      case "scope-names":
+        return List.of (List.of (new Rule (_getScopePredicateMatch ("scope-names".equals (sCase)),
+                                           "false()",
+                                           "concat('n', ../@id, ';')",
+                                           aLine -> true,
+                                           aLine -> "n" + aLine.id () + ";")));
       default:
         return null;
     }
