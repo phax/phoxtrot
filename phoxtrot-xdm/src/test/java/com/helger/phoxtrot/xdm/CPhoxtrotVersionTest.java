@@ -22,19 +22,19 @@ import static org.junit.Assert.assertNotEquals;
 import org.junit.Test;
 
 /**
- * Test class for class {@link PhoxtrotVersion}.
+ * Test class for class {@link CPhoxtrotVersion}.
  *
  * @author Philip Helger
  */
-public final class PhoxtrotVersionTest
+public final class CPhoxtrotVersionTest
 {
   @Test
   public void testBasic ()
   {
     // Both values must have been filtered by Maven
-    assertNotEquals ("undefined", PhoxtrotVersion.BUILD_VERSION);
-    assertFalse (PhoxtrotVersion.BUILD_VERSION.contains ("${"));
-    assertNotEquals ("undefined", PhoxtrotVersion.BUILD_TIMESTAMP);
-    assertFalse (PhoxtrotVersion.BUILD_TIMESTAMP.contains ("${"));
+    assertNotEquals ("undefined", CPhoxtrotVersion.BUILD_VERSION);
+    assertFalse (CPhoxtrotVersion.BUILD_VERSION.contains ("${"));
+    assertNotEquals ("undefined", CPhoxtrotVersion.BUILD_TIMESTAMP);
+    assertFalse (CPhoxtrotVersion.BUILD_TIMESTAMP.contains ("${"));
   }
 }

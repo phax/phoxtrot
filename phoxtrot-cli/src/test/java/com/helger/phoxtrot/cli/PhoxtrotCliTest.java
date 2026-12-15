@@ -23,7 +23,7 @@ import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
 import com.helger.phoxtrot.cli.CliRunner.CliResult;
-import com.helger.phoxtrot.xdm.PhoxtrotVersion;
+import com.helger.phoxtrot.xdm.CPhoxtrotVersion;
 
 /**
  * Test class for class {@link PhoxtrotCli}.
@@ -58,12 +58,12 @@ public final class PhoxtrotCliTest
   {
     CliResult aResult = CliRunner.run ("--version");
     assertEquals (PhoxtrotCli.EXIT_OK, aResult.exitCode ());
-    assertEquals ("phoxtrot " + PhoxtrotVersion.BUILD_VERSION, aResult.out ().trim ());
+    assertEquals ("phoxtrot " + CPhoxtrotVersion.BUILD_VERSION, aResult.out ().trim ());
 
     // Also on a sub command
     aResult = CliRunner.run ("xsd", "validate", "-V");
     assertEquals (PhoxtrotCli.EXIT_OK, aResult.exitCode ());
-    assertEquals ("phoxtrot " + PhoxtrotVersion.BUILD_VERSION, aResult.out ().trim ());
+    assertEquals ("phoxtrot " + CPhoxtrotVersion.BUILD_VERSION, aResult.out ().trim ());
   }
 
   @Test

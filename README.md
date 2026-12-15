@@ -331,6 +331,7 @@ basis of this project. See [NOTICE](NOTICE).
 v0.6.2 - work in progress
 * Requires at least ph-commons 12.9.2
 * `PhoxtrotVersion` now reads the version via `BuildVersionInfo` from ph-commons 12.9.2
+* Renamed `PhoxtrotVersion` to `CPhoxtrotVersion` (incompatible change, no deprecated alias)
 
 v0.6.1 - 2026-12-11
 * Faster template rule matching (suggestion S69): the direct pattern matcher no longer tests the last step twice,

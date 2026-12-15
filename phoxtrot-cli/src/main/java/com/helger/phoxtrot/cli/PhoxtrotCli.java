@@ -22,7 +22,7 @@ import org.jspecify.annotations.NonNull;
 
 import com.helger.annotation.concurrent.NotThreadSafe;
 import com.helger.annotation.style.VisibleForTesting;
-import com.helger.phoxtrot.xdm.PhoxtrotVersion;
+import com.helger.phoxtrot.xdm.CPhoxtrotVersion;
 
 import picocli.AutoComplete;
 import picocli.CommandLine;
@@ -95,7 +95,7 @@ public final class PhoxtrotCli implements Callable <Integer>
   @NonNull
   static String getHeadline ()
   {
-    return "phoxtrot " + PhoxtrotVersion.BUILD_VERSION;
+    return "phoxtrot " + CPhoxtrotVersion.BUILD_VERSION;
   }
 
   /**

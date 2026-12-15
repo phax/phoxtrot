@@ -26,7 +26,7 @@ import com.helger.base.version.BuildVersionInfo;
  * @author Philip Helger
  */
 @Immutable
-public final class PhoxtrotVersion
+public final class CPhoxtrotVersion
 {
   /** Current version - from properties file */
   public static final String BUILD_VERSION;
@@ -35,12 +35,12 @@ public final class PhoxtrotVersion
 
   static
   {
-    final BuildVersionInfo aInfo = BuildVersionInfo.readFromClassPath (PhoxtrotVersion.class,
+    final BuildVersionInfo aInfo = BuildVersionInfo.readFromClassPath (CPhoxtrotVersion.class,
                                                                        "phoxtrot-version.properties");
     BUILD_VERSION = aInfo.getVersion ();
     BUILD_TIMESTAMP = aInfo.getTimestamp ();
   }
 
-  private PhoxtrotVersion ()
+  private CPhoxtrotVersion ()
   {}
 }
