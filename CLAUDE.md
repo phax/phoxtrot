@@ -436,6 +436,17 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   `fn:generate-id` (recognised by identity, `FnAccessor.GENERATE_ID`) under the codepoint collation by comparing the
   nodes, with the errors of the calls (left first), and creates no identifier; the identifiers a run gives out
   therefore depend on the calls that are really made (they are implementation-dependent anyway).
+- `and`/`or` (S76): a chain of one operator is one `XPathEvaluator.LogicalNode` with all operands (flattened
+  iteratively at compile time, `BinaryNode` is arithmetic only), answered by `tryEarlyEbv` without a boolean sequence;
+  `FunctionCallNode.tryEarlyEbv` does the same for `not`/`boolean`/`exists`/`empty` where `evaluate` would take
+  `_tryExistenceCall`. An `or` with at least `LogicalNode.MIN_DISPATCH_OPERANDS` operands that start with
+  `self::N`/`parent::N` (exact element name, predicates allowed, also as the first operand of an `and`,
+  `_getNameGuard`) evaluates, for a node as context item, only the operands of the names of the node and its parent
+  and the others, in source order (skipped operands are false without error); any other context item takes all
+  operands. A last `self::`/`parent::` step of an existence check is tested on its one node directly
+  (`_selectsFromNode`, predicates in one focus of position 1 and size 1). Tests:
+  `XPathEvaluatorPropertyTest.testNameDispatchedDisjunction`/`testSelfAndParentSteps` (against the steps as filter
+  expressions); benchmark cases `schematron`/`scope-*`.
 - A preceding or following step with an exact element name takes its nodes from the document's name index
   (`AxisNavigator.collectNamedPrecedingOrFollowing`: the elements whose subtree ends before the node starts, or that
   start after its subtree ends; an attribute as for its element, its following nodes from its own order on; built on

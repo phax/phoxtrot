@@ -81,6 +81,30 @@ public final class ExplainTest
   }
 
   @Test
+  public void testSelfAndParentSteps ()
+  {
+    assertEquals ("from the context node, context node directly", _attr (_explain ("exists(self::a)"), "path", "exists"));
+    assertEquals ("from the context node, parent directly", _attr (_explain ("exists(parent::a[@x])"), "path", "exists"));
+  }
+
+  @Test
+  public void testLogical ()
+  {
+    final ExplainNode aAnd = _explain ("@a and @b and (@c and @d)");
+    assertEquals ("and", _attr (aAnd, "logical", "operator"));
+    // The chain is one node with all four operands
+    assertEquals (4, aAnd.findFirst ("logical").getChildCount ());
+    assertNull (_attr (aAnd, "logical", "dispatch"));
+
+    final ExplainNode aOr = _explain ("(self::a and parent::r[not(parent::*)]) or (self::b and parent::a) or self::c or" +
+                                      " parent::d[@x] or @y = 1");
+    assertEquals ("or", _attr (aOr, "logical", "operator"));
+    assertEquals ("by name: 3 self names, 1 parent names, 1 other operands", _attr (aOr, "logical", "dispatch"));
+    // Fewer than four operands with a name test: no dispatch
+    assertNull (_attr (_explain ("self::a or self::b or self::c or @y"), "logical", "dispatch"));
+  }
+
+  @Test
   public void testPredicates ()
   {
     final ExplainNode aRoot = _explain ("//line[@id = 'x'][position() > 1][1][@y][$list][count(*) > 2]");

@@ -334,6 +334,10 @@ v0.6.2 - work in progress
 * Renamed `PhoxtrotVersion` to `CPhoxtrotVersion` (incompatible change, no deprecated alias)
 * Benchmark cases `schematron`/`scope-rules`, `scope-paths` and `scope-names`: one scope check written as rules and as
   disjunctions of `self::` tests and parent chains
+* Faster disjunctions of `self::` name tests and parent chains (suggestion S76, Schematron scope checks in one rule):
+  `and`/`or` chains are one loop without boolean sequences (also `not(...)`), an `or` of four or more operands that
+  start with `self::N` or `parent::N` evaluates only the operands of the names of the context node and its parent,
+  and `self::`/`parent::` steps in conditions test their one node directly
 
 v0.6.1 - 2026-12-11
 * Faster template rule matching (suggestion S69): the direct pattern matcher no longer tests the last step twice,

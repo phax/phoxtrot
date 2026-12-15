@@ -467,6 +467,57 @@ public final class XPathEvaluatorPropertyTest
                                                              { "for $x in //* return count($x/*) + count($v)",
                                                                "for $x in //* return count((function ($q) { $q })($x/*)) + count((function ($q) { $q })($v))" } };
 
+  /**
+   * Steps on the self and parent axes as written and as a filter expression that defeats the
+   * direct test of the one candidate (<code>(parent::a)[@x]</code>): <code>{S}</code> is the step,
+   * <code>{N}</code> an element name test.
+   */
+  private static final String [] SELF_PARENT_TEMPLATES = { "exists({S})",
+                                                           "//node()[{S}]",
+                                                           "//@*[{S}]",
+                                                           "(/, //node(), //@*) ! boolean({S})",
+                                                           "(/, //node(), //@*) ! not({S})",
+                                                           "//*[not({S})]" };
+
+  /** The steps of {@link #SELF_PARENT_TEMPLATES}: axis and node test, then the predicates */
+  private static final String [] [] SELF_PARENT_STEPS = { { "self::{N}", "" },
+                                                          { "parent::{N}", "" },
+                                                          { "parent::*", "" },
+                                                          { "parent::node()", "" },
+                                                          { "self::text()", "" },
+                                                          { "parent::document-node()", "" },
+                                                          { "self::{N}", "[@x]" },
+                                                          { "parent::{N}", "[@y = '1']" },
+                                                          { "parent::*", "[not(parent::*)]" },
+                                                          { "parent::{N}", "[parent::*[not(parent::*)]]" },
+                                                          { "self::*", "[1]" },
+                                                          { "parent::*", "[2]" },
+                                                          { "parent::node()", "[last()]" },
+                                                          { "self::{N}", "[position() = 1][@x]" },
+                                                          { "parent::*", "[xs:integer(@x) = 1]" } };
+
+  /**
+   * The operands of the disjunctions of {@link #testNameDispatchedDisjunction()}:
+   * <code>{S:axis:name:predicates}</code> is a step on the self or parent axis (written as a filter
+   * expression in the reference), <code>{N}</code>, <code>{M}</code> and <code>{K}</code> element
+   * name tests. Some raise an error for an attribute value that is no integer.
+   */
+  private static final String [] DISJUNCTION_OPERANDS = { "{S:self:{N}:}",
+                                                          "{S:self:{N}:} and @x",
+                                                          "({S:self:{N}:} and {S:parent:{M}:[not(parent::*)]})",
+                                                          "{S:parent:{N}:}",
+                                                          "{S:parent:{N}:[@y = '1']}",
+                                                          "({S:self:{N}:} and ({S:parent:{M}:[parent::{K}]} or not(parent::*)))",
+                                                          "@x = '1'",
+                                                          "xs:integer(@x) = 1",
+                                                          "{S:self:{N}:} and xs:integer(@x) = 1",
+                                                          "{S:parent:{N}:[xs:integer(@y) = 2]}",
+                                                          "self::*",
+                                                          "self::text()",
+                                                          "{S:self:{N}:[2]}",
+                                                          "{S:parent:{N}:[1]}",
+                                                          "({S:self:{N}:} or {S:parent:{M}:})" };
+
   private static final String [] RANDOM_LEAVES = { "1",
                                                    "2.5",
                                                    "'a'",
@@ -962,6 +1013,113 @@ public final class XPathEvaluatorPropertyTest
    * against the members of the range, for integer, decimal, double and float
    * values of any magnitude and all operators, in both operand orders.
    */
+  /**
+   * @return The operand of a disjunction with its steps resolved, as written (<code>bReference</code>
+   *         <code>false</code>) or as filter expressions, which no name dispatch and no direct test
+   *         of the step applies to.
+   */
+  @NonNull
+  private static String _resolveSteps (@NonNull final String sTemplate, final boolean bReference)
+  {
+    final StringBuilder aSB = new StringBuilder ();
+    int nPos = 0;
+    while (true)
+    {
+      final int nStart = sTemplate.indexOf ("{S:", nPos);
+      if (nStart < 0)
+        break;
+      aSB.append (sTemplate, nPos, nStart);
+      // The name is one placeholder such as "{N}", the predicates contain no braces
+      final int nAxisEnd = sTemplate.indexOf (':', nStart + 3);
+      final int nNameEnd = sTemplate.indexOf ("}:", nAxisEnd + 1) + 1;
+      final int nEnd = sTemplate.indexOf ('}', nNameEnd + 1);
+      final String sStep = sTemplate.substring (nStart + 3, nAxisEnd) + "::" + sTemplate.substring (nAxisEnd + 1, nNameEnd);
+      final String sPredicates = sTemplate.substring (nNameEnd + 1, nEnd);
+      if (bReference)
+        aSB.append ('(').append (sStep).append (')').append (sPredicates.isEmpty () ? "[true()]" : sPredicates);
+      else
+        aSB.append (sStep).append (sPredicates);
+      nPos = nEnd + 1;
+    }
+    return aSB.append (sTemplate, nPos, sTemplate.length ()).toString ();
+  }
+
+  /**
+   * A step on the self or parent axis in a boolean context (tested directly on the one node it can
+   * select, its predicates in one focus) gives the same result or error as the same step as a
+   * filter expression, for every kind of context node.
+   */
+  @Test
+  public void testSelfAndParentSteps ()
+  {
+    new PropertyChecker ().setTries (300)
+                          .forAll (XPathPropertyTestHelper.DOCUMENTS,
+                                   Generators.of (SELF_PARENT_TEMPLATES),
+                                   Generators.of (SELF_PARENT_STEPS),
+                                   Generators.ints (0, ELEMENT_NAMES.length - 1),
+                                   (sXml, sTemplate, aStep, aName) -> {
+                                     final IXdmNode aDoc = XPathPropertyTestHelper.parse (sXml);
+                                     final String sName = ELEMENT_NAMES[aName.intValue ()][0];
+                                     final String sStep = aStep[0].replace ("{N}", sName);
+                                     final String sPredicates = aStep[1];
+                                     final String sReference = "(" + sStep + ")" + (sPredicates.isEmpty () ? "[true()]" : sPredicates);
+                                     m_aHelper.assertEquivalent (sTemplate.replace ("{S}", sStep + sPredicates),
+                                                                 sTemplate.replace ("{S}", sReference),
+                                                                 aDoc);
+                                   });
+  }
+
+  /**
+   * A disjunction whose operands start with name tests on the context node or its parent (the
+   * scope checks of Schematron, evaluated only for the operands of the names of the node and its
+   * parent) gives the same result or error as the disjunction with these tests as filter
+   * expressions, which evaluates every operand: for every kind of context node, as a predicate,
+   * with operands that raise errors, and with a context item that is no node.
+   */
+  @Test
+  public void testNameDispatchedDisjunction ()
+  {
+    new PropertyChecker ().setTries (300)
+                          .forAll (XPathPropertyTestHelper.DOCUMENTS,
+                                   Generators.lists (Generators.ints (0, 1000), 9, 9),
+                                   Generators.lists (Generators.ints (0, ELEMENT_NAMES.length - 1), 24, 24),
+                                   (sXml, aChoices, aNames) -> {
+                                     final IXdmNode aDoc = XPathPropertyTestHelper.parse (sXml);
+                                     // 3 to 8 operands, so that some disjunctions have fewer name
+                                     // tests than the dispatch needs
+                                     final int nOperands = 3 + aChoices.get (0).intValue () % 6;
+                                     final StringBuilder aExpr = new StringBuilder ();
+                                     final StringBuilder aReference = new StringBuilder ();
+                                     for (int i = 0; i < nOperands; ++i)
+                                     {
+                                       final String sOperand = DISJUNCTION_OPERANDS[aChoices.get (i + 1).intValue () %
+                                                                                    DISJUNCTION_OPERANDS.length];
+                                       final String sN = ELEMENT_NAMES[aNames.get (3 * i).intValue ()][0];
+                                       final String sM = ELEMENT_NAMES[aNames.get (3 * i + 1).intValue ()][0];
+                                       final String sK = ELEMENT_NAMES[aNames.get (3 * i + 2).intValue ()][0];
+                                       if (i > 0)
+                                       {
+                                         aExpr.append (" or ");
+                                         aReference.append (" or ");
+                                       }
+                                       // The steps first: the names may contain a colon
+                                       aExpr.append (_resolveSteps (sOperand, false).replace ("{N}", sN)
+                                                                                    .replace ("{M}", sM)
+                                                                                    .replace ("{K}", sK));
+                                       aReference.append (_resolveSteps (sOperand, true).replace ("{N}", sN)
+                                                                                        .replace ("{M}", sM)
+                                                                                        .replace ("{K}", sK));
+                                     }
+                                     final String sExpr = aExpr.toString ();
+                                     final String sReference = aReference.toString ();
+                                     m_aHelper.assertEquivalent ("(/, //node(), //@*) ! (" + sExpr + ")",
+                                                                 "(/, //node(), //@*) ! (" + sReference + ")",
+                                                                 aDoc);
+                                     m_aHelper.assertEquivalent ("//*[not(" + sExpr + ")]", "//*[not(" + sReference + ")]", aDoc);
+                                     m_aHelper.assertEquivalent ("('a', 1) ! (" + sExpr + ")", "('a', 1) ! (" + sReference + ")", aDoc);
+                                   });
+  }
+
   @Test
   public void testRangeComparison ()
   {

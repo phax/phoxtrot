@@ -157,6 +157,14 @@ Do:
   machinery; `[@a]` and `[a]` look at the attributes or children directly.
 - **Use `position()` comparisons with a focus-independent operand** (`[position() > 1]`, `[position() = 2 to 5]`):
   the matching range of positions is computed once.
+- **Test the element and its ancestors with `self::` and `parent::` steps**: `self::cbc:ID` and
+  `parent::cac:Party[parent::ubl:Invoice[not(parent::*)]]` in a condition or predicate test the one node they can
+  select directly, without building a sequence. A long `and` or `or` is evaluated as one loop over its operands.
+- **Start the operands of a long `or` with the name test** when it lists allowed elements (a Schematron scope check
+  in one rule): `*[not((self::cbc:ID and parent::cac:Party[...]) or (self::cbc:Name and ...) or ...)]`. From four
+  operands that begin with `self::N` or `parent::N` (exact names, also as the first operand of an `and`) on, only the
+  operands of the names of the context node and its parent are evaluated. Grouping the operands by the element name
+  (`self::cbc:ID and (parent::A[...] or parent::B[...])`) is no longer needed for speed.
 
 Avoid:
 

@@ -18,9 +18,11 @@ package com.helger.phoxtrot.xpath.eval;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -102,9 +104,14 @@ public final class XPathEvaluator
   // Results of _evalFocusIndependentPredicate besides a 1-based position
   private static final int SELECT_ALL = 0;
   private static final int SELECT_NONE = -1;
+  /** The local names of the existence functions of the fn namespace (see _tryExistenceCall) */
+  private static final Set <String> EXISTENCE_FUNCTION_NAMES = Set.of ("not", "boolean", "exists", "empty");
   /** The name accessors that take a node as argument (see _isCandidateInvariant) */
   private static final Set <String> NAME_ACCESSORS = Set.of ("name", "local-name", "namespace-uri");
-  /** The maximum nesting of <code>and</code> in a candidate predicate */
+  /**
+   * The maximum nesting of <code>and</code> in a candidate predicate, and the maximum number of
+   * operands of one <code>and</code> less one
+   */
   private static final int MAX_CANDIDATE_COMPARISONS = 8;
   private static final AbstractCompiledExpr [] NO_EXPRS = new AbstractCompiledExpr [0];
 
@@ -200,7 +207,24 @@ public final class XPathEvaluator
                                            final int nSize,
                                            @NonNull final DynamicContext aCtx)
   {
-    final DynamicContext aFocus = aCtx.withFocus (aItem, nPosition, nSize);
+    return _isPredicateTrueInFocus (aPredicate, aCtx.withFocus (aItem, nPosition, nSize), nPosition);
+  }
+
+  /**
+   * Evaluate a predicate in a focus that is already set: a single number is compared with the
+   * context position, anything else gives its effective boolean value. A predicate that can only
+   * be a node sequence or a boolean is evaluated with early exit
+   * ({@link AbstractCompiledExpr#tryEarlyEbv(DynamicContext, boolean)}).
+   *
+   * @param aFocus
+   *        The dynamic context with the item, its position and the size as focus.
+   * @param nPosition
+   *        The context position of that focus.
+   */
+  private static boolean _isPredicateTrueInFocus (@NonNull final AbstractCompiledExpr aPredicate,
+                                                  @NonNull final DynamicContext aFocus,
+                                                  final int nPosition)
+  {
     // Optimisation (early exit): a path predicate stops at its first node
     final Boolean aEarly = aPredicate.tryEarlyEbv (aFocus, true);
     if (aEarly != null)
@@ -478,10 +502,15 @@ public final class XPathEvaluator
                                                                 final int nDepth,
                                                                 @NonNull final ICommonsList <CandidateComparison> aTarget)
   {
-    if (aExpr instanceof final BinaryNode aAnd && aAnd.m_eOp == EBinaryOp.AND)
-      return nDepth < MAX_CANDIDATE_COMPARISONS &&
-             _collectCandidateComparisonsRecursive (aAnd.m_aLeft, aCtx, nDepth + 1, aTarget) &&
-             _collectCandidateComparisonsRecursive (aAnd.m_aRight, aCtx, nDepth + 1, aTarget);
+    if (aExpr instanceof final LogicalNode aAnd && aAnd.m_bAnd)
+    {
+      if (nDepth >= MAX_CANDIDATE_COMPARISONS || aAnd.m_aOperands.length > MAX_CANDIDATE_COMPARISONS + 1)
+        return false;
+      for (final AbstractCompiledExpr aOperand : aAnd.m_aOperands)
+        if (!_collectCandidateComparisonsRecursive (aOperand, aCtx, nDepth + 1, aTarget))
+          return false;
+      return true;
+    }
     if (!(aExpr instanceof final ComparisonNode aComp) ||
         (aComp.m_eOp != EComparisonOp.GENERAL_EQ && aComp.m_eOp != EComparisonOp.VALUE_EQ))
       return false;
@@ -518,7 +547,7 @@ public final class XPathEvaluator
   private static ICommonsList <CandidateComparison> _getCandidateComparisons (@NonNull final AbstractCompiledExpr aPredicate,
                                                                              @NonNull final DynamicContext aCtx)
   {
-    if (!(aPredicate instanceof ComparisonNode) && !(aPredicate instanceof BinaryNode))
+    if (!(aPredicate instanceof ComparisonNode) && !(aPredicate instanceof LogicalNode))
       return null;
     if (XPathOperators.getDefaultCollation (aCtx) != null)
       return null;
@@ -1186,6 +1215,10 @@ public final class XPathEvaluator
   private static String _getLastStepExistence (@NonNull final CompiledStep aStep)
   {
     final EAxis eAxis = aStep.m_aStep.axis ();
+    if (aStep.m_aPostfix == null && eAxis == EAxis.SELF)
+      return "context node directly";
+    if (aStep.m_aPostfix == null && eAxis == EAxis.PARENT)
+      return "parent directly";
     if (aStep.m_aPostfix == null && aStep.m_aPredicates.length == 0)
     {
       if (aStep.m_aOrderAxisName == null && (eAxis == EAxis.PRECEDING || eAxis == EAxis.FOLLOWING))
@@ -1751,6 +1784,26 @@ public final class XPathEvaluator
       return AxisNavigator.existsOnPrecedingOrFollowing (eAxis,
                                                          aNode,
                                                          aTest == null ? null : x -> NodeTestMatcher.matches (aTest, x, ePrincipal));
+    }
+    if (aStep.m_aPostfix == null && (eAxis == EAxis.SELF || eAxis == EAxis.PARENT))
+    {
+      // Optimisation for self::a and parent::a[...] (scope checks, parent chains): these axes
+      // select at most one node, so the node is tested directly, without a sequence of the
+      // candidates, and the predicates see it as item 1 of 1 in one focus
+      final IXdmNode aCandidate = eAxis == EAxis.SELF ? aNode : aNode.getParent ();
+      if (aCandidate == null)
+        return false;
+      final NodeTest aTest = aStep.m_aStep.test ();
+      if (aTest != null && !NodeTestMatcher.matches (aTest, aCandidate, ENodeKind.ELEMENT))
+        return false;
+      final AbstractCompiledExpr [] aPredicates = aStep.m_aPredicates;
+      if (aPredicates.length == 0)
+        return true;
+      final DynamicContext aFocus = aCtx.withFocus (aCandidate, 1, 1);
+      for (final AbstractCompiledExpr aPredicate : aPredicates)
+        if (!_isPredicateTrueInFocus (aPredicate, aFocus, 1))
+          return false;
+      return true;
     }
     if (aStep.m_aPostfix == null && aStep.m_aPredicates.length == 0)
     {
@@ -2642,6 +2695,8 @@ public final class XPathEvaluator
     // The variables of the call with their slots (host or expression frame), for the tokens of
     // the memo
     private final CallMemo.Variables m_aMemoVariables;
+    // A one-argument call named fn:not, fn:boolean, fn:exists or fn:empty (resolved at run time)
+    private final boolean m_bExistenceName;
 
     FunctionCallNode (@NonNull final ExprCompiler aC, final IExpr.@NonNull FunctionCallExpr aCall)
     {
@@ -2659,6 +2714,9 @@ public final class XPathEvaluator
       m_aPlanCreator = CallMemo.createPlanCreator (aCall);
       m_aDirect = this::_evalDirect;
       m_aMemoVariables = _getMemoVariables (aC, aCall);
+      m_bExistenceName = m_aArgs.length == 1 &&
+                         XdmConstants.NS_FN.equals (aCall.name ().namespaceUri ()) &&
+                         EXISTENCE_FUNCTION_NAMES.contains (aCall.name ().localName ());
     }
 
     /**
@@ -2748,6 +2806,38 @@ public final class XPathEvaluator
       if (aPlan == null)
         return _evalDirect (aCtx);
       return CallMemo.evaluate (aPlan, m_aCall, m_aMemoVariables, aCtx, m_aDirect);
+    }
+
+    /**
+     * The effective boolean value of a call of <code>fn:not</code>, <code>fn:boolean</code>,
+     * <code>fn:exists</code> or <code>fn:empty</code> (resolved to the built-in implementation)
+     * without a boolean sequence, when {@link #evaluate(DynamicContext)} would take the early exit
+     * of {@link XPathEvaluator#_tryExistenceCall(FunctionDef, AbstractCompiledExpr, DynamicContext)}
+     * as well: no constant argument (a run-independent call), no memo plan and no placeholder.
+     */
+    @Override
+    @Nullable
+    Boolean tryEarlyEbv (@NonNull final DynamicContext aCtx, final boolean bPredicate)
+    {
+      if (!m_bExistenceName || m_bConstantArguments)
+        return null;
+      if (CallMemo.getApplicablePlan (m_aCall, m_aPlanCreator, aCtx) != null)
+        return null;
+      final FunctionDef aDef = XPathOperators.getFunctionDef (aCtx, m_aCall.site (), m_aCall.name (), 1);
+      if (m_aCall.site ().hasPlaceholder (m_aCall.args ()))
+        return null;
+      // Optimisation (early exit): not(...) in a predicate, a condition or an or without a boolean
+      // sequence
+      final IXPathFunction aImpl = aDef.getImpl ();
+      if (aImpl == FnBoolean.NOT)
+        return Boolean.valueOf (!m_aArgs[0].getEbv (aCtx));
+      if (aImpl == FnBoolean.BOOLEAN)
+        return Boolean.valueOf (m_aArgs[0].getEbv (aCtx));
+      if (aImpl == FnSequence.EXISTS)
+        return Boolean.valueOf (m_aArgs[0].exists (aCtx));
+      if (aImpl == FnSequence.EMPTY)
+        return Boolean.valueOf (!m_aArgs[0].exists (aCtx));
+      return null;
     }
 
     @Override
@@ -3487,11 +3577,9 @@ public final class XPathEvaluator
   }
 
   /**
-   * A logical (XPath 3.1 section 3.8) or arithmetic (section 3.5) expression. <code>and</code>
-   * and <code>or</code> take the effective boolean value of the operands left to right, each with
-   * early exit, and do not evaluate the right operand once the left one decides the result. An
-   * arithmetic operator evaluates both operands and applies
-   * {@link XPathOperators#arithmetic(EBinaryOp, XdmSequence, XdmSequence, DynamicContext)}.
+   * An arithmetic expression (XPath 3.1 section 3.5): both operands are evaluated and
+   * {@link XPathOperators#arithmetic(EBinaryOp, XdmSequence, XdmSequence, DynamicContext)} is
+   * applied. <code>and</code> and <code>or</code> are a {@link LogicalNode}.
    */
   @Immutable
   private static final class BinaryNode extends AbstractCompiledExpr
@@ -3512,15 +3600,9 @@ public final class XPathEvaluator
     @NonNull
     XdmSequence evaluate (@NonNull final DynamicContext aCtx)
     {
-      final EBinaryOp eOp = m_eOp;
-      if (eOp == EBinaryOp.AND)
-        return _bool (m_aLeft.getEbv (aCtx) && m_aRight.getEbv (aCtx));
-      if (eOp == EBinaryOp.OR)
-        return _bool (m_aLeft.getEbv (aCtx) || m_aRight.getEbv (aCtx));
-
       final XdmSequence aLeft = m_aLeft.evaluate (aCtx);
       final XdmSequence aRight = m_aRight.evaluate (aCtx);
-      return XPathOperators.arithmetic (eOp, aLeft, aRight, aCtx);
+      return XPathOperators.arithmetic (m_eOp, aLeft, aRight, aCtx);
     }
 
     @Override
@@ -3528,6 +3610,290 @@ public final class XPathEvaluator
     {
       aEC.add (m_aLeft, aNode, null);
       aEC.add (m_aRight, aNode, null);
+    }
+  }
+
+  /**
+   * A test that the first operand of an <code>or</code> operand makes (see
+   * {@link LogicalNode}): <code>self::N</code> or <code>parent::N</code> with an exact element
+   * name, also with predicates and as the first operand of an <code>and</code>.
+   *
+   * @param parent
+   *        <code>true</code> for the parent axis, <code>false</code> for the self axis.
+   * @param name
+   *        The element name.
+   */
+  @Immutable
+  private record NameGuard (boolean parent, @NonNull XdmQName name)
+  {}
+
+  /**
+   * @return The operands of a chain of one logical operator, in source order: the operator's
+   *         nested operands of the same operator (<code>a or b or c</code>, also
+   *         <code>a or (b or c)</code>) are flattened iteratively.
+   */
+  @NonNull
+  private static List <IExpr> _getFlattenedOperands (final IExpr.@NonNull BinaryExpr aExpr)
+  {
+    final EBinaryOp eOp = aExpr.op ();
+    final List <IExpr> ret = new ArrayList <> ();
+    final ArrayDeque <IExpr> aStack = new ArrayDeque <> ();
+    aStack.push (aExpr);
+    while (!aStack.isEmpty ())
+    {
+      final IExpr aCur = aStack.pop ();
+      if (aCur instanceof final IExpr.BinaryExpr aBinary && aBinary.op () == eOp)
+      {
+        // The left operand is evaluated first
+        aStack.push (aBinary.right ());
+        aStack.push (aBinary.left ());
+      }
+      else
+        ret.add (aCur);
+    }
+    return ret;
+  }
+
+  /**
+   * The name test an operand of an <code>or</code> passes first: the operand is a single step
+   * <code>self::N</code> or <code>parent::N</code> from the context item with an exact element
+   * name (predicates allowed), or an <code>and</code> whose first operand is one. If the context
+   * item is a node, such an operand is false without an error when the context node (or its
+   * parent) is no element of that name: the step selects nothing and its predicates and the
+   * further operands of the <code>and</code> are not evaluated.
+   *
+   * @return <code>null</code> for any other operand.
+   */
+  @Nullable
+  private static NameGuard _getNameGuard (@NonNull final IExpr aOperand)
+  {
+    IExpr aCur = aOperand;
+    while (true)
+    {
+      if (aCur instanceof final IExpr.BinaryExpr aBinary && aBinary.op () == EBinaryOp.AND)
+        aCur = aBinary.left ();
+      else
+        if (aCur instanceof final IExpr.SequenceExpr aSeq && aSeq.items ().size () == 1)
+          aCur = aSeq.items ().get (0);
+        else
+          break;
+    }
+    if (!(aCur instanceof final IExpr.PathExpr aPath) ||
+        aPath.start () != null ||
+        aPath.absolute () ||
+        aPath.steps ().size () != 1)
+      return null;
+    final IExpr.StepExpr aStep = aPath.steps ().get (0);
+    if (aStep.postfix () != null || aStep.fused () != null || (aStep.axis () != EAxis.SELF && aStep.axis () != EAxis.PARENT))
+      return null;
+    final XdmQName aName = _getExactName (aStep.test ());
+    return aName == null ? null : new NameGuard (aStep.axis () == EAxis.PARENT, aName);
+  }
+
+  /**
+   * @return The element name of a node, <code>null</code> for a node that is no element.
+   */
+  @Nullable
+  private static XdmQName _getElementName (@Nullable final IXdmNode aNode)
+  {
+    return aNode != null && NodeTestMatcher.getKind (aNode) == ENodeKind.ELEMENT ? aNode.getName () : null;
+  }
+
+  /**
+   * The logical expressions <code>and</code> and <code>or</code> (XPath 3.1 section 3.8): the
+   * effective boolean values of the operands are taken left to right, each with early exit, until
+   * one decides the result; the operands after it are not evaluated. A chain of one operator is one
+   * node with all its operands (flattened at compile time), so a long chain is a loop and no
+   * recursion, and the effective boolean value is answered without a boolean sequence.
+   * <p>
+   * An <code>or</code> with at least {@link #MIN_DISPATCH_OPERANDS} operands that start with a
+   * name test on the context node or its parent (see {@link #_getNameGuard(IExpr)}; the
+   * disjunctions of scope checks, <code>(self::C and parent::B[parent::A]) or ...</code>) keeps
+   * these operands by the name: for a node as context item only the operands of the names of the
+   * node and of its parent and the other operands are evaluated, in source order. The skipped
+   * operands would be false without an error. Any other context item takes all operands, so
+   * that its errors are the same.
+   */
+  @Immutable
+  private static final class LogicalNode extends AbstractCompiledExpr
+  {
+    /** The least number of operands with a name test for which an <code>or</code> dispatches. */
+    static final int MIN_DISPATCH_OPERANDS = 4;
+    private static final int [] NO_OPERANDS = {};
+
+    private final boolean m_bAnd;
+    private final AbstractCompiledExpr [] m_aOperands;
+    // The positions of the operands by the name of the context node and of its parent, and the
+    // positions of all other operands, each ascending; all null without dispatch. The maps are
+    // never changed after construction.
+    private final Map <XdmQName, int []> m_aSelfOperands;
+    private final Map <XdmQName, int []> m_aParentOperands;
+    private final int [] m_aOtherOperands;
+
+    LogicalNode (@NonNull final ExprCompiler aC, final IExpr.@NonNull BinaryExpr aExpr)
+    {
+      super (aExpr);
+      m_bAnd = aExpr.op () == EBinaryOp.AND;
+      final List <IExpr> aOperands = _getFlattenedOperands (aExpr);
+      m_aOperands = aC.compileAll (aOperands);
+
+      final int nCount = aOperands.size ();
+      final NameGuard [] aGuards = new NameGuard [nCount];
+      int nGuarded = 0;
+      if (!m_bAnd)
+        for (int i = 0; i < nCount; ++i)
+        {
+          aGuards[i] = _getNameGuard (aOperands.get (i));
+          if (aGuards[i] != null)
+            nGuarded++;
+        }
+      if (nGuarded >= MIN_DISPATCH_OPERANDS)
+      {
+        final Map <XdmQName, List <Integer>> aSelf = new LinkedHashMap <> ();
+        final Map <XdmQName, List <Integer>> aParent = new LinkedHashMap <> ();
+        final List <Integer> aOther = new ArrayList <> ();
+        for (int i = 0; i < nCount; ++i)
+        {
+          final NameGuard aGuard = aGuards[i];
+          if (aGuard == null)
+            aOther.add (Integer.valueOf (i));
+          else
+            (aGuard.parent () ? aParent : aSelf).computeIfAbsent (aGuard.name (), k -> new ArrayList <> ())
+                                                .add (Integer.valueOf (i));
+        }
+        m_aSelfOperands = _toPositionMap (aSelf);
+        m_aParentOperands = _toPositionMap (aParent);
+        m_aOtherOperands = _toPositions (aOther);
+      }
+      else
+      {
+        m_aSelfOperands = null;
+        m_aParentOperands = null;
+        m_aOtherOperands = null;
+      }
+    }
+
+    @NonNull
+    private static int [] _toPositions (@NonNull final List <Integer> aPositions)
+    {
+      final int [] ret = new int [aPositions.size ()];
+      for (int i = 0; i < ret.length; ++i)
+        ret[i] = aPositions.get (i).intValue ();
+      return ret;
+    }
+
+    @NonNull
+    private static Map <XdmQName, int []> _toPositionMap (@NonNull final Map <XdmQName, List <Integer>> aMap)
+    {
+      final Map <XdmQName, int []> ret = new HashMap <> ();
+      for (final Map.Entry <XdmQName, List <Integer>> aEntry : aMap.entrySet ())
+        ret.put (aEntry.getKey (), _toPositions (aEntry.getValue ()));
+      return ret;
+    }
+
+    @NonNull
+    private static int [] _getPositions (@NonNull final Map <XdmQName, int []> aMap, @Nullable final XdmQName aName)
+    {
+      if (aName == null || aMap.isEmpty ())
+        return NO_OPERANDS;
+      final int [] ret = aMap.get (aName);
+      return ret == null ? NO_OPERANDS : ret;
+    }
+
+    /**
+     * The <code>or</code> with dispatch by name: the operands of the name of the node, of the name
+     * of its parent and the other operands, merged in source order (the three lists are disjoint).
+     */
+    private boolean _isAnyDispatchedTrue (@NonNull final IXdmNode aNode, @NonNull final DynamicContext aCtx)
+    {
+      final int [] aSelf = _getPositions (m_aSelfOperands, _getElementName (aNode));
+      final int [] aParent = m_aParentOperands.isEmpty () ? NO_OPERANDS
+                                                          : _getPositions (m_aParentOperands,
+                                                                           _getElementName (aNode.getParent ()));
+      final int [] aOther = m_aOtherOperands;
+      int nSelf = 0;
+      int nParent = 0;
+      int nOther = 0;
+      while (true)
+      {
+        final int nNextSelf = nSelf < aSelf.length ? aSelf[nSelf] : Integer.MAX_VALUE;
+        final int nNextParent = nParent < aParent.length ? aParent[nParent] : Integer.MAX_VALUE;
+        final int nNextOther = nOther < aOther.length ? aOther[nOther] : Integer.MAX_VALUE;
+        final int nNext;
+        if (nNextSelf < nNextParent && nNextSelf < nNextOther)
+        {
+          nNext = nNextSelf;
+          nSelf++;
+        }
+        else
+          if (nNextParent < nNextOther)
+          {
+            nNext = nNextParent;
+            nParent++;
+          }
+          else
+          {
+            if (nNextOther == Integer.MAX_VALUE)
+              return false;
+            nNext = nNextOther;
+            nOther++;
+          }
+        if (m_aOperands[nNext].getEbv (aCtx))
+          return true;
+      }
+    }
+
+    private boolean _getValue (@NonNull final DynamicContext aCtx)
+    {
+      final AbstractCompiledExpr [] aOperands = m_aOperands;
+      if (m_bAnd)
+      {
+        for (final AbstractCompiledExpr aOperand : aOperands)
+          if (!aOperand.getEbv (aCtx))
+            return false;
+        return true;
+      }
+      // Optimisation for the disjunctions of scope checks: only the operands whose name test can
+      // pass; any other context item takes all operands
+      if (m_aSelfOperands != null && aCtx.getContextItem () instanceof final IXdmNode aNode)
+        return _isAnyDispatchedTrue (aNode, aCtx);
+      for (final AbstractCompiledExpr aOperand : aOperands)
+        if (aOperand.getEbv (aCtx))
+          return true;
+      return false;
+    }
+
+    @Override
+    @NonNull
+    XdmSequence evaluate (@NonNull final DynamicContext aCtx)
+    {
+      return _bool (_getValue (aCtx));
+    }
+
+    @Override
+    @NonNull
+    Boolean tryEarlyEbv (@NonNull final DynamicContext aCtx, final boolean bPredicate)
+    {
+      // Optimisation: the effective boolean value without a boolean sequence (a predicate of only
+      // a logical expression can never be a number)
+      return Boolean.valueOf (_getValue (aCtx));
+    }
+
+    @Override
+    void explainContent (@NonNull final ExplainContext aEC, @NonNull final ExplainNode aNode)
+    {
+      aNode.setAttribute ("operator", m_bAnd ? "and" : "or");
+      if (m_aSelfOperands != null)
+        aNode.setAttribute ("dispatch",
+                            "by name: " +
+                            m_aSelfOperands.size () +
+                            " self names, " +
+                            m_aParentOperands.size () +
+                            " parent names, " +
+                            m_aOtherOperands.length +
+                            " other operands");
+      for (final AbstractCompiledExpr aOperand : m_aOperands)
+        aEC.add (aOperand, aNode, null);
     }
   }
 
@@ -4955,7 +5321,8 @@ public final class XPathEvaluator
         case final IExpr.InlineFunctionExpr e -> new InlineFunctionNode (this, e);
         case final IExpr.DynamicCallExpr e -> new DynamicCallNode (this, e);
         case final IExpr.SequenceExpr e -> new SequenceNode (this, e);
-        case final IExpr.BinaryExpr e -> new BinaryNode (this, e);
+        case final IExpr.BinaryExpr e -> e.op () == EBinaryOp.AND || e.op () == EBinaryOp.OR ? new LogicalNode (this, e)
+                                                                                             : new BinaryNode (this, e);
         case final IExpr.UnaryExpr e -> new UnaryNode (this, e);
         case final IExpr.ComparisonExpr e -> new ComparisonNode (this, e);
         case final IExpr.SetExpr e -> new SetNode (this, e);

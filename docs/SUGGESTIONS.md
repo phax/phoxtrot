@@ -3052,3 +3052,84 @@ and without changing the numbering.
 
 Workload: none (API only); a property test against the `descendant-or-self::node()` axis (plus attributes) on
 `XdmDocumentGenerator` trees.
+
+## Suggestions from schopti (2026-12-15)
+
+### S76 - Disjunctions of `self::` name tests and parent chains: dispatch by name, no sequences
+
+Found by the Schematron optimiser schopti (`../schopti`) on the shape of real scope checks (whitelists). A scope
+check has one pattern with an empty rule per allowed absolute path and a last rule `//*` with
+`assert test="false()"`, so every element that no earlier rule matched is reported. The same check can be written
+as a single rule whose context lists the allowed paths in a predicate, which removes hundreds of template rules:
+
+- v0 (the usual form): `<rule context="/r:Receipt/c:Line/b:ID"/>` ... (one empty rule per path), then `//*`
+- v2: `<rule context="*[not((self::r:Receipt and not(parent::*)) or (self::b:ID and parent::r:Receipt[not(parent::*)]) or ...)]">`,
+  one operand per allowed path
+- v3: as v2, but the operands grouped by the element name:
+  `*[not((self::b:ID and (parent::r:Receipt[not(parent::*)] or parent::c:Line[parent::r:Receipt[not(parent::*)]] or ...)) or (self::b:Name and (...)) or ...)]`
+
+A path `/A/B/C` becomes `self::C and parent::B[parent::A[not(parent::*)]]`. All variants give the same failed
+asserts on all documents (checked by schotspot).
+
+Measured with schotspot 0.1.2-SNAPSHOT (`run --style iso,schxslt-xslt1 --no-profile --forks 2 --iterations 8`, phoxtrot
+0.6.1, Saxon HE 13.1; the variants ran one after the other, not interleaved): schopti's test Schematron
+`schopti-rules/src/test/resources/optimise/scope.sch` (68 allowed element paths, 32 element names, `queryBinding="xslt"`)
+on its two test documents and a generated receipt with 5,000 lines (1.6 MB). Median time of one pass, change against
+v0 (all significant, the 99 % confidence intervals do not overlap, except where noted):
+
+| Variant | iso:saxon | iso:phoxtrot | schxslt-xslt1:saxon | schxslt-xslt1:phoxtrot |
+| ------- | --------: | -----------: | ------------------: | ---------------------: |
+| v0 empty rules + `//*` | 55.0 ms | 33.1 ms | 391 ms | 84.8 ms |
+| v1 one rule with the union of the paths + `//*` | +11.9 % | +46.0 % | -16.1 % | +29.0 % |
+| v2 `*[not(...)]`, operands in path order | +18.1 % | +223 % (107 ms) | -82.3 % | +6.8 % (not significant) |
+| v3 `*[not(...)]`, operands grouped by name | -34.0 % (36.3 ms) | +64.1 % (54.2 ms) | -89.4 % | -38.2 % |
+
+phoxtrot is the fastest processor for v0 (S69: rule index by name, direct paths), but the predicate forms lose that
+advantage: on the ISO skeleton v3 takes 54.2 ms on phoxtrot against 36.3 ms on Saxon, and v2 107 ms against 65.0 ms.
+For a Schematron optimiser this means the rewrite pays off on Saxon and SchXslt 1 but not on ISO/phoxtrot, so it
+cannot be applied for mixed targets.
+
+The cause, read from the code (`XPathEvaluator`, not profiled; confirm with a profile recorded with
+`DebugNonSafepoints` or a counter first, see S70):
+
+- `and` and `or` are a `BinaryNode` without `tryEarlyEbv`: `getEbv` calls `evaluate`, which returns a boolean
+  sequence per operator, and `Atomizer.getEffectiveBooleanValue` reads it back. (Correction: `_bool` returns the
+  shared `TRUE_SEQ`/`FALSE_SEQ`, so nothing is allocated; the cost is the extra calls and the read-back.) The parser
+  nests a chain of n `or` operands into n binary nodes, so every element walks a recursion of up to 68 (v2) or 32
+  (v3) levels.
+- Nothing dispatches on the name: every operand tests `self::N` through a `PathNode` existence check
+  (`_existsInPath`), in order, until one is true. For an allowed element that is about half of all operands; for
+  the elements that are reported, all of them.
+- Each `parent::X[...]` level of a chain evaluates its predicate with a new focus context (`withFocus`) and goes
+  through the general step machinery, although the parent axis yields at most one node (position and size are 1).
+
+Proposal, in steps like S69 (each with a workload, `compare.sh` in both orders and the gates; every new fast path
+gets its line in the explanation of S68 and a differential property against a form that defeats it):
+
+1. **EBV of `and`/`or` without a sequence.** `BinaryNode` overrides `tryEarlyEbv` for `AND` and `OR` and returns the
+   combined `getEbv` of the operands; the same for the call of the built-in `fn:not` (correction: not `UnaryNode`,
+   which is the arithmetic `-x`/`+x`; `not (...)` is a `FunctionCallNode`, whose `evaluate` already answers it with
+   `_tryExistenceCall` as `_bool (!aArg.getEbv (aCtx))`, but without `tryEarlyEbv` a predicate `[not (...)]` reads it
+   back from that sequence). Flatten a chain of the same operator into one n-ary node at compile
+   time (iteratively), so a long chain is a loop and not a recursion. Small, safe, every predicate with `and`/`or`.
+2. **Dispatch a disjunction by the name in a `self::` test.** For an n-ary `or` whose operands are mostly
+   `self::QName` or `self::QName and R` (element name test without predicate), build at compile time a map from the
+   name to the operand indexes (in source order) plus the list of the other operands. At run time, if the context
+   item is an element, evaluate only the operands of its name and the other operands, in source order; an operand
+   whose `self::` test cannot be true is false without evaluating `R`, which the normal evaluation does as well. If
+   the context item is not a node, take the generic path, so that XPTY0020 is raised as before. This turns v2 into
+   the cost of v3 and v3 into one hash lookup per element. The same holds inside `not (...)` and for the operands of
+   an `and` (a `self::` test that is false decides it).
+3. **Parent chains as a walk up.** A predicate-free or boolean-predicate chain `parent::A[parent::B[...[not(parent::*)]]]`
+   in a boolean context is a test of the ancestors of one node: walk up with the name tests of the steps, as
+   `PatternMatcher.DirectPath.match` does for `/B/A/...` (including the S69 step 3 handling of predicates by their
+   effective boolean value and one focus per step), without building sequences. `not(parent::*)` on an element is
+   "the parent is not an element"; keep it as its own test, it is not the same as the pattern `/` (a parentless
+   element). A union of such chains for the same name, as in v3, can share the walk: decide the parent name once
+   and test only the chains that start with it (a trie over the parent names, built at compile time).
+4. **Measure.** After 1 to 3 the predicate forms should be at least as fast as v0 on phoxtrot; if they are, schopti
+   can offer the rewrite for all targets.
+
+Workload: a new `schematron` case `scope` with the three forms (v0, v2, v3) of one whitelist (about 70 paths under
+about 30 names, a document of a few thousand repeated lines with a few elements out of scope), checked against the
+number of reported elements computed in Java.
