@@ -84,6 +84,16 @@ final class XsdFacetSet
   /** @return <code>true</code> if any facet is declared at this step. */
   boolean any ()
   {
+    return hasConstrainingFacets () || !m_sWhiteSpace.isEmpty ();
+  }
+
+  /**
+   * @return <code>true</code> if a constraining facet other than whiteSpace is
+   *         set, i.e. one that {@link XsdFacetValidator#checkIn} can reject a
+   *         value for (go-xslt <code>!facetSet.none</code>).
+   */
+  boolean hasConstrainingFacets ()
+  {
     return m_bHasEnum ||
            m_bHasLength ||
            m_bHasMinLength ||
@@ -95,7 +105,6 @@ final class XsdFacetSet
            m_bHasTotalDigits ||
            m_bHasFractionDigits ||
            m_aPatterns.isNotEmpty () ||
-           !m_sWhiteSpace.isEmpty () ||
            !m_sExplicitTZ.isEmpty ();
   }
 

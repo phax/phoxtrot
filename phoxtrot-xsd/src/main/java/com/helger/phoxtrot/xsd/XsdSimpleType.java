@@ -19,6 +19,7 @@ package com.helger.phoxtrot.xsd;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
+import com.helger.annotation.concurrent.Immutable;
 import com.helger.annotation.concurrent.NotThreadSafe;
 import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.CommonsHashSet;
@@ -36,6 +37,30 @@ import com.helger.phoxtrot.xpath.value.EAtomicType;
 @NotThreadSafe
 final class XsdSimpleType implements IXsdType
 {
+  /**
+   * What the validation of a value needs of a type, computed once at the end
+   * of compilation (go-xslt <code>cacheSimpleTypes</code>), so that a value
+   * does not walk the base chain for it.
+   *
+   * @param prim
+   *        The resolved built-in primitive ({@link #resolvePrim ()}).
+   * @param whiteSpace
+   *        The effective whiteSpace ({@link #effectiveWhiteSpace ()}).
+   * @param acceptsEveryString
+   *        <code>true</code> if the validation can reject no value (see
+   *        {@link XsdSimpleTypeValidator#isEveryStringAccepted}).
+   * @param idLike
+   *        <code>true</code> if a value of the type can carry an ID, IDREF or
+   *        ENTITY: an atomic type with one of these primitives, or a list or
+   *        union.
+   */
+  @Immutable
+  record ValidationCache (@NonNull EAtomicType prim,
+                          @NonNull String whiteSpace,
+                          boolean acceptsEveryString,
+                          boolean idLike)
+  {}
+
   /**
    * The sentinel bound where an element/attribute <code>@type</code> or a list
    * <code>@itemType</code> names a component the schema set does not contain:
@@ -78,6 +103,14 @@ final class XsdSimpleType implements IXsdType
 
   /** XSD 1.1 xs:assertion facets declared at this restriction step. */
   ICommonsList <XsdAssertion> m_aAssertions = new CommonsArrayList <> ();
+
+  /**
+   * Set at the end of compilation ({@link #createValidationCache ()}) and
+   * never changed afterwards; <code>null</code> for a type created later (a
+   * built-in named by <code>xsi:type</code>) and for the {@link #ABSENT} and
+   * {@link #ERROR} sentinels, which take the general path.
+   */
+  ValidationCache m_aValidationCache;
 
   XsdSimpleType ()
   {}
@@ -187,6 +220,48 @@ final class XsdSimpleType implements IXsdType
       s = s.m_aBase;
     }
     return sBest;
+  }
+
+  /**
+   * Compute {@link #m_aValidationCache} from the compiled type. Called only by
+   * the compiler, at the end of compilation, when the type and its base chain
+   * no longer change.
+   */
+  void createValidationCache ()
+  {
+    final EAtomicType ePrim = resolvePrim ();
+    final boolean bIDLike = m_eVariety != EXsdVariety.ATOMIC ||
+                            ePrim == EAtomicType.ID ||
+                            ePrim == EAtomicType.IDREF ||
+                            ePrim == EAtomicType.ENTITY;
+    m_aValidationCache = new ValidationCache (ePrim,
+                                              effectiveWhiteSpace (),
+                                              XsdSimpleTypeValidator.isEveryStringAccepted (this),
+                                              bIDLike);
+  }
+
+  /**
+   * @return The resolved built-in primitive: the cached one if there is a
+   *         cache, else {@link #resolvePrim ()}.
+   */
+  @NonNull
+  EAtomicType getCachedPrim ()
+  {
+    final ValidationCache aCache = m_aValidationCache;
+    // Fast path: the primitive was resolved at the end of compilation
+    return aCache != null ? aCache.prim () : resolvePrim ();
+  }
+
+  /**
+   * @return The effective whiteSpace: the cached one if there is a cache, else
+   *         {@link #effectiveWhiteSpace ()}.
+   */
+  @NonNull
+  String getCachedWhiteSpace ()
+  {
+    final ValidationCache aCache = m_aValidationCache;
+    // Fast path: the whiteSpace was computed at the end of compilation
+    return aCache != null ? aCache.whiteSpace () : effectiveWhiteSpace ();
   }
 
   /**

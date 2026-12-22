@@ -1404,6 +1404,66 @@ final class XsdCompiler
   }
 
   /**
+   * go-xslt <code>cacheSimpleTypes</code>: create the validation cache
+   * ({@link XsdSimpleType#createValidationCache ()}) of every simple type
+   * reachable from the global components and from every complex type, named
+   * or anonymous, through base types, list items, union members, simple
+   * content, attribute uses, particles, model groups, local element
+   * declarations and type alternatives. Iterative, each component visited
+   * once. The {@link XsdSimpleType#ABSENT} and {@link XsdSimpleType#ERROR}
+   * sentinels are shared by all schemas and keep no cache. A type that is not
+   * reached keeps none either and is validated by the general path.
+   */
+  private void _createValidationCaches ()
+  {
+    final ICommonsSet <Object> aSeen = new CommonsHashSet <> ();
+    final ICommonsList <Object> aStack = new CommonsArrayList <> ();
+    aStack.addAll (m_aSchema.m_aTypes.values ());
+    aStack.addAll (m_aAllCTs);
+    for (final XsdElementDecl aDecl : m_aSchema.m_aElements.values ())
+      aStack.add (aDecl);
+    for (final XsdAttributeDecl aDecl : m_aSchema.m_aAttributes.values ())
+      aStack.add (aDecl.m_aType);
+    while (aStack.isNotEmpty ())
+    {
+      final Object aCur = aStack.removeLast ();
+      if (aCur == null || aCur == XsdSimpleType.ABSENT || aCur == XsdSimpleType.ERROR || !aSeen.add (aCur))
+        continue;
+      switch (aCur)
+      {
+        case final XsdSimpleType aST ->
+        {
+          aST.createValidationCache ();
+          aStack.add (aST.m_aBase);
+          aStack.add (aST.m_aItem);
+          aStack.addAll (aST.m_aMembers);
+        }
+        case final XsdComplexType aCT ->
+        {
+          aStack.add (aCT.m_aBaseType);
+          aStack.add (aCT.m_aSimpleType);
+          for (final XsdAttributeUse aUse : aCT.m_aAttrUses)
+            if (aUse.m_aDecl != null)
+              aStack.add (aUse.m_aDecl.m_aType);
+          aStack.add (aCT.m_aParticle);
+        }
+        case final XsdParticle aParticle -> aStack.add (aParticle.m_aTerm);
+        case final XsdModelGroup aGroup -> aStack.addAll (aGroup.m_aParticles);
+        case final XsdElementDecl aDecl ->
+        {
+          aStack.add (aDecl.m_aType);
+          for (final XsdTypeAlternative aAlt : aDecl.m_aAlternatives)
+            aStack.add (aAlt.m_aType);
+        }
+        default ->
+        {
+          // Wildcards and other terms carry no simple type
+        }
+      }
+    }
+  }
+
+  /**
    * Compile a schema set (go-xslt <code>compile</code>).
    *
    * @param aSources
@@ -1726,6 +1786,8 @@ final class XsdCompiler
             throw invalid ("e-props-correct.5",
                            "a type alternative of " + aDecl.m_aName + " is not derived from its declared type");
         }
+    // The schema is complete: no component changes after this point
+    _createValidationCaches ();
     return m_aSchema;
   }
 }

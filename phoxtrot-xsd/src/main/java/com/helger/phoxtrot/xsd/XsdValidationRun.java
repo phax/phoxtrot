@@ -692,7 +692,7 @@ final class XsdValidationRun
     {
       case ATOMIC:
       {
-        final EAtomicType ePrim = aType.resolvePrim ();
+        final EAtomicType ePrim = aType.getCachedPrim ();
         if (ePrim != EAtomicType.ID && ePrim != EAtomicType.IDREF && ePrim != EAtomicType.ENTITY)
           return; // (and spare collapsing a value that may be megabytes long)
         final String sV = XsdWhiteSpace.apply (XsdWhiteSpace.COLLAPSE, sValue);
@@ -773,6 +773,10 @@ final class XsdValidationRun
                      @Nullable final IXdmNode aBind,
                      @NonNull final IXdmNode aSource)
   {
+    // Fast path: the cache tells that a value of the type carries no ID,
+    // IDREF or ENTITY, which is the answer for nearly every value
+    if (aType == null || (aType.m_aValidationCache != null && !aType.m_aValidationCache.idLike ()))
+      return;
     _noteIDValues (aType, sValue, aBind, aSource, 0);
   }
 
