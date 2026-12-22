@@ -68,6 +68,9 @@ public final class XdmParserBytesTest
     assertEquals (-1, _start ("<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><a/>"));
     assertEquals (-1, _start ("<?xml version=\"1.0\" encoding=\"UTF8\"?><a/>"));
     assertEquals (-1, _start ("<?xml version=\"1.0\" encoding=\"UTF-16\"?><a/>"));
+    // Malformed encoding declarations: the parser rejects them, they must not be read as UTF-8
+    assertEquals (-1, _start ("<?xml version=\"1.0\" encoding=\"'TF-8\"?><a/>"));
+    assertEquals (-1, _start ("<?xml version=\"1.0\" encoding=UTF-8?><a/>"));
     assertEquals (-1, _start ("<?xml version=\"1.0\"" + " ".repeat (600) + "?><a/>"));
     assertEquals (-1, _start ("x<a/>"));
     assertEquals (-1, _start (""));

@@ -864,12 +864,20 @@ public class XdmParser
         }
       if (nEnd < 0)
         return -1;
-      final Matcher aMatcher = ENCODING_DECLARATION.matcher (new String (aBytes,
-                                                                         nStart,
-                                                                         nEnd - nStart,
-                                                                         StandardCharsets.ISO_8859_1));
-      if (aMatcher.find () && !"UTF-8".equalsIgnoreCase (aMatcher.group (2)))
-        return -1;
+      final String sDeclaration = new String (aBytes, nStart, nEnd - nStart, StandardCharsets.ISO_8859_1);
+      final Matcher aMatcher = ENCODING_DECLARATION.matcher (sDeclaration);
+      if (aMatcher.find ())
+      {
+        if (!"UTF-8".equalsIgnoreCase (aMatcher.group (2)))
+          return -1;
+      }
+      else
+      {
+        // Fail closed: an encoding declaration of another form (a quote inside the value, no
+        // quotes) is left to the parser, which rejects it, instead of reading it as UTF-8
+        if (sDeclaration.contains ("encoding"))
+          return -1;
+      }
     }
     return nStart;
   }
