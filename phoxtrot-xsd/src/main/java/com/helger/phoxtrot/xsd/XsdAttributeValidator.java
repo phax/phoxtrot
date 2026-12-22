@@ -228,10 +228,14 @@ final class XsdAttributeValidator
   {
     final XsdEffectiveAttributes aEff = aRun.getSchema ().effectiveAttrs (aType);
     final ICommonsList <XsdAttributeUse> aUses = aEff.uses ();
+    final int nAttrs = aElement.getAttributeCount ();
+    // Fast path: no attribute to check and no use that could be missing or
+    // supply a value, so both loops below would be empty
+    if (nAttrs == 0 && aUses.isEmpty ())
+      return;
     final XsdWildcard aWC = aEff.wildcard ();
     final AttrUseIndex aIndex = new AttrUseIndex (aUses);
     int nIDCount = 0;
-    final int nAttrs = aElement.getAttributeCount ();
     for (int nAttr = 0; nAttr < nAttrs; nAttr++)
     {
       final IXdmNode aAttr = aElement.getAttributeAtIndex (nAttr);

@@ -458,7 +458,9 @@ final class XsdInstanceValidator
                                               @NonNull final IXdmNode aElement,
                                               @NonNull final XsdSimpleType aType)
   {
-    if (aDecl != null && !_hasValueConstraintContent (aElement))
+    // The content is looked at only for a declaration with a value constraint
+    // (few have one): without one the value is the text
+    if (aDecl != null && (aDecl.m_bHasFixed || aDecl.m_bHasDefault) && !_hasValueConstraintContent (aElement))
     {
       String sSupplied = null;
       if (aDecl.m_bHasFixed)
