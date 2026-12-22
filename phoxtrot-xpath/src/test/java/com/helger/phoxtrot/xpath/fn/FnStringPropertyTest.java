@@ -262,6 +262,22 @@ public final class FnStringPropertyTest
     });
   }
 
+  /**
+   * The char translation of <code>translate</code> (map and translation strings without
+   * surrogates) gives the same as the code point translation, also for strings with surrogate
+   * pairs and for strings without a char of the map string (returned as they are).
+   */
+  @Test
+  public void testTranslateCharsMatchesCodePoints ()
+  {
+    final IGenerator <String> aShort = _specialStrings (6).filter (x -> x.chars ().noneMatch (c -> Character.isSurrogate ((char) c)));
+    new PropertyChecker ().setTries (3000).forAll (STRINGS, aShort, aShort, (s, sMap, sTrans) -> {
+      final String sMsg = "'" + s + "' '" + sMap + "' '" + sTrans + "'";
+      assertEquals (sMsg, FnString.translateCodePoints (s, sMap, sTrans), FnString.translateChars (s, sMap, sTrans));
+      assertEquals (sMsg, _translate (s, sMap, sTrans), FnString.translateChars (s, sMap, sTrans));
+    });
+  }
+
   @NonNull
   private static String _normalizeSpace (@NonNull final String s)
   {
