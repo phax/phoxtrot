@@ -341,6 +341,61 @@ final class JsonParser
   }
 
   /**
+   * Find the end of the leading part of a string token that
+   * {@link #_emit(StringBuilder, int, String)} would copy unchanged: no
+   * quote, no backslash, no control character (an error), only XML
+   * characters (a surrogate only as part of a pair), and with the escape
+   * option no C1 control character (U+007F to U+009F), which it escapes.
+   *
+   * @param nStart
+   *        The index of the first character after the opening quote.
+   * @return The index of the first character that ends the part: the closing
+   *         quote, a character that needs the per-character path, or the end
+   *         of the input.
+   */
+  private int _getPlainEnd (final int nStart)
+  {
+    final String s = m_sInput;
+    final int nLen = s.length ();
+    int i = nStart;
+    while (i < nLen)
+    {
+      final char c = s.charAt (i);
+      if (c < 0x20 || c == '"' || c == '\\')
+        return i;
+      // Printable ASCII, the common case
+      if (c < 0x7F)
+      {
+        i++;
+        continue;
+      }
+      if (c <= 0x9F)
+      {
+        // C1 controls are XML characters, but the escape option escapes them
+        if (m_bEscape)
+          return i;
+        i++;
+        continue;
+      }
+      if (c < 0xD800 || (c >= 0xE000 && c <= 0xFFFD))
+      {
+        i++;
+        continue;
+      }
+      // A surrogate pair is a supplementary character, always an XML character
+      if (Character.isHighSurrogate (c) && i + 1 < nLen && Character.isLowSurrogate (s.charAt (i + 1)))
+      {
+        i += 2;
+        continue;
+      }
+      // A lone surrogate, U+FFFE or U+FFFF: replaced, escaped or passed to
+      // the fallback
+      return i;
+    }
+    return i;
+  }
+
+  /**
    * Parse a string token. m_nPos is at the opening quote.
    * Sets m_bLastEscaped when the result contains a backslash escape.
    */
@@ -348,8 +403,21 @@ final class JsonParser
   private String _string ()
   {
     m_nPos++;
-    final StringBuilder aSB = new StringBuilder ();
     final String s = m_sInput;
+    final int nPlainEnd = _getPlainEnd (m_nPos);
+    // Fast path: a string that needs no decoding, replacement or escaping is
+    // its text as written (it contains no backslash, so nothing is escaped)
+    if (nPlainEnd < s.length () && s.charAt (nPlainEnd) == '"')
+    {
+      final String ret = s.substring (m_nPos, nPlainEnd);
+      m_nPos = nPlainEnd + 1;
+      m_bLastEscaped = false;
+      return ret;
+    }
+    // The plain part is copied as it is; the rest character by character
+    final StringBuilder aSB = new StringBuilder (nPlainEnd - m_nPos + 16);
+    aSB.append (s, m_nPos, nPlainEnd);
+    m_nPos = nPlainEnd;
     while (true)
     {
       if (m_nPos >= s.length ())
