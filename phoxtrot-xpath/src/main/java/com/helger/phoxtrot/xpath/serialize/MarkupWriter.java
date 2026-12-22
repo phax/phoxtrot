@@ -368,19 +368,71 @@ final class MarkupWriter
   }
 
   /**
-   * With the xml and xhtml methods and XML 1.0: a non-whitespace C0 control character cannot be
-   * written in any form (Serialization 3.1 section 4).
+   * @param cp
+   *        A code point (a surrogate without its pair stands for itself).
+   * @param bXml11
+   *        <code>true</code> for XML 1.1, <code>false</code> for XML 1.0.
+   * @return <code>true</code> if the character matches the production Char of the XML version
+   *         (XML 1.0 and XML 1.1 section 2.2), so that it can appear in a document in some form,
+   *         literally or as a character reference: not U+0000, no surrogate code point, not U+FFFE
+   *         or U+FFFF, and with XML 1.0 none of the non-whitespace C0 controls #x1 to #x1F.
+   */
+  private static boolean _isXmlChar (final int cp, final boolean bXml11)
+  {
+    if (cp < 0x20)
+      return cp == 0x9 || cp == 0xA || cp == 0xD || (bXml11 && cp != 0);
+    if (cp < 0xD800)
+      return true;
+    if (cp < 0xE000)
+      return false;
+    return cp != 0xFFFE && cp != 0xFFFF;
+  }
+
+  /**
+   * @param cp
+   *        A code point (a surrogate without its pair stands for itself).
+   * @param bXml11
+   *        <code>true</code> for XML 1.1, <code>false</code> for XML 1.0.
+   * @return <code>true</code> if the character may appear literally in a document of the XML
+   *         version: a character of {@link #_isXmlChar(int, boolean)} that with XML 1.1 is no
+   *         RestrictedChar (#x1 to #x1F bar tab, LF and CR, #x7F to #x9F bar NEL), which XML 1.1
+   *         only allows as a character reference (XML 1.1 section 2.2).
+   */
+  private static boolean _isLiteralXmlChar (final int cp, final boolean bXml11)
+  {
+    if (bXml11 &&
+        ((cp >= 0x1 && cp <= 0x1F && cp != 0x9 && cp != 0xA && cp != 0xD) || (cp >= 0x7F && cp <= 0x9F && cp != 0x85)))
+      return false;
+    return _isXmlChar (cp, bXml11);
+  }
+
+  /**
+   * @return The SERE0006 error for a character that the XML version of the output does not allow
+   *         where it is to be written.
+   */
+  @NonNull
+  private XPathException _createSere0006 (final int cp, @NonNull final String sWhere)
+  {
+    return XPathException.of ("SERE0006",
+                              "The character #x" +
+                                          Integer.toHexString (cp).toUpperCase (Locale.ROOT) +
+                                          " cannot be serialized as XML " +
+                                          (m_bXml11 ? "1.1" : "1.0") +
+                                          sWhere);
+  }
+
+  /**
+   * With the xml and xhtml methods: a character that is no character of the XML version of the
+   * output (see {@link #_isXmlChar(int, boolean)}) cannot be written in any form, not even as a
+   * character reference (Serialization 3.1 section 5.1.1). Nothing is checked with the html method.
    *
    * @throws XPathException
    *         SERE0006 for such a character
    */
-  private void _checkXml10Char (final int cp)
+  private void _checkXmlChar (final int cp)
   {
-    if (!m_bXml11 && !m_bHtml && cp >= 0x1 && cp <= 0x1F && cp != 0x9 && cp != 0xA && cp != 0xD)
-      throw XPathException.of ("SERE0006",
-                               "The character #x" +
-                                           Integer.toHexString (cp).toUpperCase (Locale.ROOT) +
-                                           " cannot be serialized as XML 1.0");
+    if (!m_bHtml && !_isXmlChar (cp, m_bXml11))
+      throw _createSere0006 (cp, "");
   }
 
   /**
@@ -390,12 +442,14 @@ final class MarkupWriter
    * {@link #_isAlwaysReferenced(int)}), with the html method the C1 controls #x80 to #x9F.
    *
    * @throws XPathException
-   *         SERE0006 for a C0 control character with XML 1.0
+   *         SERE0006 with the xml and xhtml methods for a character that is no character of the
+   *         XML version (see {@link #_checkXmlChar(int)}), e.g. a C0 control character with XML 1.0
    */
   private void _appendChar (@NonNull final StringBuilder aSB, final int cp)
   {
     // Fast path: from U+00A0 on, only LINE SEPARATOR is one of the control
-    // characters checked here, so the rest needs the encoding check only
+    // characters checked here, so the rest needs the encoding check only,
+    // bar the few code points from U+D800 on that are no XML characters
     if (cp < 0xA0 || cp == 0x2028)
     {
       if (m_bHtml)
@@ -408,7 +462,7 @@ final class MarkupWriter
       }
       else
       {
-        _checkXml10Char (cp);
+        _checkXmlChar (cp);
         if (_isAlwaysReferenced (cp))
         {
           _charRef (aSB, cp);
@@ -416,6 +470,10 @@ final class MarkupWriter
         }
       }
     }
+    else
+      // Surrogates without their pair, U+FFFE and U+FFFF are no XML characters
+      if (cp >= 0xD800 && (cp <= 0xDFFF || cp == 0xFFFE || cp == 0xFFFF))
+        _checkXmlChar (cp);
 
     if (!m_aCharset.canEncode (cp))
       _charRef (aSB, cp);
@@ -432,7 +490,8 @@ final class MarkupWriter
    * every other character goes through {@link #_appendChar(StringBuilder, int)}.
    *
    * @throws XPathException
-   *         SERE0006 for a C0 control character with XML 1.0
+   *         SERE0006 with the xml and xhtml methods for a character that is no character of the
+   *         XML version, e.g. a C0 control character with XML 1.0
    */
   private void _escapeText (@NonNull final StringBuilder aSB, @NonNull final String s)
   {
@@ -505,7 +564,14 @@ final class MarkupWriter
   /**
    * Write text with disable-output-escaping: written as it is, except that a character the encoding
    * cannot represent is written as a character reference, since the request to disable output
-   * escaping is ignored for it (XSLT 3.0 section 26.2).
+   * escaping is ignored for it (XSLT 3.0 section 26.2). With the xml and xhtml methods the same
+   * holds for a character XML 1.1 allows only as a character reference (RestrictedChar), while a
+   * character that is no character of the XML version cannot be written in any form
+   * (Serialization 3.1 section 5.1.1).
+   *
+   * @throws XPathException
+   *         SERE0006 with the xml and xhtml methods for a character that is no character of the
+   *         XML version, e.g. a C0 control character with XML 1.0
    */
   private void _writeUnescaped (@NonNull final StringBuilder aSB, @NonNull final String s)
   {
@@ -513,10 +579,22 @@ final class MarkupWriter
     {
       final int cp = s.codePointAt (i);
       i += Character.charCount (cp);
-      if (!m_aCharset.canEncode (cp))
-        _charRef (aSB, cp);
+      // Fast path: printable ASCII is allowed literally by both XML versions
+      // and can be encoded by every output encoding
+      if (cp >= 0x20 && cp < 0x7F)
+        aSB.append ((char) cp);
       else
-        aSB.appendCodePoint (cp);
+        if (!m_bHtml && !_isLiteralXmlChar (cp, m_bXml11))
+        {
+          _checkXmlChar (cp);
+          // An XML 1.1 RestrictedChar: only a character reference can carry it
+          _charRef (aSB, cp);
+        }
+        else
+          if (!m_aCharset.canEncode (cp))
+            _charRef (aSB, cp);
+          else
+            aSB.appendCodePoint (cp);
     }
   }
 
@@ -528,7 +606,8 @@ final class MarkupWriter
    * they are.
    *
    * @throws XPathException
-   *         SERE0006 for a C0 control character with XML 1.0
+   *         SERE0006 with the xml and xhtml methods for a character that is no character of the
+   *         XML version, e.g. a C0 control character with XML 1.0
    */
   private void _escapeAttr (@NonNull final StringBuilder aSB, @NonNull final String s)
   {
@@ -1025,7 +1104,8 @@ final class MarkupWriter
    * {@link #_isAlwaysReferenced(int)}. The character map is not applied.
    *
    * @throws XPathException
-   *         SERE0006 for a C0 control character with XML 1.0
+   *         SERE0006 with the xml and xhtml methods for a character that is no character of the
+   *         XML version, e.g. a C0 control character with XML 1.0
    */
   private void _writeCData (@NonNull final String sText)
   {
@@ -1041,7 +1121,7 @@ final class MarkupWriter
         bAsIs = true;
       else
       {
-        _checkXml10Char (cp);
+        _checkXmlChar (cp);
         bAsIs = cp != 0xD && !_isAlwaysReferenced (cp) && m_aCharset.canEncode (cp);
       }
       if (!bAsIs)
@@ -1098,24 +1178,31 @@ final class MarkupWriter
    * neither XML nor HTML recognises character references: written as it is.
    *
    * @throws XPathException
-   *         SERE0008 for a character the encoding cannot represent, unless the check is switched
-   *         off (see {@link #setCheckCommentEncoding(boolean)})
+   *         SERE0006 with the xml and xhtml methods for a character the XML version does not allow
+   *         literally (see {@link #_isLiteralXmlChar(int, boolean)}): with XML 1.0 a C0 control
+   *         character, with XML 1.1 also a C1 control character other than NEL (Serialization 3.1
+   *         section 5.1.1); SERE0008 for a character the encoding cannot represent, unless the
+   *         check is switched off (see {@link #setCheckCommentEncoding(boolean)})
    */
   private void _appendUnreferenced (@NonNull final String s, @NonNull final String sContext)
   {
-    if (m_bCheckCommentEncoding)
-      for (int i = 0; i < s.length ();)
-      {
-        final int cp = s.codePointAt (i);
-        i += Character.charCount (cp);
-        // Fast path: ASCII is encodable in every output encoding (OutputCharset.canEncode)
-        if (cp >= 0x80 && !m_aCharset.canEncode (cp))
-          throw XPathException.of ("SERE0008",
-                                   "The character U+" +
-                                               Integer.toHexString (cp) +
-                                               " cannot be represented in the output encoding inside " +
-                                               sContext);
-      }
+    for (int i = 0; i < s.length ();)
+    {
+      final int cp = s.codePointAt (i);
+      i += Character.charCount (cp);
+      // Fast path: printable ASCII is allowed literally by both XML versions
+      // and can be encoded by every output encoding (OutputCharset.canEncode)
+      if (cp >= 0x20 && cp < 0x7F)
+        continue;
+      if (!m_bHtml && !_isLiteralXmlChar (cp, m_bXml11))
+        throw _createSere0006 (cp, " inside " + sContext);
+      if (m_bCheckCommentEncoding && cp >= 0x80 && !m_aCharset.canEncode (cp))
+        throw XPathException.of ("SERE0008",
+                                 "The character U+" +
+                                             Integer.toHexString (cp) +
+                                             " cannot be represented in the output encoding inside " +
+                                             sContext);
+    }
     m_aSB.append (s);
   }
 

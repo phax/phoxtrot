@@ -302,6 +302,22 @@ public final class XsltTransformToTest
     assertEquals (1, ResultDrain.getDrainedRunCount () - nBefore);
     assertTrue (aSW.toString (), aSW.toString ().endsWith ("><a>x</a><b>"));
 
+    // The same for a comment and a processing instruction, which take no character reference
+    for (final String sInstruction : new String [] { "<xsl:comment select='codepoints-to-string((120, 1))'/>",
+                                                     "<xsl:processing-instruction name='p' select='codepoints-to-string((120, 1))'/>" })
+    {
+      final String sNoReference = XsltTestHelper.SHEET +
+                                  "<xsl:output method='xml'/>" +
+                                  "<xsl:template name='xsl:initial-template'><out><a>x</a>" +
+                                  sInstruction +
+                                  "</out></xsl:template>" +
+                                  XsltTestHelper.END;
+      assertEquals (sInstruction, "SERE0006", XsltTestHelper.errorCode (sNoReference, null));
+      final long nBeforeNoReference = ResultDrain.getDrainedRunCount ();
+      assertEquals (sInstruction, "SERE0006", _errorCode (sNoReference, null, new StringWriter ()));
+      assertEquals (1, ResultDrain.getDrainedRunCount () - nBeforeNoReference);
+    }
+
     // A dynamic error later in the run takes precedence, as without draining
     final String sLater = XsltTestHelper.SHEET +
                           "<xsl:output method='xml'/>" +
