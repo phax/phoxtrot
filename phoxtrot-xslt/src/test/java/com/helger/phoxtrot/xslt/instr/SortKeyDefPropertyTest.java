@@ -258,8 +258,8 @@ public final class SortKeyDefPropertyTest
     try
     {
       final StringBuilder aSB = new StringBuilder ();
-      for (final int n : SortKeyDef.getSortOrder (aValues, nItems, aSettings, aCtx, bSpecialise))
-        aSB.append (n).append (',');
+      for (final Integer aIdx : SortKeyDef.getSortOrder (aValues, nItems, aSettings, aCtx, bSpecialise))
+        aSB.append (aIdx.intValue ()).append (',');
       return aSB.toString ();
     }
     catch (final XPathException ex)
@@ -325,9 +325,9 @@ public final class SortKeyDefPropertyTest
                                    XdmAtomic.dbl (0.0) };
     final SortKeyDef.Settings aAscending = new SortKeyDef.Settings (false, null, 0, null);
     final SortKeyDef.Settings aDescending = new SortKeyDef.Settings (true, null, 0, null);
-    assertArrayEquals (new int [] { 3, 4, 5, 1, 0, 2 },
+    assertArrayEquals (new Integer [] { Integer.valueOf (3), Integer.valueOf (4), Integer.valueOf (5), Integer.valueOf (1), Integer.valueOf (0), Integer.valueOf (2) },
                        SortKeyDef.getSortOrder (aValues, 6, new SortKeyDef.Settings [] { aAscending, aAscending }, aCtx, true));
-    assertArrayEquals (new int [] { 0, 2, 4, 5, 1, 3 },
+    assertArrayEquals (new Integer [] { Integer.valueOf (0), Integer.valueOf (2), Integer.valueOf (4), Integer.valueOf (5), Integer.valueOf (1), Integer.valueOf (3) },
                        SortKeyDef.getSortOrder (aValues, 6, new SortKeyDef.Settings [] { aDescending, aAscending }, aCtx, true));
   }
 }
