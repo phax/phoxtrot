@@ -681,8 +681,7 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   of the nearest declaring ancestor-or-self, remembered for the last such element (relies on declarations not
   changing within a run); `key()` takes the resolved name (`Engine.getRecentKeyName`) and the index and settings
   (`findKeyNodes`, two slots, `getKeyFullLookupCount` for tests) from the last two lookups, only successful
-  resolutions are kept so XTDE1260/XTDE0640 stay; `SortKeyDef.getSortOrder` decides each sort key once (STRING/
-  DOUBLE/LONG/GENERIC, `getSpecialisedColumnCount`) and compares a specialised key on the payloads; literal attributes
+  resolutions are kept so XTDE1260/XTDE0640 stay; literal attributes
   go in at once (`ContentOutput.appendNewAttributes`) only without attribute sets, for at least 2 unprefixed
   attributes without a namespace whose names are distinct after xsl:namespace-alias (namespace-alias-1909), deep
   copies use `IXdmNode.addAttributes`.

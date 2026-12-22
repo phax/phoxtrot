@@ -200,8 +200,6 @@ Avoid:
   item type, so a recursion over `$params[position() > 1]` checks its parameter once.
 - **Sort a sequence with `xsl:for-each` + `xsl:sort` + `<xsl:sequence select="."/>`** and nothing else in the body:
   this shape is recognised and appends the sorted items at once.
-- **Sort keys of one type**: a sort key whose values are all strings (codepoint collation, no `case-order`), all
-  doubles or all integers is compared without the generic comparison; mixed types fall back to it.
 - **Plain literal attributes**: a literal result element with several unprefixed attributes and no
   `xsl:use-attribute-sets` gets its attributes added at once.
 - **Keep `xsl:result-document` out of stylesheets whose principal result should be streamed**: its presence switches

@@ -3169,7 +3169,7 @@ number of reported elements computed in Java.
 Status: done (2026-12-22), every row and both bugs, in five branches merged into main, plus two follow-ups found by
 measuring the merge: the one-pass `XdmMap.Builder` build allocated more for small maps (`serialize-json` +15 %;
 now only from 16 entries on, `db4f391`) and `xsl:sort` copied the order and the key columns (recursion cases with a
-sort +5 % allocation; now on the payloads, `a675a26`). Not ported: go-xslt `86c63ee` (one-pass leaf) and
+sort +5 % allocation; now on the payloads, `a675a26`; the sort specialisation was later reverted, S78). Not ported: go-xslt `86c63ee` (one-pass leaf) and
 the byte-level tail writes of the serializer (no gain in Java, `_escapeText` already appends runs). `key()` keeps the
 last two lookups per run instead of resolving the name at compile time. The XSD white space bug is in go-xslt too
 (reproduced at `3a5a22c` with a Go test, `nonWSText`/`strings.TrimSpace` in `internal/xsd/instance.go`; not filed).
@@ -3189,8 +3189,8 @@ figure):
 | xslt `identity-rule` (10,000) | 0.70 | 0.68 |
 | xslt `dispatch`, `keys`, `muenchian` (10,000) | 0.77, 0.88, 0.89 | 1.01, 0.99, 0.96 |
 | xslt `serialize-xml`, `-html`, `-json` (10,000) | 1.00, 0.91, 0.97 | 0.91, 1.01, 0.97 |
-| xslt `sort` (10,000, 5 forks) | 0.79 to 1.09 between runs | 1.02 |
-| xslt `recursion` (10,000) | 1.09 (each branch alone 0.68 to 1.11) | 0.99 |
+| xslt `sort` (10,000, 5 forks, quiet machine) | 0.96 | 1.00 |
+| xslt `recursion` (10,000, 5 forks, quiet machine) | 1.01 | 1.00 |
 | xpath `aggregates`, `string-equals`, `translate` (1,000, 1 fork) | 0.78, 0.93, 0.77 | 0.48, 0.62, 0.60 |
 | xpath `format-date`, `format-date-names` (1,000, 1 fork) | 0.74, 0.74 | 0.82, 0.67 |
 | recursion `tail`, `subsequence` (1 fork) | 0.83, 0.86 | 0.34, 0.34 |
@@ -3198,9 +3198,9 @@ figure):
 | json `parse`, `lookup`, `json-to-xml`, `xml-to-json` | 0.72, 0.75, 0.76, 0.81 | 0.80, 0.83, 0.77, 0.92 |
 | xsd 1.0 / 1.1 (10,000) | 0.97 / 0.98 | 0.95 / 0.94 |
 
-The `recursion` and `sort` times could not be resolved on this machine (the base alone moved between 4.3 and 6.8 ms
-and between 21 and 33 ms); the sort specialisation shows no gain on `sort` (two keys), which a quieter machine should
-confirm or revert.
+The `sort` and `recursion` rows are from a rerun on a quiet machine (in the first runs the base alone moved between 4.3
+and 6.8 ms and between 21 and 33 ms). The sort specialisation (go-xslt `d291717`) showed no measurable gain there and
+was reverted (S78).
 
 Found by reading `00ea394..3a5a22c` of go-xslt (`upstream/main` on 2026-12-22; `00ea394` was `upstream/main` when S55
 was written): 170 commits, released as v0.5.0 (performance rounds 13 to 22 in one release; rounds 13 to 15 were already
@@ -3244,3 +3244,30 @@ Bugs found while checking (both older than this range):
 
 Suggested order: the two bugs, then the high rows, each with a differential test against the general path; the JSON
 rows need a JSON round trip benchmark case first.
+
+### S78 - Sort keys compared by column kind (go-xslt `d291717`): tried and reverted
+
+Status: reverted (2026-12-22). Not to be tried again without a workload whose run time is dominated by sort
+comparisons.
+
+What was tried (S77, `4c4617e` and `a675a26`): `SortKeyDef.getSortOrder` decided once per sort key whether all its
+values were strings under the codepoint collation without `case-order`, all `xs:double`/`xs:float` or all integers
+that fit into a `long`, and compared such a key on the payloads (code point order; doubles with NaN first and -0 equal
+to 0; `Long.compare`) instead of calling `AtomicComparator.compareForOrder` per pair; a key with mixed types took the
+generic comparison. `SortKeyDefPropertyTest` compared it with the generic form. The first version kept the key values
+in extra column arrays and copied the order into an `int []`, which made the recursion cases with a sort allocate 5 %
+more; `a675a26` removed both.
+
+Measured on a quiet machine (`compare.sh`, `-prof gc`, 5 forks) between `403ee1b` and the same commit with both
+commits reverted:
+
+| Case | Time without -> with | Allocation |
+| ---- | -------------------: | ---------: |
+| xslt `sort` (10,000) | 1.12 with one order of the commits, 0.98 with the other | 0.98, 1.01 |
+| recursion `sort` | 250.8 +- 5.6 -> 248.2 +- 4.7 ms (0.99) | 0.98 |
+| recursion `function` | 265.6 +- 6.0 -> 259.2 +- 4.7 ms (0.98) | 0.98 |
+
+The xslt `sort` case moved by about 10 % between the two orders, the recursion cases stay within their error. No
+measurable gain for about 300 lines of code and a property test, so both commits were reverted; `SortKeyDef` is again
+the form before S77 (key values in one flat array, NaN tested by the payload type). Why the gain is not visible was not
+profiled.

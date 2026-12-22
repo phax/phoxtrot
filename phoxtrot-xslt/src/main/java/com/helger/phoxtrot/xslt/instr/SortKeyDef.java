@@ -16,21 +16,17 @@
  */
 package com.helger.phoxtrot.xslt.instr;
 
-import java.math.BigInteger;
-import java.util.Arrays;
 import java.util.Locale;
-import java.util.concurrent.atomic.AtomicLong;
 
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
 import com.helger.annotation.concurrent.Immutable;
-import com.helger.annotation.style.VisibleForTesting;
+import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.ICommonsList;
 import com.helger.phoxtrot.xpath.XPathException;
 import com.helger.phoxtrot.xpath.collation.CollationRegistry;
 import com.helger.phoxtrot.xpath.collation.ICollation;
-import com.helger.phoxtrot.xpath.context.DynamicContext;
 import com.helger.phoxtrot.xpath.ops.AtomicCaster;
 import com.helger.phoxtrot.xpath.ops.AtomicComparator;
 import com.helger.phoxtrot.xpath.ops.Atomizer;
@@ -57,9 +53,6 @@ import com.helger.phoxtrot.xslt.tree.XsltNames;
 @Immutable
 public final class SortKeyDef
 {
-  // The sort key columns compared by a specialised comparison, for tests
-  private static final AtomicLong SPECIALISED_COLUMNS = new AtomicLong (0);
-
   private final XslElement m_aElement;
   private final XPathExpr m_aSelect;
   private final SequenceConstructor m_aBody;
@@ -164,8 +157,7 @@ public final class SortKeyDef
 
   /** The evaluated attributes of a sort key. */
   @Immutable
-  @VisibleForTesting
-  record Settings (boolean descending, @Nullable String dataType, int caseOrder, @Nullable ICollation collation)
+  private record Settings (boolean descending, @Nullable String dataType, int caseOrder, @Nullable ICollation collation)
   {}
 
   /**
@@ -403,7 +395,7 @@ public final class SortKeyDef
   private static int _compare (@Nullable final XdmAtomic a,
                                @Nullable final XdmAtomic b,
                                @NonNull final Settings aSettings,
-                               @NonNull final DynamicContext aCtx)
+                               @NonNull final XsltContext aCtx)
   {
     if (a == null || b == null)
       return a == null ? b == null ? 0 : -1 : 1;
@@ -415,7 +407,7 @@ public final class SortKeyDef
       return _compareCase (a.getString (), b.getString (), aSettings.caseOrder ());
     try
     {
-      return AtomicComparator.compareForOrder (a, b, aSettings.collation (), aCtx);
+      return AtomicComparator.compareForOrder (a, b, aSettings.collation (), aCtx.getDynamicContext ());
     }
     catch (final XPathException ex)
     {
@@ -489,7 +481,7 @@ public final class SortKeyDef
     {
       for (int k = 0; k < m_aSettings.length; ++k)
       {
-        int c = _compare (a[k], b[k], m_aSettings[k], m_aCtx.getDynamicContext ());
+        int c = _compare (a[k], b[k], m_aSettings[k], m_aCtx);
         if (m_aSettings[k].descending ())
           c = -c;
         if (c != 0)
@@ -541,193 +533,6 @@ public final class SortKeyDef
     return new Evaluated (aKeys, aSettings, aCtx);
   }
 
-  /** How the values of one sort key column are compared (see {@link #_getColumnKind}). */
-  private enum EColumnKind
-  {
-    /** {@link #_compare}: every value type, collation and case order */
-    GENERIC,
-    /** Only xs:string values (or empty keys) under the codepoint collation without case order */
-    STRING,
-    /** Only xs:double values (or empty keys) */
-    DOUBLE,
-    /** Only xs:integer values (or subtypes) that fit into a long (or empty keys) */
-    LONG
-  }
-
-  /**
-   * Decide once, after all key values are computed, how the values of one column are compared. A
-   * column whose non-empty values are all of one kind is compared without the generic comparison:
-   * all xs:string under the codepoint collation without case order by code points, all xs:double
-   * as doubles (NaN before every number, -0 equal to 0), all xs:integer (including its subtypes)
-   * that fit into a long as longs. These values are all comparable with each other, so the generic
-   * comparison could raise no error for them, and it gives the same order. Any other column
-   * (several types, another collation, a case order, decimals, floats) is compared generically.
-   *
-   * @param aValues
-   *        The key values, item i at i * nKeys + k.
-   * @param nItems
-   *        The number of items.
-   * @param nKeys
-   *        The number of keys.
-   * @param k
-   *        The column.
-   * @param aSettings
-   *        The settings of the key of the column.
-   * @return The kind of the column. Never <code>null</code>.
-   */
-  @NonNull
-  private static EColumnKind _getColumnKind (@NonNull final XdmAtomic [] aValues,
-                                             final int nItems,
-                                             final int nKeys,
-                                             final int k,
-                                             @NonNull final Settings aSettings)
-  {
-    final boolean bStringsPossible = aSettings.collation () == null && aSettings.caseOrder () == 0;
-    EColumnKind ret = null;
-    for (int i = 0; i < nItems; ++i)
-    {
-      final XdmAtomic aValue = aValues[i * nKeys + k];
-      if (aValue == null)
-        continue;
-      final EColumnKind eKind;
-      final Object aPayload = aValue.getValue ();
-      if (aValue.getType () == EAtomicType.STRING && bStringsPossible)
-        eKind = EColumnKind.STRING;
-      else
-        if (aValue.getType () == EAtomicType.DOUBLE && aPayload instanceof Double)
-          eKind = EColumnKind.DOUBLE;
-        else
-          if (aValue.isNumeric () && aPayload instanceof final BigInteger aInt && aInt.bitLength () < 64)
-            eKind = EColumnKind.LONG;
-          else
-            return EColumnKind.GENERIC;
-      if (ret == null)
-        ret = eKind;
-      else
-        if (ret != eKind)
-          return EColumnKind.GENERIC;
-    }
-    // Only empty keys: they are equal to each other either way
-    return ret == null ? EColumnKind.GENERIC : ret;
-  }
-
-  /**
-   * Compare two non-empty values of a specialised column (see {@link #_getColumnKind}) in ascending
-   * order, as {@link #_compare} would. The payloads are read directly: no column copy is needed.
-   */
-  private static int _compareSpecialised (@NonNull final EColumnKind eKind,
-                                          @NonNull final XdmAtomic a,
-                                          @NonNull final XdmAtomic b)
-  {
-    switch (eKind)
-    {
-      case STRING:
-        return CollationRegistry.CODEPOINT.compare (a.getString (), b.getString ());
-      case DOUBLE:
-      {
-        final double dX = ((Double) a.getValue ()).doubleValue ();
-        final double dY = ((Double) b.getValue ()).doubleValue ();
-        final boolean bNaNX = Double.isNaN (dX);
-        final boolean bNaNY = Double.isNaN (dY);
-        if (bNaNX || bNaNY)
-          return bNaNX ? bNaNY ? 0 : -1 : 1;
-        // Not Double.compare: -0 and 0 are equal
-        return dX < dY ? -1 : dX > dY ? 1 : 0;
-      }
-      case LONG:
-        return Long.compare (((BigInteger) a.getValue ()).longValue (), ((BigInteger) b.getValue ()).longValue ());
-      default:
-        throw new IllegalStateException ("Not a specialised column: " + eKind);
-    }
-  }
-
-  /**
-   * Sort the positions of items by their key values (XSLT 3.0 section 13.1.2): stable, the keys
-   * most significant first, each in ascending or descending order, empty keys before NaN before
-   * every other value (in ascending order). With <code>bSpecialise</code> the comparison of
-   * each column is decided once ({@link #_getColumnKind}), otherwise every comparison is the
-   * generic one.
-   *
-   * @param aValues
-   *        The key values, item i at i * nKeys + k; <code>null</code> for an empty key.
-   * @param nItems
-   *        The number of items.
-   * @param aSettings
-   *        The evaluated settings, one per key.
-   * @param aCtx
-   *        The dynamic context of the comparisons (implicit timezone).
-   * @param bSpecialise
-   *        <code>true</code> to compare the columns of one kind without the generic comparison,
-   *        <code>false</code> for the generic comparison only (the reference of tests).
-   * @return The item positions (0-based) in sorted order, boxed as the sort needs them (a copy into
-   *         an int array would be one more allocation per sort).
-   * @throws XPathException
-   *         XTDE1030 if two values are not comparable
-   */
-  @NonNull
-  @VisibleForTesting
-  static Integer [] getSortOrder (@NonNull final XdmAtomic [] aValues,
-                              final int nItems,
-                              @NonNull final Settings [] aSettings,
-                              @NonNull final DynamicContext aCtx,
-                              final boolean bSpecialise)
-  {
-    final int nKeys = aSettings.length;
-    final EColumnKind [] aKinds = new EColumnKind [nKeys];
-    for (int k = 0; k < nKeys; ++k)
-    {
-      // Optimisation: a column whose values are all of one kind (the usual case) is compared
-      // without the type checks, promotions and payload reads of the generic comparison
-      aKinds[k] = bSpecialise ? _getColumnKind (aValues, nItems, nKeys, k, aSettings[k]) : EColumnKind.GENERIC;
-      if (aKinds[k] != EColumnKind.GENERIC)
-        SPECIALISED_COLUMNS.incrementAndGet ();
-    }
-    // The JDK sort (stable TimSort) on boxed positions: it detects runs in the input and needs far
-    // fewer calls of the key comparison than CollectionSort.getSortedIndices on sorted, reversed or
-    // nearly sorted input; the JDK has no stable sort of an int array with a comparator
-    final Integer [] aOrder = new Integer [nItems];
-    for (int i = 0; i < nItems; ++i)
-      aOrder[i] = Integer.valueOf (i);
-    Arrays.sort (aOrder, (x, y) -> {
-      final int nX = x.intValue ();
-      final int nY = y.intValue ();
-      for (int k = 0; k < nKeys; ++k)
-      {
-        final XdmAtomic a = aValues[nX * nKeys + k];
-        final XdmAtomic b = aValues[nY * nKeys + k];
-        int c;
-        if (aKinds[k] == EColumnKind.GENERIC)
-          c = _compare (a, b, aSettings[k], aCtx);
-        else
-          if (a == null || b == null)
-          {
-            // Empty keys are equal to each other and before every value
-            c = a == null ? b == null ? 0 : -1 : 1;
-          }
-          else
-            c = _compareSpecialised (aKinds[k], a, b);
-        if (aSettings[k].descending ())
-          c = -c;
-        if (c != 0)
-          return c;
-      }
-      return 0;
-    });
-    return aOrder;
-  }
-
-  /**
-   * Get the number of sort key columns compared by a specialised comparison.
-   *
-   * @return The number of sort key columns sorted so far (in this JVM) whose values were all of one
-   *         kind and compared without the generic comparison. For tests that need to know which
-   *         path ran: the order is the same either way.
-   */
-  public static long getSpecialisedColumnCount ()
-  {
-    return SPECIALISED_COLUMNS.get ();
-  }
-
   /**
    * Sort a sequence.
    *
@@ -765,7 +570,25 @@ public final class SortKeyDef
       for (int k = 0; k < nKeys; ++k)
         aValues[i * nKeys + k] = aKeys.get (k)._computeKey (aItemCtx, aSettings[k]);
     }
-    final Integer [] aOrder = getSortOrder (aValues, nItems, aSettings, aCtx.getDynamicContext (), true);
+    // The JDK sort (stable TimSort) on boxed positions: it detects runs in the input and needs far
+    // fewer calls of the expensive key comparison than CollectionSort.getSortedIndices on sorted,
+    // reversed or nearly sorted input
+    final ICommonsList <Integer> aOrder = new CommonsArrayList <> (nItems);
+    for (int i = 0; i < nItems; ++i)
+      aOrder.add (Integer.valueOf (i));
+    aOrder.sort ( (x, y) -> {
+      final int nX = x.intValue ();
+      final int nY = y.intValue ();
+      for (int k = 0; k < nKeys; ++k)
+      {
+        int c = _compare (aValues[nX * nKeys + k], aValues[nY * nKeys + k], aSettings[k], aCtx);
+        if (aSettings[k].descending ())
+          c = -c;
+        if (c != 0)
+          return c;
+      }
+      return 0;
+    });
     final XdmSequence.Builder ret = new XdmSequence.Builder ();
     for (final Integer aIdx : aOrder)
       ret.add (aSeq.get (aIdx.intValue ()));

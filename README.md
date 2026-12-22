@@ -350,8 +350,8 @@ v0.6.2 - work in progress
 * Faster from the ideas of go-xslt 0.5.0 (suggestion S77):
   * XSLT: `xsl:copy` and the shallow-copy rule share the in-scope namespaces of the nearest declaring element, template
     rules whose patterns read only the node kind (`@*|node()`, `*`, `text()`) are answered from the kind of the node,
-    `key()` reuses the resolved name and index of the last two lookups, `xsl:sort` decides the comparison of each sort
-    key once, and literal and deep-copied attributes are added with one array
+    `key()` reuses the resolved name and index of the last two lookups, and literal and deep-copied attributes are added
+    with one array
   * XPath: `tail`, `subsequence` without length, `remove($s, 1)` and `[position() > n]` share the items of their
     argument when they keep at least half of it (a recursion over the rest of a sequence is linear instead of
     quadratic); `sum`, `avg`, `min` and `max` over untyped nodes read the numbers from the strings; a general `=` or
