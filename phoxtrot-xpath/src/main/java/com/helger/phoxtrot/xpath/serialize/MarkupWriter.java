@@ -214,6 +214,7 @@ final class MarkupWriter
   {
     private final IXdmNode m_aElement;
     private final int m_nDepth;
+    // null for a prefixed element written by the plain path: its name is written from the element
     private final String m_sQName;
     private final int m_nUndoMark;
     private final boolean m_bIndentClose;
@@ -225,7 +226,7 @@ final class MarkupWriter
 
     Frame (@NonNull final IXdmNode aElement,
            final int nDepth,
-           @NonNull final String sQName,
+           @Nullable final String sQName,
            final int nUndoMark,
            final boolean bIndentClose,
            final boolean bSetsSuppress,
@@ -253,6 +254,15 @@ final class MarkupWriter
   private final boolean m_bHtml5;
   private final boolean m_bXml11;
   private final boolean m_bIndent;
+  // Text and attribute values need neither the character map nor Unicode normalisation
+  private final boolean m_bDirectEscape;
+  // The cdata-section-elements and suppress-indentation parameters name elements
+  private final boolean m_bHasCdataElements;
+  private final boolean m_bHasSuppressIndentation;
+  // The plain path (see _writePlainStartTag) is taken for this serialization
+  private final boolean m_bPlain;
+  // The number of start tags the plain path wrote, for tests
+  private int m_nPlainStartTagCount = 0;
   // Output namespace scope with an undo log
   private final ICommonsMap <String, String> m_aScope = new CommonsLinkedHashMap <> ();
   private final ICommonsList <String []> m_aUndo = new CommonsArrayList <> ();
@@ -299,7 +309,33 @@ final class MarkupWriter
     m_bHtml5 = (m_bHtml || m_bXhtml) && _getHtmlVersion (aParams, m_bHtml).compareTo (BigDecimal.valueOf (5)) >= 0;
     m_bXml11 = !m_bHtml && aParams.isXml11 ();
     m_bIndent = aParams.isIndent ();
+    m_bDirectEscape = !aParams.hasCharacterMap () && "none".equals (aParams.getNormalizationForm ());
+    m_bHasCdataElements = aParams.getAllCdataSectionElements ().isNotEmpty ();
+    m_bHasSuppressIndentation = aParams.getAllSuppressIndentation ().isNotEmpty ();
+    // Decided once: what the plain path leaves out must not apply to any element
+    m_bPlain = SerializationParams.METHOD_XML.equals (sMethod) &&
+               m_bDirectEscape &&
+               !m_bHasCdataElements &&
+               !m_bHasSuppressIndentation &&
+               !m_bIndent;
     m_aScope.put ("xml", XdmConstants.NS_XML);
+  }
+
+  /**
+   * @return <code>true</code> if this writer takes the plain path for the start tags below the top
+   *         level (see {@link #_writePlainStartTag(IXdmNode)}).
+   */
+  boolean isPlain ()
+  {
+    return m_bPlain;
+  }
+
+  /**
+   * @return The number of start tags the plain path has written so far, for tests.
+   */
+  int getPlainStartTagCount ()
+  {
+    return m_nPlainStartTagCount;
   }
 
   /**
@@ -1040,7 +1076,11 @@ final class MarkupWriter
           aUriAttrs.contains (sAttrLC))
         _escapeAttr (aAttrs, _escapeUri (sValue));
       else
-        m_aCharset.mapAndEscape (aAttrs, sValue, this::_escapeAttr);
+        // Fast path: without character map and normalisation nothing but the escaping applies
+        if (m_bDirectEscape)
+          _escapeAttr (aAttrs, sValue);
+        else
+          m_aCharset.mapAndEscape (aAttrs, sValue, this::_escapeAttr);
       aAttrs.append ('"');
     }
     if (bFixContentType)
@@ -1051,6 +1091,104 @@ final class MarkupWriter
     }
     m_aSB.append ('<').append (sQName).append (aDecls).append (aAttrs);
     return sQName;
+  }
+
+  /**
+   * The plain path of a start tag: for a serialization that takes it (see {@link #isPlain()}: the
+   * xml method without character map, Unicode normalisation, cdata-section-elements,
+   * suppress-indentation and indentation, decided once) the start tag of an element below the top
+   * level is written straight into the buffer, up to (not including) the closing '&gt;': the name
+   * as the element has it, the namespace declarations of the element as the general path binds
+   * them, and the attributes in their order, read by index and escaped in place. No temporary
+   * buffer, no copy of the attribute list, none of the html and xhtml tests. This gives the same
+   * characters as {@link #_writeStartTag(IXdmNode, boolean)} as long as neither the element name nor
+   * an attribute name needs a declaration or a prefix of the serializer's choice; if one does, what
+   * was written and bound is taken back and <code>false</code> returned, so that the general path
+   * writes the start tag. On an error the written part is taken back too, as the general path
+   * writes nothing of a start tag before it is complete.
+   *
+   * @param aElement
+   *        The element, not at the top level.
+   * @return <code>true</code> if the start tag was written, <code>false</code> if nothing was
+   *         written and nothing bound.
+   */
+  private boolean _writePlainStartTag (@NonNull final IXdmNode aElement)
+  {
+    final XdmQName aName = aElement.getName ();
+    final int nStart = m_aSB.length ();
+    final int nUndoMark = m_aUndo.size ();
+    try
+    {
+      m_aSB.append ('<');
+      if (aName.hasPrefix ())
+        m_aSB.append (aName.prefix ()).append (':');
+      m_aSB.append (aName.localName ());
+
+      // The own declarations as the general path binds them, written in place
+      boolean bUndeclaresDefault = false;
+      if (aElement.hasDeclaredNamespaces ())
+        for (final Map.Entry <String, String> aEntry : aElement.declaredNamespaces ().entrySet ())
+        {
+          final String sPrefix = aEntry.getKey ();
+          final String sUri = aEntry.getValue ();
+          if ("xml".equals (sPrefix))
+            continue;
+          if (sUri.isEmpty ())
+          {
+            if (sPrefix.isEmpty ())
+              bUndeclaresDefault = true;
+            else
+              if (m_aParams.isUndeclarePrefixes () && m_bXml11 && m_aScope.containsKey (sPrefix))
+                _bind (sPrefix, "", m_aSB);
+            continue;
+          }
+          if (!_isBound (sPrefix, sUri))
+            _bind (sPrefix, sUri, m_aSB);
+        }
+
+      // The name as written must be bound now, else the general path declares it
+      final boolean bNameBound;
+      if (aName.hasNamespace ())
+        bNameBound = _isBound (aName.prefix (), aName.namespaceUri ()) &&
+                     (!bUndeclaresDefault || !aName.hasPrefix () || _isBound ("", ""));
+      else
+        bNameBound = !aName.hasPrefix () && _isBound ("", "");
+      if (!bNameBound)
+      {
+        m_aSB.setLength (nStart);
+        _unwind (nUndoMark);
+        return false;
+      }
+
+      final int nAttrCount = aElement.getAttributeCount ();
+      for (int i = 0; i < nAttrCount; ++i)
+      {
+        final IXdmNode aAttr = aElement.getAttributeAtIndex (i);
+        final XdmQName aAttrName = aAttr.getName ();
+        m_aSB.append (' ');
+        if (aAttrName.hasNamespace ())
+        {
+          // An unprefixed or unbound attribute name gets a prefix of the general path's choice
+          if (!aAttrName.hasPrefix () || !_isBound (aAttrName.prefix (), aAttrName.namespaceUri ()))
+          {
+            m_aSB.setLength (nStart);
+            _unwind (nUndoMark);
+            return false;
+          }
+          m_aSB.append (aAttrName.prefix ()).append (':');
+        }
+        m_aSB.append (aAttrName.localName ()).append ("=\"");
+        _escapeAttr (m_aSB, aAttr.getValue ());
+        m_aSB.append ('"');
+      }
+    }
+    catch (final XPathException ex)
+    {
+      m_aSB.setLength (nStart);
+      throw ex;
+    }
+    m_nPlainStartTagCount++;
+    return true;
   }
 
   /**
@@ -1156,7 +1294,8 @@ final class MarkupWriter
   {
     if (sText.isEmpty ())
       return;
-    if (aParent != null && !m_bHtml && m_aParams.isCdataSectionElement (_plainName (aParent.getName ())))
+    // Fast path: without cdata-section-elements no name is looked up (and no unprefixed copy made)
+    if (aParent != null && m_bHasCdataElements && !m_bHtml && m_aParams.isCdataSectionElement (_plainName (aParent.getName ())))
     {
       _writeCData (sText);
       return;
@@ -1170,7 +1309,11 @@ final class MarkupWriter
       m_aCharset.mapAndEscape (m_aSB, sText, this::_escapeRaw);
       return;
     }
-    m_aCharset.mapAndEscape (m_aSB, sText, this::_escapeText);
+    // Fast path: without character map and normalisation nothing but the escaping applies
+    if (m_bDirectEscape)
+      _escapeText (m_aSB, sText);
+    else
+      m_aCharset.mapAndEscape (m_aSB, sText, this::_escapeText);
   }
 
   /**
@@ -1251,7 +1394,8 @@ final class MarkupWriter
 
   private boolean _isSuppressed (@NonNull final IXdmNode aElement)
   {
-    return m_aParams.isSuppressIndentation (_plainName (aElement.getName ()));
+    // Fast path: without suppress-indentation no name is looked up (and no unprefixed copy made)
+    return m_bHasSuppressIndentation && m_aParams.isSuppressIndentation (_plainName (aElement.getName ()));
   }
 
   /**
@@ -1265,21 +1409,21 @@ final class MarkupWriter
    * @param aElement
    *        The element.
    * @param sQName
-   *        The qualified name its start tag uses.
+   *        The qualified name its start tag uses. May be <code>null</code> with the xml method,
+   *        which never writes it here.
    * @param sMeta
    *        The generated Content-Type <code>meta</code> element, may be <code>null</code>.
    */
   private void _finishEmptyElement (@NonNull final IXdmNode aElement,
-                                    @NonNull final String sQName,
+                                    @Nullable final String sQName,
                                     @Nullable final String sMeta)
   {
-    final String sLocalLC = aElement.getName ().localName ().toLowerCase (Locale.ROOT);
     if (sMeta != null)
       m_aSB.append ('>').append (sMeta).append ("</").append (sQName).append ('>');
     else
       if (m_bHtml && _isHtmlElement (aElement))
       {
-        if (VOID_ELEMENTS.contains (sLocalLC))
+        if (VOID_ELEMENTS.contains (aElement.getName ().localName ().toLowerCase (Locale.ROOT)))
           m_aSB.append ('>');
         else
           m_aSB.append ("></").append (sQName).append ('>');
@@ -1287,7 +1431,7 @@ final class MarkupWriter
       else
         if (m_bXhtml && (_isHtmlElement (aElement) || (m_bHtml5 && !aElement.getName ().hasNamespace ())))
         {
-          if (VOID_ELEMENTS.contains (sLocalLC))
+          if (VOID_ELEMENTS.contains (aElement.getName ().localName ().toLowerCase (Locale.ROOT)))
             m_aSB.append (" />");
           else
             m_aSB.append ("></").append (sQName).append ('>');
@@ -1322,8 +1466,14 @@ final class MarkupWriter
     if (m_bIndent && !m_bSuppress && nDepth > 0 && bParentMayIndent && !_isInline (aElement) && !_isInline (aPrev))
       _newline (nDepth);
     final int nMark = m_aUndo.size ();
-    final String sQName = _writeStartTag (aElement, bTop);
-    final String sMeta = _headNeedsMeta (aElement) ? _getContentTypeMeta () : null;
+    final String sQName;
+    // Fast path: the plain path writes the start tag in place; the end tag
+    // of a prefixed element is then written from the element's name
+    if (m_bPlain && !bTop && _writePlainStartTag (aElement))
+      sQName = aElement.getName ().hasPrefix () ? null : aElement.getName ().localName ();
+    else
+      sQName = _writeStartTag (aElement, bTop);
+    final String sMeta = m_bPlain ? null : _headNeedsMeta (aElement) ? _getContentTypeMeta () : null;
     if (!bForceOpen && aElement.getChildCount () == 0)
     {
       _finishEmptyElement (aElement, sQName, sMeta);
@@ -1366,7 +1516,16 @@ final class MarkupWriter
     {
       if (aFrame.m_bIndentClose)
         _newline (aFrame.m_nDepth);
-      m_aSB.append ("</").append (aFrame.m_sQName).append ('>');
+      m_aSB.append ("</");
+      if (aFrame.m_sQName != null)
+        m_aSB.append (aFrame.m_sQName);
+      else
+      {
+        // A prefixed element of the plain path: the name as the element has it
+        final XdmQName aName = aFrame.m_aElement.getName ();
+        m_aSB.append (aName.prefix ()).append (':').append (aName.localName ());
+      }
+      m_aSB.append ('>');
     }
     _unwind (aFrame.m_nUndoMark);
     if (aFrame.m_bSetsSuppress)

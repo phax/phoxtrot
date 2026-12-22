@@ -17,6 +17,7 @@
 package com.helger.phoxtrot.xpath.serialize;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -27,6 +28,7 @@ import java.nio.charset.CharsetEncoder;
 import java.util.HashSet;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
@@ -585,5 +587,219 @@ public final class XdmSerializerPropertyTest
                                                    XdmSerializer.serialize (XdmSequence.of (aDoc), aParams),
                                                    aSW.toString ());
                                    });
+  }
+  /** Element names of the built trees: namespace URI, prefix, local name */
+  private static final String [] [] BUILT_ELEMENT_NAMES = { { "", "", "a" },
+                                                            { "urn:a", "p", "b" },
+                                                            { "urn:a", "", "c" },
+                                                            { "urn:b", "p", "d" },
+                                                            { "urn:b", "q", "e" } };
+  /** Namespace declarations of the built trees: prefix, URI (empty: undeclaration) */
+  private static final String [] [] BUILT_DECLARATIONS = { { "p", "urn:a" },
+                                                           { "p", "urn:b" },
+                                                           { "", "urn:a" },
+                                                           { "", "" },
+                                                           { "q", "" },
+                                                           { "q", "urn:b" } };
+  /** Attribute names of the built trees: namespace URI, prefix, local name */
+  private static final String [] [] BUILT_ATTRIBUTE_NAMES = { { "", "", "x" },
+                                                              { "urn:a", "p", "y" },
+                                                              { "urn:a", "", "z" },
+                                                              { "urn:c", "r", "w" },
+                                                              { "http://www.w3.org/XML/1998/namespace", "xml", "lang" } };
+  /** A name never used in the generated trees: in suppress-indentation it forces the general path */
+  private static final XdmQName UNUSED_NAME = new XdmQName ("urn:never", "never");
+
+  @NonNull
+  private static IXdmNode _buildElement (@NonNull final ChoiceSequence aChoices, final int nDepth)
+  {
+    final String [] aName = BUILT_ELEMENT_NAMES[(int) aChoices.draw (BUILT_ELEMENT_NAMES.length - 1)];
+    final IXdmNode aElement = IXdmNode.createElement (new XdmQName (aName[0], aName[2], aName[1]));
+    final int nDecls = (int) aChoices.draw (2);
+    for (int i = 0; i < nDecls; ++i)
+    {
+      final String [] aDecl = BUILT_DECLARATIONS[(int) aChoices.draw (BUILT_DECLARATIONS.length - 1)];
+      aElement.declareNamespace (aDecl[0], aDecl[1]);
+    }
+    final int nAttrs = (int) aChoices.draw (3);
+    for (int i = 0; i < nAttrs; ++i)
+    {
+      final String [] aAttrName = BUILT_ATTRIBUTE_NAMES[(int) aChoices.draw (BUILT_ATTRIBUTE_NAMES.length - 1)];
+      final String sValue = _drawPieces (aChoices, TEXT_PIECES, 3);
+      if (aElement.getAttribute (aAttrName[0], aAttrName[2]) == null)
+        aElement.addAttribute (IXdmNode.createAttribute (new XdmQName (aAttrName[0], aAttrName[2], aAttrName[1]), sValue));
+    }
+    if (nDepth < MAX_DEPTH)
+    {
+      final int nChildren = (int) aChoices.draw (3);
+      for (int i = 0; i < nChildren; ++i)
+        switch ((int) aChoices.draw (6))
+        {
+          case 0:
+          case 1:
+            aElement.appendChild (IXdmNode.createText (_drawPieces (aChoices, TEXT_PIECES, 4)));
+            break;
+          case 2:
+            aElement.appendChild (IXdmNode.createComment (_drawPieces (aChoices, COMMENT_PIECES, 3)));
+            break;
+          case 3:
+            // Rarely a control character, which XML 1.0 cannot carry (SERE0006)
+            aElement.appendChild (IXdmNode.createText (aChoices.draw (7) == 0 ? "x" + (char) 1 : "&<"));
+            break;
+          default:
+            aElement.appendChild (_buildElement (aChoices, nDepth + 1));
+            break;
+        }
+    }
+    return aElement;
+  }
+
+  /**
+   * Trees built without a parser: element and attribute names whose prefixes are declared, not
+   * declared, declared for another URI or missing, default namespace undeclarations and prefix
+   * undeclarations, as a stylesheet can construct them. Either a document node or a parentless
+   * element.
+   */
+  private static final IGenerator <IXdmNode> BUILT_TREES = aChoices -> {
+    final IXdmNode aElement = _buildElement (aChoices, 0);
+    if (aChoices.draw (1) == 0)
+      return aElement;
+    final IXdmNode aDoc = IXdmNode.createDocument ();
+    aDoc.appendChild (aElement);
+    return aDoc;
+  };
+
+  /**
+   * @return Parameters for the xml method that take the plain path, with other parameters drawn
+   *         from the random source.
+   */
+  @NonNull
+  private static SerializationParams _plainParams (@NonNull final Random aRandom)
+  {
+    final SerializationParams ret = new SerializationParams ().setMethod (SerializationParams.METHOD_XML)
+                                                              .setEncoding (ENCODINGS[aRandom.nextInt (ENCODINGS.length)]);
+    if (aRandom.nextBoolean ())
+    {
+      ret.setVersion ("1.1");
+      ret.setUndeclarePrefixes (aRandom.nextBoolean ());
+    }
+    ret.setOmitXmlDeclaration (aRandom.nextBoolean ());
+    ret.setByteOrderMark (aRandom.nextInt (4) == 0);
+    if (aRandom.nextInt (4) == 0)
+      ret.setEscapeUriAttributes (false);
+    return ret;
+  }
+
+  /**
+   * @return The output, or the error code prefixed with <code>error:</code>.
+   */
+  @NonNull
+  private static String _serializeOrError (@NonNull final IXdmNode aNode, @NonNull final SerializationParams aParams)
+  {
+    try
+    {
+      return XdmSerializer.serialize (XdmSequence.of (aNode), aParams);
+    }
+    catch (final XPathException ex)
+    {
+      return "error:" + ex.getCode ();
+    }
+  }
+
+  /**
+   * @return The output of the incremental serializer, or the error code prefixed with
+   *         <code>error:</code>.
+   */
+  @NonNull
+  private static String _serializeIncrementallyOrError (@NonNull final IXdmNode aNode,
+                                                        @NonNull final SerializationParams aParams,
+                                                        final int nSeed)
+  {
+    final StringWriter aSW = new StringWriter ();
+    try
+    {
+      final XdmIncrementalSerializer aSer = new XdmIncrementalSerializer (aParams, aSW);
+      final Random aRandom = new Random (nSeed);
+      if (aNode.getKind () == ENodeKind.DOCUMENT)
+        for (final IXdmNode aChild : aNode.getAllChildren ())
+          _writeIncrementally (aSer, aChild, aRandom);
+      else
+        _writeIncrementally (aSer, aNode, aRandom);
+      aSer.finish ();
+      return aSW.toString ();
+    }
+    catch (final XPathException ex)
+    {
+      return "error:" + ex.getCode ();
+    }
+  }
+
+  /**
+   * Check that the plain path gives the same characters (or the same error) as the general path,
+   * which an unused suppress-indentation name forces (without indentation it changes nothing), in
+   * the plain and in the incremental serializer.
+   *
+   * @return The number of start tags the plain path wrote.
+   */
+  private static int _assertPlainMatchesGeneral (@NonNull final IXdmNode aNode, final int nSeed)
+  {
+    final Random aRandom = new Random (nSeed);
+    final SerializationParams aPlain = _plainParams (aRandom);
+    final SerializationParams aGeneral = new SerializationParams (aPlain).addSuppressIndentation (UNUSED_NAME);
+    final String sMsg = "seed=" + nSeed + " encoding=" + aPlain.getEncoding () + " version=" + aPlain.getVersion ();
+
+    // The plain path is decided once per writer
+    final StringBuilder aSB = new StringBuilder ();
+    final MarkupWriter aPlainWriter = new MarkupWriter (aPlain, new OutputCharset (aPlain), aSB, SerializationParams.METHOD_XML);
+    assertTrue (sMsg, aPlainWriter.isPlain ());
+    assertFalse (sMsg,
+                 new MarkupWriter (aGeneral, new OutputCharset (aGeneral), new StringBuilder (), SerializationParams.METHOD_XML).isPlain ());
+
+    final String sExpected = _serializeOrError (aNode, aGeneral);
+    assertEquals (sMsg, sExpected, _serializeOrError (aNode, aPlain));
+    assertEquals (sMsg + " (incremental)",
+                  _serializeIncrementallyOrError (aNode, aGeneral, nSeed),
+                  _serializeIncrementallyOrError (aNode, aPlain, nSeed));
+    try
+    {
+      aPlainWriter.write (XdmSerializer.normalize (XdmSequence.of (aNode), null));
+    }
+    catch (final XPathException ex)
+    {
+      // Compared above
+    }
+    return aPlainWriter.getPlainStartTagCount ();
+  }
+
+  /**
+   * The plain path of the xml method writes the same characters as the general path for parsed
+   * documents, for encodings that cannot represent every character, XML 1.0 and 1.1, with and
+   * without XML declaration, byte order mark and undeclare-prefixes, in the plain and in the
+   * incremental serializer.
+   */
+  @Test
+  public void testPlainPathMatchesGeneralOnParsedDocuments ()
+  {
+    final AtomicLong aPlainTags = new AtomicLong ();
+    new PropertyChecker ().setTries (1500).forAll (DOCUMENTS, Generators.ints (), (sSource, aSeed) -> {
+      aPlainTags.addAndGet (_assertPlainMatchesGeneral (_parse (sSource), aSeed.intValue ()));
+    });
+    // The plain path must really have written start tags
+    assertTrue (aPlainTags.get () > 0);
+  }
+
+  /**
+   * The plain path of the xml method writes the same characters, or raises the same error, as the
+   * general path for built trees whose names need declarations or prefixes of the serializer's
+   * choice, which the plain path leaves to the general path.
+   */
+  @Test
+  public void testPlainPathMatchesGeneralOnBuiltTrees ()
+  {
+    final AtomicLong aPlainTags = new AtomicLong ();
+    new PropertyChecker ().setTries (3000).forAll (BUILT_TREES, Generators.ints (), (aNode, aSeed) -> {
+      aPlainTags.addAndGet (_assertPlainMatchesGeneral (aNode, aSeed.intValue ()));
+    });
+    assertTrue (aPlainTags.get () > 0);
   }
 }
