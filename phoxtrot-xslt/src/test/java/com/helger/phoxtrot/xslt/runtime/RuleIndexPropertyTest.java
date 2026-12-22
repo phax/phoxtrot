@@ -17,6 +17,7 @@
 package com.helger.phoxtrot.xslt.runtime;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 import java.util.List;
 
@@ -27,6 +28,7 @@ import com.helger.phoxtrot.xslt.RandomXmlDocument;
 import com.helger.phoxtrot.xslt.XsltCompileOptions;
 import com.helger.phoxtrot.xslt.XsltCompiler;
 import com.helger.phoxtrot.xslt.XsltTestHelper;
+import com.helger.phoxtrot.xpath.XPathException;
 import com.helger.phoxtrot.xslt.XsltTransformRequest;
 import com.helger.unittest.property.Generators;
 import com.helger.unittest.property.IGenerator;
@@ -172,7 +174,7 @@ public final class RuleIndexPropertyTest
                                                       { "document-node()", ".[. instance of document-node()]" },
                                                       { "element()", ".[. instance of element()]" },
                                                       { "attribute()", ".[. instance of attribute()]" },
-                                                      { "@* | node()", ".[not(. instance of document-node())]" },
+                                                      { "@* | node()", ".[. instance of node() and not(. instance of document-node())]" },
                                                       { "text() | comment()", ".[. instance of text() or . instance of comment()]" },
                                                       { "/ | text()", ".[. instance of document-node() or . instance of text()]" },
                                                       { "//text()", ".[. instance of text()]" } };
@@ -206,6 +208,87 @@ public final class RuleIndexPropertyTest
       aSB.append ("</xsl:template>");
     }
     return aSB.append (XsltTestHelper.END).toString ();
+  }
+
+  /**
+   * Patterns that the rule index answers from the node kind without matching them (single steps
+   * without predicates whose node test reads only the kind, and unions of them), each with a
+   * predicate pattern that matches the same nodes and is always matched.
+   */
+  private static final String [] [] MATCHED_BY_KIND_PATTERNS = { { "*", ".[. instance of element()]" },
+                                                                 { "node()",
+                                                                   ".[. instance of element() or . instance of text() or . instance of comment() or . instance of processing-instruction()]" },
+                                                                 { "@*", ".[. instance of attribute()]" },
+                                                                 { "text()", ".[. instance of text()]" },
+                                                                 { "comment()", ".[. instance of comment()]" },
+                                                                 { "processing-instruction()", ".[. instance of processing-instruction()]" },
+                                                                 { "element()", ".[. instance of element()]" },
+                                                                 { "attribute()", ".[. instance of attribute()]" },
+                                                                 { "child::node()",
+                                                                   ".[. instance of element() or . instance of text() or . instance of comment() or . instance of processing-instruction()]" },
+                                                                 { "attribute::*", ".[. instance of attribute()]" },
+                                                                 { "@* | node()", ".[. instance of node() and not(. instance of document-node())]" },
+                                                                 { "* | text()", ".[. instance of element() or . instance of text()]" },
+                                                                 { "comment() | processing-instruction()",
+                                                                   ".[. instance of comment() or . instance of processing-instruction()]" } };
+
+  private static final IGenerator <Rule> MATCHED_BY_KIND_RULES = aChoices -> {
+    final String [] aPair = MATCHED_BY_KIND_PATTERNS[(int) aChoices.draw (MATCHED_BY_KIND_PATTERNS.length - 1)];
+    return new Rule (aPair[0], aPair[1], PRIORITIES.generate (aChoices), aChoices.draw (1) == 1);
+  };
+
+  /**
+   * A sheet that applies the templates of mode m to every node of the document, to parentless nodes
+   * and to an atomic value, with the given on-multiple-match.
+   */
+  @NonNull
+  private static String _matchedByKindSheet (@NonNull final List <Rule> aRules,
+                                             final boolean bPredicates,
+                                             @NonNull final String sOnMultipleMatch)
+  {
+    final StringBuilder aSB = new StringBuilder (XsltTestHelper.SHEET.replace ("<xsl:stylesheet ",
+                                                                               "<xsl:stylesheet xmlns:p='urn:p' xmlns:q='urn:q' xmlns:d='urn:d' "));
+    aSB.append ("<xsl:output method='text'/>")
+       .append ("<xsl:mode name='m' on-no-match='deep-skip' on-multiple-match='")
+       .append (sOnMultipleMatch)
+       .append ("'/>")
+       .append ("<xsl:variable name='free' as='item()*'>")
+       .append ("<xsl:element name='x'/><xsl:attribute name='y' select='1'/><xsl:text>t</xsl:text>")
+       .append ("<xsl:comment>c</xsl:comment><xsl:processing-instruction name='pi'/><xsl:sequence select='1'/>")
+       .append ("</xsl:variable>")
+       .append ("<xsl:template match='/'>")
+       .append ("<xsl:for-each select='. | //node() | //@*'><xsl:apply-templates select='.' mode='m'/>|</xsl:for-each>")
+       .append ("<xsl:for-each select='$free'><xsl:apply-templates select='.' mode='m'/>|</xsl:for-each>")
+       .append ("</xsl:template>");
+    for (int i = 0; i < aRules.size (); ++i)
+    {
+      final Rule aRule = aRules.get (i);
+      aSB.append ("<xsl:template mode='m' match=\"")
+         .append (bPredicates ? aRule.unnamedPattern () : aRule.pattern ())
+         .append ("\" priority='")
+         .append (aRule.priority ())
+         .append ("'>")
+         .append (i)
+         .append (';');
+      if (aRule.nextMatch ())
+        aSB.append ("<xsl:next-match/>");
+      aSB.append ("</xsl:template>");
+    }
+    return aSB.append (XsltTestHelper.END).toString ();
+  }
+
+  /** @return The result of the sheet, or the error code. */
+  @NonNull
+  private static String _runOrError (@NonNull final String sSheet, @NonNull final String sSource)
+  {
+    try
+    {
+      return _run (sSheet, sSource);
+    }
+    catch (final XPathException ex)
+    {
+      return ex.getCode ();
+    }
   }
 
   /**
@@ -275,5 +358,44 @@ public final class RuleIndexPropertyTest
                                    DOCUMENTS,
                                    (aRules, sSource) -> assertEquals (_run (_sheet (aRules, true), sSource),
                                                                       _run (_sheet (aRules, false), sSource)));
+  }
+
+  /**
+   * For every node of a generated document, for parentless nodes and for an atomic value, the same
+   * rules are chosen (the first one, those reached by xsl:next-match, and the XTDE0540 of
+   * on-multiple-match="fail") whether rules whose patterns read only the node kind are answered from
+   * the kind or matched as predicate patterns; mixed with rules of the other parts of the index.
+   */
+  @Test
+  public void testRulesMatchedByNodeKindMatchPredicateRules ()
+  {
+    new PropertyChecker ().setTries (1000)
+                          .forAll (Generators.lists (Generators.oneOf (MATCHED_BY_KIND_RULES, MATCHED_BY_KIND_RULES, PARENT_RULES, RULES),
+                                                     2,
+                                                     10),
+                                   DOCUMENTS,
+                                   Generators.of ("use-last", "fail"),
+                                   (aRules, sSource, sOnMultipleMatch) -> assertEquals (_runOrError (_matchedByKindSheet (aRules,
+                                                                                                                          true,
+                                                                                                                          sOnMultipleMatch),
+                                                                                                     sSource),
+                                                                                        _runOrError (_matchedByKindSheet (aRules,
+                                                                                                                          false,
+                                                                                                                          sOnMultipleMatch),
+                                                                                                     sSource)));
+  }
+
+  /** The explanation of a mode names the rules that are answered from the node kind. */
+  @Test
+  public void testExplainNamesRulesMatchedByNodeKind ()
+  {
+    final String sText = XsltCompiler.compile (XsltTestHelper.SHEET +
+                                               "<xsl:template match='@*|node()'><xsl:copy/></xsl:template>" +
+                                               "<xsl:template match='a[@b]'/>" +
+                                               XsltTestHelper.END,
+                                               new XsltCompileOptions ())
+                                      .explain ()
+                                      .getAsText ();
+    assertTrue (sText, sText.contains ("by node kind, the pattern is not matched"));
   }
 }

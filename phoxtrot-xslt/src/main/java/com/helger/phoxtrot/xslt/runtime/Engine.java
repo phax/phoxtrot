@@ -58,6 +58,7 @@ import com.helger.phoxtrot.xpath.context.StaticContext;
 import com.helger.phoxtrot.xpath.context.VariableFrame;
 import com.helger.phoxtrot.xpath.context.VariableFrameLayout;
 import com.helger.phoxtrot.xpath.eval.NodeSorter;
+import com.helger.phoxtrot.xpath.eval.NodeTestMatcher;
 import com.helger.phoxtrot.xpath.eval.SequenceTypeMatcher;
 import com.helger.phoxtrot.xpath.fn.FnAccessor;
 import com.helger.phoxtrot.xpath.ops.AtomicComparator;
@@ -818,6 +819,26 @@ public final class Engine
   }
 
   /**
+   * Match the pattern of the rule at a position of a mode against an item, as
+   * {@link #_isPatternMatch(TemplateRule, Mode, IXdmItem, XsltContext)} does. A rule that the rule
+   * index marks as matched by node kind ({@link Mode#getMatchedKindMask(int)}) is answered from the
+   * kind of the item, unless an expression trace listener wants to see the match.
+   */
+  private boolean _isRulePatternMatch (@NonNull final Mode aMode,
+                                       final int nIndex,
+                                       @NonNull final TemplateRule aRule,
+                                       @NonNull final IXdmItem aItem,
+                                       @NonNull final XsltContext aCtx)
+  {
+    final int nKindMask = aMode.getMatchedKindMask (nIndex);
+    // Optimisation: a pattern that reads only the node kind (@*|node(), *, text()) is not matched;
+    // the cancellation check of _findRule stands for its own
+    if (nKindMask != 0 && m_aExpressionTraceListener == null)
+      return aItem instanceof final IXdmNode aNode && (nKindMask & (1 << NodeTestMatcher.getKind (aNode).ordinal ())) != 0;
+    return _isPatternMatch (aRule, aMode, aItem, aCtx);
+  }
+
+  /**
    * Test one rule of a mode for {@link #_findRule}: its import precedence must lie in the range and
    * its pattern must match the item. With <code>bCheckMultiple</code> the following rules of the
    * same precedence and priority are tested as well (on-multiple-match="fail" or
@@ -841,7 +862,7 @@ public final class Engine
     final int nPrec = aRule.getPrecedence ();
     if (nPrec < nMinPrecedence || nPrec > nMaxPrecedence)
       return false;
-    if (!_isPatternMatch (aRule, aMode, aItem, aCtx))
+    if (!_isRulePatternMatch (aMode, nIndex, aRule, aItem, aCtx))
       return false;
     if (bCheckMultiple)
     {
@@ -851,7 +872,7 @@ public final class Engine
         final TemplateRule aOther = aRules.get (j);
         if (aOther.getPrecedence () != nPrec || aOther.getPriority () != aRule.getPriority ())
           break;
-        if (aOther.getTemplate () != aRule.getTemplate () && _isPatternMatch (aOther, aMode, aItem, aCtx))
+        if (aOther.getTemplate () != aRule.getTemplate () && _isRulePatternMatch (aMode, j, aOther, aItem, aCtx))
         {
           if (aMode.isFailOnMultipleMatch ())
             throw XsltException.at (aRule.getTemplate ().getElement (),

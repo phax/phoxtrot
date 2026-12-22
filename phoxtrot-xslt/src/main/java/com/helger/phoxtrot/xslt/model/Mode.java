@@ -38,6 +38,7 @@ import com.helger.phoxtrot.xdm.IXdmNode;
 import com.helger.phoxtrot.xdm.XdmQName;
 import com.helger.phoxtrot.xpath.ExplainNode;
 import com.helger.phoxtrot.xpath.pattern.PatternFinalNames;
+import com.helger.phoxtrot.xpath.pattern.XsltPattern;
 import com.helger.phoxtrot.xslt.tree.XslElement;
 import com.helger.phoxtrot.xslt.tree.XsltNames;
 
@@ -79,6 +80,9 @@ public final class Mode
   // (see getCandidateRuleIndexes)
   private ICommonsMap <XdmQName, int []> m_aElementCandidates;
   private ICommonsMap <XdmQName, int []> m_aAttributeCandidates;
+  // Per rule position: the node kinds (bit 1 << ordinal) whose every node the pattern of the rule
+  // matches without being matched, 0 if the pattern must be matched (see getMatchedKindMask)
+  private int [] m_aMatchedKindMasks;
 
   /**
    * Create a mode without rules and with the default properties.
@@ -362,8 +366,20 @@ public final class Mode
     m_aParentRules = null;
     m_aElementCandidates = null;
     m_aAttributeCandidates = null;
+    m_aMatchedKindMasks = null;
     if (m_aRules.size () < MIN_INDEXED_RULES)
       return;
+    // Optimisation: a rule whose pattern reads only the node kind (@*|node(), *, text()) is answered
+    // from the kind of the node instead of matching its pattern
+    final int [] aMatchedKindMasks = new int [m_aRules.size ()];
+    for (int i = 0; i < m_aRules.size (); ++i)
+    {
+      final XsltPattern aPattern = m_aRules.get (i).getPattern ().pattern ();
+      if (aPattern.isMatchedByNodeKind ())
+        for (final ENodeKind eKind : aPattern.getNodeKinds ())
+          aMatchedKindMasks[i] |= 1 << eKind.ordinal ();
+    }
+    m_aMatchedKindMasks = aMatchedKindMasks;
     final ICommonsMap <XdmQName, int []> aParentRules = new CommonsHashMap <> ();
     final ICommonsMap <XdmQName, int []> aElementRules = new CommonsHashMap <> ();
     final ICommonsMap <XdmQName, int []> aAttributeRules = new CommonsHashMap <> ();
@@ -568,6 +584,22 @@ public final class Mode
     return m_aUnnamedRulesByKind[eKind.ordinal ()];
   }
 
+  /**
+   * The node kinds a rule matches without matching its pattern: a rule whose pattern is decided by
+   * the node kind alone ({@link XsltPattern#isMatchedByNodeKind()}, as <code>@*|node()</code>)
+   * matches every node of a kind in this mask and no other item. Kept with the rule index, so only
+   * for a mode that has one.
+   *
+   * @param nRule
+   *        The position of the rule in {@link #rules()}.
+   * @return The kinds as a bit mask (<code>1 &lt;&lt; ENodeKind.ordinal ()</code>), 0 if the pattern of
+   *         the rule must be matched or the mode has no rule index.
+   */
+  public int getMatchedKindMask (final int nRule)
+  {
+    return m_aMatchedKindMasks == null ? 0 : m_aMatchedKindMasks[nRule];
+  }
+
   /** @return <code>true</code> if the ascending array contains the value. */
   private static boolean _contains (@Nullable final int [] aArray, final int nValue)
   {
@@ -599,6 +631,8 @@ public final class Mode
   {
     if (m_aUnnamedRules == null)
       return;
+    if (m_aMatchedKindMasks[nRule] != 0)
+      aNode.setAttribute ("match", "by node kind, the pattern is not matched");
     final String sElements = _getIndexNames (m_aElementRules, nRule);
     final String sAttributes = _getIndexNames (m_aAttributeRules, nRule);
     final String sParents = _getIndexNames (m_aParentRules, nRule);
