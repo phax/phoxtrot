@@ -587,6 +587,26 @@ public sealed interface IXdmNode extends IXdmItem permits AbstractXdmNode
   void addAttribute (@NonNull IXdmNode aAttribute);
 
   /**
+   * Append parentless attribute nodes to this element, in the order of the array, as
+   * {@link #addAttribute(IXdmNode)} does for each of them. There is no check for attributes of the
+   * same name. This implementation adds them one by one.
+   *
+   * @param aAttributes
+   *        The attributes to add. May not be <code>null</code> and may not contain
+   *        <code>null</code>. The array is not kept.
+   * @throws IllegalArgumentException
+   *         if a node is no attribute node or already has a parent
+   * @throws IllegalStateException
+   *         if this node is no element
+   * @since 0.6.2
+   */
+  default void addAttributes (@NonNull final IXdmNode [] aAttributes)
+  {
+    for (final IXdmNode aAttribute : aAttributes)
+      addAttribute (aAttribute);
+  }
+
+  /**
    * Declare a namespace on this element.
    *
    * @param sPrefix

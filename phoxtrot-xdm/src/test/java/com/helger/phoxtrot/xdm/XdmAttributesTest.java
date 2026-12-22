@@ -144,4 +144,49 @@ public final class XdmAttributesTest
     }
     assertEquals (10, aElement.getAttributeCount ());
   }
+
+  /**
+   * Attributes appended at once are those appended one by one: after the existing ones, in order,
+   * with the element as parent, and the numbering of the tree is assigned again. A node that is no
+   * parentless attribute is rejected before anything is changed.
+   */
+  @Test
+  public void testAddAttributes () throws XdmParseException
+  {
+    final IXdmNode aDoc = new XdmParser ().parse ("<r a='1'><e/></r>");
+    final IXdmNode aR = aDoc.getChildAtIndex (0);
+    final IXdmNode aB = IXdmNode.createAttribute (new XdmQName ("b"), "2");
+    final IXdmNode aC = IXdmNode.createAttribute (new XdmQName ("c"), "3");
+    aR.addAttributes (new IXdmNode [] { aB, aC });
+    assertEquals (3, aR.getAttributeCount ());
+    assertEquals ("1", aR.getAttributeAtIndex (0).getValue ());
+    assertSame (aB, aR.getAttributeAtIndex (1));
+    assertSame (aC, aR.getAttributeAtIndex (2));
+    assertSame (aR, aB.getParent ());
+    assertSame (aR, aC.getParent ());
+    // Numbered again, in document order
+    aDoc.assignDocumentOrder ();
+    assertEquals (aR.getAttributeAtIndex (0).getOrder () + 1, aB.getOrder ());
+    assertEquals (aB.getOrder () + 1, aC.getOrder ());
+    assertEquals (aC.getOrder () + 1, aR.getChildAtIndex (0).getOrder ());
+
+    final IXdmNode aE = aR.getChildAtIndex (0);
+    aE.addAttributes (new IXdmNode [0]);
+    assertEquals (0, aE.getAttributeCount ());
+    final IXdmNode aD = IXdmNode.createAttribute (new XdmQName ("d"), "4");
+    try
+    {
+      // The second one already has a parent: nothing is added
+      aE.addAttributes (new IXdmNode [] { aD, aB });
+      fail ("An attribute with a parent must be rejected");
+    }
+    catch (final IllegalArgumentException ex)
+    {
+      // expected
+    }
+    assertEquals (0, aE.getAttributeCount ());
+    assertNull (aD.getParent ());
+    aE.addAttributes (new IXdmNode [] { aD });
+    assertSame (aD, aE.getAttributeAtIndex (0));
+  }
 }

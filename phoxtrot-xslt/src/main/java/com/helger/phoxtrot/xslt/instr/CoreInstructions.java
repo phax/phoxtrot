@@ -391,6 +391,14 @@ public final class CoreInstructions
       aAttrValues.add (aCtx.compileAvt (aEl, aAttrName, aEntry.getValue ()));
     }
     final ICommonsList <XdmQName> aSets = getUseAttributeSets (aCtx, aEl, true);
+    // The literal attributes can be added at once (ContentOutput.appendNewAttributes) if no attribute
+    // set comes before them and all are in no namespace: the names written on the element are
+    // distinct, and only a namespaced name can be renamed by a namespace alias or the fixup
+    boolean bPlainAttributes = aSets.isEmpty () && aAttrNames.size () > 1;
+    for (final XdmQName aAttrName : aAttrNames)
+      if (aAttrName.hasNamespace () || aAttrName.hasPrefix ())
+        bPlainAttributes = false;
+    final boolean bAttributesAtOnce = bPlainAttributes;
     final SequenceConstructor aBody = aCtx.compileSequenceConstructor (aEl, aEl.getChildren ());
     final String sBase = aEl.getStaticBaseUri ();
     final String sInherit = aEl.getAttribute (XsltNames.NS_XSL, "inherit-namespaces");
@@ -415,8 +423,18 @@ public final class CoreInstructions
       final ContentOutput aContent = ContentOutput.createFor (aElement, aRtOut, !bNoInherit && aValidation == null);
       if (aSets.isNotEmpty ())
         aRtCtx.getEngine ().applyAttributeSets (aSets, aRtCtx, aContent);
-      for (int i = 0; i < aAttrNames.size (); ++i)
-        aContent.appendNew (IXdmNode.createAttribute (aAttrNames.get (i), aAttrValues.get (i).evaluate (aRtCtx)));
+      if (bAttributesAtOnce)
+      {
+        // Optimisation: the attributes go into the element at once, with one array for all of them
+        // and without the search for an attribute of the same name per attribute
+        final IXdmNode [] aAttrs = new IXdmNode [aAttrNames.size ()];
+        for (int i = 0; i < aAttrs.length; ++i)
+          aAttrs[i] = IXdmNode.createAttribute (aAttrNames.get (i), aAttrValues.get (i).evaluate (aRtCtx));
+        aContent.appendNewAttributes (aAttrs);
+      }
+      else
+        for (int i = 0; i < aAttrNames.size (); ++i)
+          aContent.appendNew (IXdmNode.createAttribute (aAttrNames.get (i), aAttrValues.get (i).evaluate (aRtCtx)));
       aBody.execute (aRtCtx, aContent);
       if (bNoInherit)
         NamespaceFixup.applyNoInherit (aContent.getParent ());

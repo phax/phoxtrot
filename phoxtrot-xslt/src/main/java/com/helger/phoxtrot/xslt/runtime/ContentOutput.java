@@ -445,6 +445,40 @@ public final class ContentOutput implements IXsltOutput
   }
 
   /**
+   * Append new attributes, as {@link #appendNew(IXdmNode)} does for each of them in order, for the
+   * literal attributes of a literal result element. The caller guarantees what makes the result the
+   * same as that of the attribute by attribute path: the attributes were just constructed, are
+   * parentless, are in no namespace and without a prefix (no namespace fixup can rename them, none
+   * is <code>xml:id</code>), and have distinct names. If the element already has attributes (one of
+   * the same name would be replaced in place), each attribute takes that path.
+   *
+   * @param aAttributes
+   *        The new attributes, in the order they are written.
+   * @throws XPathException
+   *         XTDE0420 for a document node, XTDE0410 if the element already has children
+   */
+  public void appendNewAttributes (@NonNull final IXdmNode [] aAttributes)
+  {
+    if (aAttributes.length == 0)
+      return;
+    if (m_bDocument || m_bHasChildren || m_aParent.getAttributeCount () > 0)
+    {
+      for (final IXdmNode aAttr : aAttributes)
+        appendNew (aAttr);
+      return;
+    }
+    // Optimisation: no search for an attribute of the same name, no namespace fixup and one array
+    // for all of them; the drain does nothing for attributes but its order checks, which one call
+    // for all of them passes as each of them would
+    if (m_aDrain != null && !m_aDrain.beforeAppend (this, aAttributes[0]))
+      return;
+    m_bLastAtomic = false;
+    m_aParent.addAttributes (aAttributes);
+    if (m_aDrain != null)
+      m_aDrain.afterAppend (this);
+  }
+
+  /**
    * {@inheritDoc}
    * <p>
    * The text is merged with adjacent text (an empty string adds nothing) and

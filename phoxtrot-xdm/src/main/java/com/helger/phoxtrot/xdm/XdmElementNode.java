@@ -134,6 +134,46 @@ public sealed class XdmElementNode extends AbstractXdmParentNode
   }
 
   /**
+   * Append parentless attribute nodes as the last attributes of this element, with one array for
+   * all of them instead of one per attribute ({@link #addAttribute(IXdmNode)}). All nodes are
+   * checked before anything is changed. There is no check for attributes of the same name. A
+   * numbering of an attribute on its own is removed; if the tree was numbered, the numbering of
+   * the whole tree and the name indexes of its document are removed and assigned again on demand.
+   *
+   * @throws IllegalArgumentException
+   *         if a node is no attribute node or already has a parent
+   */
+  @Override
+  public void addAttributes (@NonNull final IXdmNode [] aAttributes)
+  {
+    ValueEnforcer.notNull (aAttributes, "Attributes");
+    for (final IXdmNode aAttribute : aAttributes)
+    {
+      ValueEnforcer.notNull (aAttribute, "Attribute");
+      if (!(aAttribute instanceof XdmAttributeNode))
+        throw new IllegalArgumentException ("Not an attribute node");
+      if (aAttribute.getParent () != null)
+        throw new IllegalArgumentException ("The attribute node already has a parent");
+    }
+    if (aAttributes.length == 0)
+      return;
+    final int nOld = m_aAttributes == null ? 0 : m_aAttributes.length;
+    // The array stays exactly as long as the attribute count
+    final AbstractXdmNode [] aNew = nOld == 0 ? new AbstractXdmNode [aAttributes.length]
+                                              : Arrays.copyOf (m_aAttributes, nOld + aAttributes.length);
+    for (int i = 0; i < aAttributes.length; ++i)
+    {
+      final XdmAttributeNode aRealAttribute = (XdmAttributeNode) aAttributes[i];
+      // An attribute numbered on its own must not keep that numbering
+      aRealAttribute.internalInvalidateOrder ();
+      aRealAttribute.internalSetParent (this);
+      aNew[nOld + i] = aRealAttribute;
+    }
+    m_aAttributes = aNew;
+    internalInvalidateOrder ();
+  }
+
+  /**
    * Set all attributes of an element that has none yet and is not numbered, while its tree is built
    * ({@link XdmTreeBuilder}, {@link XdmStreamReader}): the array is taken over as it is and each
    * attribute gets this element as parent. The attributes must be parentless attribute nodes; this
