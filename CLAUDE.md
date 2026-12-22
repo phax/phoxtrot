@@ -368,8 +368,8 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   (`XdmSerializerPropertyTest.testPlainPathMatchesGeneral*`, which forces the general path with an unused
   suppress-indentation name). A new parameter or per-element rule that the general path applies must exclude the plain
   path or be applied there too. SERE0006 (Serialization 3.1 section 5.1.1) is decided by `_isXmlChar` (Char of the
-  version, every construct) and `_isLiteralXmlChar` (comments, PIs, disable-output-escaping text; XML 1.1
-  RestrictedChar only as a character reference in disable-output-escaping text). `JsonWriter` writes strings in runs
+  version, every construct) and `_isLiteralXmlChar` (comments, PIs, disable-output-escaping text: with XML 1.1
+  every RestrictedChar is SERE0006 there). `JsonWriter` writes strings in runs
   (`AS_IS` table, `OutputCharset.canEncodeAll`) and checks duplicate names linearly up to
   `MAX_LINEAR_DUPLICATE_CHECK` members (`JsonWriterPropertyTest` against the per-code-point form).
 - Early exit (XPath 3.1 section 2.3.4): where only existence or the effective boolean value matters (`fn:exists`,

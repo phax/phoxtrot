@@ -342,8 +342,7 @@ v0.6.2 - work in progress
   than space, tab, CR and LF (such as U+00A0 or U+3000) as white space (cvc-complex-type.2.3)
 * Serialization: with the xml and xhtml methods, a character the XML version does not allow is now SERE0006 in
   comments, processing instructions and text with disable-output-escaping too (XML 1.0: the C0 controls; XML 1.1: the
-  C1 controls other than NEL in comments and processing instructions, written as character references in
-  disable-output-escaping text); U+0000, U+FFFE, U+FFFF and unpaired surrogates are SERE0006 with both versions
+  C0 controls and the C1 controls other than NEL, which XML 1.1 allows only as character references); U+0000, U+FFFE, U+FFFF and unpaired surrogates are SERE0006 with both versions
 * `XdmParser` (bytes, streams, files): a document whose XML declaration has a malformed encoding declaration (a quote
   inside the value, no quotes) is no longer read as UTF-8 but rejected by the parser
 * New `IXdmNode.addAttributes (IXdmNode [])`: appends several parentless attributes at once

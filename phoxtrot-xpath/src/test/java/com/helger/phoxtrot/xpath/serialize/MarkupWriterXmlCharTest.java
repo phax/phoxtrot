@@ -177,9 +177,9 @@ public final class MarkupWriterXmlCharTest
 
   /**
    * With XML 1.1, the C0 controls and the C1 controls other than NEL are RestrictedChar: allowed
-   * as character references in text, attribute values and text with disable-output-escaping (in a
-   * CDATA section between two sections), but not in comments and processing instructions, which
-   * take no character references.
+   * as character references in text and attribute values (in a CDATA section between two
+   * sections), but not in comments and processing instructions, which take no character references,
+   * nor in text with disable-output-escaping, which is written without references.
    */
   @Test
   public void testXml11RestrictedChar ()
@@ -190,7 +190,8 @@ public final class MarkupWriterXmlCharTest
       final String sRef = "x&#" + cp + ";y";
       _assertBoth ("<a>" + sRef + "</a>", SerializationParams.METHOD_XML, "1.1", TEXT, s);
       _assertBoth ("<a x=\"" + sRef + "\"/>", SerializationParams.METHOD_XML, "1.1", ATTRIBUTE, s);
-      _assertBoth ("<a>" + sRef + "</a>", SerializationParams.METHOD_XML, "1.1", DOE, s);
+      _assertBoth ("error:SERE0006", SerializationParams.METHOD_XML, "1.1", DOE, s);
+      _assertBoth ("error:SERE0006", SerializationParams.METHOD_XHTML, "1.1", DOE, s);
       _assertBoth ("<a><![CDATA[x]]>&#" + cp + ";<![CDATA[y]]></a>", SerializationParams.METHOD_XML, "1.1", CDATA, s);
       _assertBoth ("error:SERE0006", SerializationParams.METHOD_XML, "1.1", COMMENT, s);
       _assertBoth ("error:SERE0006", SerializationParams.METHOD_XML, "1.1", PI, s);

@@ -600,14 +600,14 @@ final class MarkupWriter
   /**
    * Write text with disable-output-escaping: written as it is, except that a character the encoding
    * cannot represent is written as a character reference, since the request to disable output
-   * escaping is ignored for it (XSLT 3.0 section 26.2). With the xml and xhtml methods the same
-   * holds for a character XML 1.1 allows only as a character reference (RestrictedChar), while a
-   * character that is no character of the XML version cannot be written in any form
-   * (Serialization 3.1 section 5.1.1).
+   * escaping is ignored for it (XSLT 3.0 section 26.2). With the xml and xhtml methods a character
+   * the XML version does not allow literally cannot be written: a character reference would not
+   * be the unescaped text that was asked for (Serialization 3.1 section 5.1.1).
    *
    * @throws XPathException
-   *         SERE0006 with the xml and xhtml methods for a character that is no character of the
-   *         XML version, e.g. a C0 control character with XML 1.0
+   *         SERE0006 with the xml and xhtml methods for a character the XML version does not allow
+   *         literally (see {@link #_isLiteralXmlChar(int, boolean)}): with XML 1.0 a C0 control
+   *         character, with XML 1.1 also a C1 control character other than NEL
    */
   private void _writeUnescaped (@NonNull final StringBuilder aSB, @NonNull final String s)
   {
@@ -621,11 +621,7 @@ final class MarkupWriter
         aSB.append ((char) cp);
       else
         if (!m_bHtml && !_isLiteralXmlChar (cp, m_bXml11))
-        {
-          _checkXmlChar (cp);
-          // An XML 1.1 RestrictedChar: only a character reference can carry it
-          _charRef (aSB, cp);
-        }
+          throw _createSere0006 (cp, " in text with disable-output-escaping");
         else
           if (!m_aCharset.canEncode (cp))
             _charRef (aSB, cp);

@@ -3172,11 +3172,11 @@ now only from 16 entries on, `db4f391`) and `xsl:sort` copied the order and the 
 sort +5 % allocation; now on the payloads, `a675a26`; the sort specialisation was later reverted, S78). Not ported: go-xslt `86c63ee` (one-pass leaf) and
 the byte-level tail writes of the serializer (no gain in Java, `_escapeText` already appends runs). `key()` keeps the
 last two lookups per run instead of resolving the name at compile time. The XSD white space bug is in go-xslt too
-(reproduced at `3a5a22c` with a Go test, `nonWSText`/`strings.TrimSpace` in `internal/xsd/instance.go`; not filed).
+(reproduced at `3a5a22c` with a Go test, `nonWSText`/`strings.TrimSpace` in `internal/xsd/instance.go`; filed as tim-riep/go-xslt#62).
 The final gate found an older bug by a random seed of `XdmParserPropertyTest.testBytesMatchByteStream`: the UTF-8
 decision of `XdmParser.getUtf8TextStart` read a malformed encoding declaration (`encoding="'TF-8"`) as none and decoded
-the document as UTF-8, where the parser rejects it; it now fails closed. Open decision: an XML 1.1 RestrictedChar in disable-output-escaping text is written as a character reference (SERE0006
-would be defensible too).
+the document as UTF-8, where the parser rejects it; it now fails closed. Decided afterwards: an XML 1.1 RestrictedChar in disable-output-escaping text is SERE0006 (it was written as a
+character reference, which is not the unescaped text that was asked for).
 
 Gates on the merge: QT3 0 fails, XSLT30 the 7 known fails by name (also with `-Dxslt30.writeTo=true`: 7,886 writer and
 SAX runs without difference), xsd native 5 / 4 by name. `compare.sh f220354 <merge>` with `-prof gc` (3 forks unless
