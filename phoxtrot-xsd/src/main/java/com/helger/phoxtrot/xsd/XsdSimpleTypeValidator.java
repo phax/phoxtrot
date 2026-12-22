@@ -21,6 +21,7 @@ import org.jspecify.annotations.Nullable;
 
 import com.helger.annotation.concurrent.Immutable;
 import com.helger.annotation.style.PresentForCodeCoverage;
+import com.helger.base.state.ETriState;
 import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.CommonsHashSet;
 import com.helger.collection.commons.ICommonsList;
@@ -146,6 +147,27 @@ final class XsdSimpleTypeValidator
   }
 
   /**
+   * @param ePrim
+   *        The built-in primitive.
+   * @return <code>true</code> for the primitives whose lexical space is every
+   *         string (the first case of {@link #checkPrimitiveLexical}).
+   */
+  private static boolean _isStringFamily (@NonNull final EAtomicType ePrim)
+  {
+    switch (ePrim)
+    {
+      case STRING:
+      case NORMALIZED_STRING:
+      case TOKEN:
+      case ANY_ATOMIC_TYPE:
+      case UNTYPED_ATOMIC:
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  /**
    * go-xslt <code>checkPrimitiveLexical</code>: validate against the built-in
    * primitive's lexical space. The string-family types are handled directly;
    * everything else defers to the cast of phoxtrot-xpath, with the integer and
@@ -172,7 +194,7 @@ final class XsdSimpleTypeValidator
       case TOKEN:
       case ANY_ATOMIC_TYPE:
       case UNTYPED_ATOMIC:
-        // String family: every value is lexically valid
+        // String family: every value is lexically valid (_isStringFamily)
         return;
       case QNAME:
       case NOTATION:
@@ -246,8 +268,49 @@ final class XsdSimpleTypeValidator
     }
     if (eVersion == EXsdVersion.V10 && _isYearZero (ePrim, sValue))
       throw XsdCompiler.invalid ("cvc-datatype-valid", "year 0000 is not a valid year in XSD 1.0");
+    // Fast path: the common xs:date and xs:dateTime forms are decided in place,
+    // with the verdict of the cast, without building the value
+    final ETriState eDate = XsdLexScan.getDateLexFast (ePrim, sValue);
+    if (eDate.isDefined ())
+    {
+      if (eDate.isFalse ())
+        throw _notValid (sValue, ePrim);
+      return;
+    }
     if (XsdValueCompare.castOrNull (sValue, ePrim) == null)
       throw _notValid (sValue, ePrim);
+  }
+
+  /**
+   * Whether {@link #validateIn} can reject no value of a type (go-xslt
+   * <code>SimpleType.allValid</code>): an atomic type whose base chain consists
+   * of atomic types only, none of them the absent type or xs:error, none with
+   * a constraining facet other than whiteSpace or an XSD 1.1 assertion, ending
+   * at a built-in whose lexical space is every string. This mirrors the walk
+   * of {@link #_checkAtomicRecursive}, including its {@link #MAX_CHAIN} bound
+   * (a longer chain is not accepted, as the general path refuses it). The
+   * whiteSpace normalisation then only feeds checks that cannot fail.
+   *
+   * @param aType
+   *        The compiled simple type.
+   * @return <code>true</code> if every string is a valid value.
+   */
+  static boolean isEveryStringAccepted (@NonNull final XsdSimpleType aType)
+  {
+    XsdSimpleType s = aType;
+    for (int n = 0; n <= MAX_CHAIN; n++)
+    {
+      if (s == XsdSimpleType.ABSENT ||
+          s == XsdSimpleType.ERROR ||
+          s.m_eVariety != EXsdVariety.ATOMIC ||
+          s.m_aFacets.hasConstrainingFacets () ||
+          s.m_aAssertions.isNotEmpty ())
+        return false;
+      if (s.m_aBase == null)
+        return _isStringFamily (s.resolvePrim ());
+      s = s.m_aBase;
+    }
+    return false;
   }
 
   /**
@@ -516,7 +579,7 @@ final class XsdSimpleTypeValidator
     // values: the value of the accepting member with the value of each
     // enumeration literal in its own first accepting member. Every union step
     // of the base chain contributes its facets and assertions.
-    final String sMemberValue = XsdWhiteSpace.apply (aAccepting.effectiveWhiteSpace (), sValue);
+    final String sMemberValue = XsdWhiteSpace.apply (aAccepting.getCachedWhiteSpace (), sValue);
     XsdSimpleType aStep = aType;
     for (int n = 0; aStep != null && aStep.m_eVariety == EXsdVariety.UNION; n++)
     {
@@ -545,7 +608,7 @@ final class XsdSimpleTypeValidator
       {
         // $value carries the accepting member's type
         XsdAssertions.evalSimpleAssertions (aStep.m_aAssertions,
-                                            XsdAssertions.typedAtomicValue (sMemberValue, aAccepting.resolvePrim ()));
+                                            XsdAssertions.typedAtomicValue (sMemberValue, aAccepting.getCachedPrim ()));
       }
       aStep = aStep.m_aBase;
     }
@@ -611,7 +674,7 @@ final class XsdSimpleTypeValidator
     for (int i = aChain.size () - 1; i >= 0; i--)
     {
       final XsdSimpleType aLevel = aChain.get (i);
-      final EAtomicType ePrim = aLevel.resolvePrim ();
+      final EAtomicType ePrim = aLevel.getCachedPrim ();
       if (i == aChain.size () - 1 && aDelegate == null)
       {
         checkPrimitiveLexical (ePrim, sValue, eVersion);
@@ -713,7 +776,7 @@ final class XsdSimpleTypeValidator
                                             final int nDepth,
                                             @NonNull final EXsdVersion eVersion)
   {
-    _checkInRecursive (aType, XsdWhiteSpace.apply (aType.effectiveWhiteSpace (), sRaw), aAt, aActive, nDepth, eVersion);
+    _checkInRecursive (aType, XsdWhiteSpace.apply (aType.getCachedWhiteSpace (), sRaw), aAt, aActive, nDepth, eVersion);
   }
 
   /**
@@ -925,6 +988,12 @@ final class XsdSimpleTypeValidator
                           @Nullable final IXdmNode aAt,
                           @NonNull final EXsdVersion eVersion)
   {
+    final XsdSimpleType.ValidationCache aCache = aType.m_aValidationCache;
+    // Fast path: a chain of plain string types without facets or assertions
+    // rejects no value, so neither the whiteSpace normalisation nor the walk
+    // up the chain is needed (isEveryStringAccepted)
+    if (aCache != null && aCache.acceptsEveryString ())
+      return;
     _validateInRecursive (aType, sRaw, aAt, new CommonsHashSet <> (), 0, eVersion);
   }
 

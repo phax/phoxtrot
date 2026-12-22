@@ -536,6 +536,9 @@ final class XsdValidationRun
    * go-xslt <code>annotateAssertType</code>: records the type a simple-typed
    * node validated against for the typed view of later XSD 1.1 assertion
    * evaluations. Unions are resolved when the assertion tree is built.
+   * Nothing is recorded while no element with assertions is open: the
+   * assertion trees read only the types of the subtree of an open asserted
+   * element, all recorded after {@link #enterAssertedElement} for it.
    *
    * @param aNode
    *        The element or attribute.
@@ -544,7 +547,13 @@ final class XsdValidationRun
    */
   void annotateAssertType (@Nullable final IXdmNode aNode, @Nullable final XsdSimpleType aType)
   {
-    if (m_aAssertTypes == null || aNode == null || aType == null || aType == XsdSimpleType.ABSENT)
+    // Fast path: while no element with assertions is open, nothing recorded
+    // now would ever be read (see leaveComplexElement)
+    if (m_aAssertTypes == null ||
+        m_nOpenAssertedElements == 0 ||
+        aNode == null ||
+        aType == null ||
+        aType == XsdSimpleType.ABSENT)
       return;
     m_aAssertTypes.put (aNode, aType);
   }
@@ -692,7 +701,7 @@ final class XsdValidationRun
     {
       case ATOMIC:
       {
-        final EAtomicType ePrim = aType.resolvePrim ();
+        final EAtomicType ePrim = aType.getCachedPrim ();
         if (ePrim != EAtomicType.ID && ePrim != EAtomicType.IDREF && ePrim != EAtomicType.ENTITY)
           return; // (and spare collapsing a value that may be megabytes long)
         final String sV = XsdWhiteSpace.apply (XsdWhiteSpace.COLLAPSE, sValue);
@@ -773,6 +782,10 @@ final class XsdValidationRun
                      @Nullable final IXdmNode aBind,
                      @NonNull final IXdmNode aSource)
   {
+    // Fast path: the cache tells that a value of the type carries no ID,
+    // IDREF or ENTITY, which is the answer for nearly every value
+    if (aType == null || (aType.m_aValidationCache != null && !aType.m_aValidationCache.idLike ()))
+      return;
     _noteIDValues (aType, sValue, aBind, aSource, 0);
   }
 
@@ -846,8 +859,11 @@ final class XsdValidationRun
   @Nullable
   IXsdType elementTypeOf (@NonNull final IXdmNode aElement)
   {
-    if (m_aTypeCache.containsKey (aElement))
-      return m_aTypeCache.get (aElement);
+    // One lookup for the common case of a resolved type; a cached null (no
+    // type could be determined) needs the second
+    final IXsdType aCached = m_aTypeCache.get (aElement);
+    if (aCached != null || m_aTypeCache.containsKey (aElement))
+      return aCached;
     // The uncached ancestors up to the first cached one, innermost first
     final ICommonsList <IXdmNode> aChain = new CommonsArrayList <> ();
     IXdmNode aCur = aElement;

@@ -29,6 +29,7 @@ import com.helger.annotation.concurrent.Immutable;
 import com.helger.annotation.concurrent.NotThreadSafe;
 import com.helger.annotation.style.PresentForCodeCoverage;
 import com.helger.annotation.style.VisibleForTesting;
+import com.helger.base.string.XmlWhitespace;
 import com.helger.base.wrapper.Wrapper;
 import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.CommonsHashMap;
@@ -80,47 +81,20 @@ final class XsdInstanceValidator
   {}
 
   /**
-   * @return <code>true</code> for the characters go-xslt's
-   *         <code>strings.TrimSpace</code> removes (Unicode White_Space).
-   */
-  private static boolean _isSpace (final char c)
-  {
-    return c == ' ' ||
-           (c >= '\t' && c <= '\r') ||
-           c == '\u0085' ||
-           c == ' ' ||
-           c == ' ' ||
-           (c >= ' ' && c <= ' ') ||
-           c == ' ' ||
-           c == ' ' ||
-           c == ' ' ||
-           c == ' ' ||
-           c == '　';
-  }
-
-  /** go-xslt <code>strings.TrimSpace</code>. */
-  @NonNull
-  private static String _trimSpace (@NonNull final String s)
-  {
-    int nStart = 0;
-    int nEnd = s.length ();
-    while (nStart < nEnd && _isSpace (s.charAt (nStart)))
-      nStart++;
-    while (nEnd > nStart && _isSpace (s.charAt (nEnd - 1)))
-      nEnd--;
-    return s.substring (nStart, nEnd);
-  }
-
-  /**
-   * @return <code>true</code> if the string is empty or consists of
-   *         {@link #_isSpace} characters only.
+   * Whether a text consists of XML white space only (space, tab, CR, LF). The
+   * element-only content of cvc-complex-type.2.3 admits only character
+   * children that are white space in the sense of XML, and the
+   * white-space-tolerant readings of empty content and of a nilled element
+   * (XSD 1.0) use the same set; other Unicode white space (U+00A0, U+3000,
+   * ...) is character data.
+   *
+   * @return <code>true</code> if the string is empty or consists of XML white
+   *         space only.
    */
   private static boolean _isBlank (@NonNull final String s)
   {
-    for (int i = 0; i < s.length (); i++)
-      if (!_isSpace (s.charAt (i)))
-        return false;
-    return true;
+    // Unlike XmlWhitespace.isAllXmlWhitespace, the empty string counts as whitespace only
+    return s.isEmpty () || XmlWhitespace.isAllXmlWhitespace (s);
   }
 
   /**
@@ -166,7 +140,7 @@ final class XsdInstanceValidator
 
   /**
    * @return <code>true</code> if some text child of the element contains a
-   *         character that is not {@link #_isSpace} whitespace. Each text node
+   *         character that is not XML white space. Each text node
    *         is checked on its own.
    */
   private static boolean _hasNonWSText (@NonNull final IXdmNode aElement)
@@ -484,7 +458,9 @@ final class XsdInstanceValidator
                                               @NonNull final IXdmNode aElement,
                                               @NonNull final XsdSimpleType aType)
   {
-    if (aDecl != null && !_hasValueConstraintContent (aElement))
+    // The content is looked at only for a declaration with a value constraint
+    // (few have one): without one the value is the text
+    if (aDecl != null && (aDecl.m_bHasFixed || aDecl.m_bHasDefault) && !_hasValueConstraintContent (aElement))
     {
       String sSupplied = null;
       if (aDecl.m_bHasFixed)
@@ -1723,7 +1699,7 @@ final class XsdInstanceValidator
       if (sNoNS != null)
       {
         aAddressedNS.add ("");
-        aAddressedLoc.add (_trimSpace (sNoNS));
+        aAddressedLoc.add (XmlWhitespace.trimXmlWhitespace (sNoNS));
       }
       final int nAddressed = aAddressedNS == null ? 0 : aAddressedNS.size ();
       for (int i = 0; i < nAddressed; i++)
@@ -1794,7 +1770,7 @@ final class XsdInstanceValidator
     }
     final String sNoNS = XsdNodes.attrNS (aRoot, XsdConstants.NS_XSI, "noNamespaceSchemaLocation");
     if (sNoNS != null)
-      aLocations.add (_trimSpace (sNoNS));
+      aLocations.add (XmlWhitespace.trimXmlWhitespace (sNoNS));
     for (final String sLocation : aLocations)
     {
       final Path aPath = XsdFileAccess.resolveLocation (aBaseDir, sLocation);
