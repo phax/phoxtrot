@@ -3161,3 +3161,52 @@ gets its line in the explanation of S68 and a differential property against a fo
 Workload: a new `schematron` case `scope` with the three forms (v0, v2, v3) of one whitelist (about 70 paths under
 about 30 names, a document of a few thousand repeated lines with a few elements out of scope), checked against the
 number of reported elements computed in Java.
+
+## Suggestions from go-xslt 0.5.0 (2026-12-22)
+
+### S77 - Items of go-xslt 0.5.0, and two bugs found while checking them
+
+Status: open (2026-12-22).
+
+Found by reading `00ea394..3a5a22c` of go-xslt (`upstream/main` on 2026-12-22; `00ea394` was `upstream/main` when S55
+was written): 170 commits, released as v0.5.0 (performance rounds 13 to 22 in one release; rounds 13 to 15 were already
+read for S55 as 0.4.4). Every W3C conformance number is unchanged, the output is byte-identical and the library API is
+the same. The only visible change: on the `TransformTo` writer path the output is written before SERE0006 is reported.
+phoxtrot already does that on the drain path and on the buffered writer path (`MarkupWriter` flushes every 16K
+characters); the state of serialized results after a dynamic error is implementation-defined. Nothing was measured
+for this table; the values are estimates from the code. Not to be ported (Go-specific or already there in another
+form): scratch and lent arrays, pools, free lists of frames, argument stacks, defers, reflection, byte tables for UTF-8,
+the HAMT node in one allocation, name tests and the descendant walk (name index, interned names), step unions
+(`SetNode`), key index builds (name index), `xsl:number` (name index, constant picture), typed parameters of a subset
+(item type marks), declared type parses and static context reuse (C2), the SERE0006 scan in the escaping pass
+(`MarkupWriter._checkXml10Char`), output gathered in pieces (16K buffer), parse-json validation in one pass.
+
+Bugs found while checking (both older than this range):
+
+| Bug | Where |
+| --- | ----- |
+| XSD: element-only content and empty content (XSD 1.0) accept every Unicode white space character (U+00A0, U+3000, ...) as white space; cvc-complex-type.2.3 allows only XML white space. Ported from go-xslt's `strings.TrimSpace` (go-xslt very likely has the same bug, not checked). | `XsdInstanceValidator._isSpace`/`_isBlank`/`_trimSpace` |
+| Serializer: a C0 control character in a comment, a processing instruction or `disable-output-escaping` text is written without SERE0006 (xml/xhtml method, XML 1.0); in text and attributes it is raised. | `MarkupWriter._appendUnreferenced`, `_writeUnescaped` |
+
+| go-xslt | Idea | phoxtrot | Value |
+| ------- | ---- | -------- | ----- |
+| `17c1fc6` | a simple type whose chain is a plain string type without facets and assertions accepts every value without white space handling or facet walk | `XsdSimpleTypeValidator.validateIn` allocates a set, walks the chain for the white space and checks the facets of every level per value; no per-type cache | high (string values are most of an instance) |
+| `346360a`, `28443d4`, `d857be7`, `86c63ee`, `bb9c7c4`, `b887bde`, `66f4f67` | a plain serializer path (xml method, no character map, no normalisation, no cdata or suppress-indentation lists), decided once, writes start tags, text and end tags without the general machinery | `MarkupWriter._writeStartTag` builds two `StringBuilder`s and copies the attribute list per element, `_plainName` creates an `XdmQName` per prefixed element and text node | high for large outputs |
+| `23fb1f1` | `xsl:copy` skips the namespace map it has none of | `NodeInstructions` calls `copyNamespaces` for every copied element, which builds `getInScopeNamespaces ()` (a walk up the ancestors into a `LinkedHashMap`) and declares every entry | high for identity transforms |
+| `7f4a0cb`, `52242af` | parse-json hands out a JSON string without escapes as written | `JsonParser._string` builds a `StringBuilder` and checks every code point | high for JSON input |
+| `a162025` | a map is created with room for its members | `XdmMap.Builder.build` inserts every entry into the persistent trie, copying the path each time | high for maps built from many entries (parse-json, `xsl:map`, `map:merge`) |
+| `d291717` | a sort decides the comparison of each column once | `SortKeyDef._compare` calls the generic `AtomicComparator.compareForOrder` for every comparison | medium |
+| `38a38b0` | `fn:subsequence` hands out a cut of its argument | `XdmSequence.subSequence` copies the range, so a recursion over `subsequence`/`tail`/`[position() > 1]` is quadratic | medium (one more field per sequence) |
+| `37f8fcd` | `sum`/`avg`/`min`/`max` over untyped nodes read the doubles from the strings | an `xs:untypedAtomic` and an `xs:double` per node (`FnNumeric`) | medium |
+| `95f407e` | the common `xs:date`/`xs:dateTime` forms are decided in place | `XdmDateTimeValue.parse` with a scanner and a `BigDecimal` per value | medium (XSD) |
+| `ceb51de`, `4f9c935`, `291ee56` | duplicate JSON keys without a hash set where none is needed; JSON strings written in runs | json-to-xml fills a key set also for `duplicates=retain` (never read), `JsonWriter` builds one also with `allow-duplicate-names`; `JsonWriter.appendString` appends per code point | medium |
+| `aac49a8`, `509f02f` | `key()` remembers its last index and declarations, a key name that needs no resolution is not resolved | every call resolves the name, looks up the declarations, the index and the collation | low to medium (Muenchian grouping) |
+| `cf91e42`, `51720de` | a rule whose pattern reads only the node kind is matched from the kind | the rule index gives the candidates by kind, but each still runs its pattern (`@*\|node()`) | low to medium |
+| `a6d0aba` | general `=`/`!=` between untyped nodes and one string compares strings | only with a literal (`_tryLiteralStringComparison`) and in candidate predicates; `@type = $t` outside a predicate atomises | low to medium |
+| `6198e4c`, `3eabb20` | attributes of a literal result element or a copy appended into a list of their number | one `Arrays.copyOf` per attribute; `ContentOutput._addAttribute` scans for the name | low to medium |
+| `8ecc654`, `21a7fc8` | parse-json reuses the key atoms of recent keys; duplicate test and insert in one lookup | a new key atom and two lookups per member (`FnJson`) | low to medium |
+| `ad66db9`, `398c408`, `dcc3079` | XSD: the content test only for elements with a fixed or default value; no assertion annotation while no asserted element is open; one lookup in `elementTypeOf` | `_hasValueConstraintContent` before the flags, `annotateAssertType` with no open asserted element, `containsKey` then `get` | low |
+| `1ecc97a` (`translate` only), `83dfd14` | `translate` without code point arrays; `format-date` names without copies | two `int []` per `translate` call; `_stripWhitespace`/`titleCase` always | low |
+
+Suggested order: the two bugs, then the high rows, each with a differential test against the general path; the JSON
+rows need a JSON round trip benchmark case first.
