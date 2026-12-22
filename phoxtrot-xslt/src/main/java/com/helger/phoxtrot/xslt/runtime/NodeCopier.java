@@ -119,6 +119,16 @@ public final class NodeCopier
     // Most elements declare nothing: no copy of an empty map for them
     if (!bAllInScope && !aSource.hasDeclaredNamespaces ())
       return;
+    if (bAllInScope)
+    {
+      // Optimisation: without a declaration on the element or an ancestor only the xml namespace is
+      // in scope, which is never declared; the walk reads the declarations and builds no map
+      IXdmNode aDeclaring = aSource;
+      while (aDeclaring != null && !aDeclaring.hasDeclaredNamespaces ())
+        aDeclaring = aDeclaring.getParent ();
+      if (aDeclaring == null)
+        return;
+    }
     final Map <String, String> aNamespaces = bAllInScope ? aSource.getInScopeNamespaces ()
                                                          : aSource.declaredNamespaces ();
     for (final Map.Entry <String, String> aEntry : aNamespaces.entrySet ())
@@ -245,13 +255,21 @@ public final class NodeCopier
       final IXdmNode aSrc = aJob.source ();
       final IXdmNode aDst = aJob.target ();
       final int nAttrs = aSrc.getAttributeCount ();
-      for (int i = 0; i < nAttrs; ++i)
+      if (nAttrs > 0)
       {
-        final IXdmNode aAttr = aSrc.getAttributeAtIndex (i);
-        final IXdmNode aAttrCopy = createAttribute (aAttr.getName (), aAttr.getValue ());
-        if (bCopyAnnotations)
-          copyAnnotation (aAttr, aAttrCopy);
-        aDst.addAttribute (aAttrCopy);
+        // Optimisation: the copies go into the element with one array for all of them instead of
+        // one per attribute; the attributes of the source have distinct names, so the copy needs
+        // no duplicate check either way
+        final IXdmNode [] aAttrCopies = new IXdmNode [nAttrs];
+        for (int i = 0; i < nAttrs; ++i)
+        {
+          final IXdmNode aAttr = aSrc.getAttributeAtIndex (i);
+          final IXdmNode aAttrCopy = createAttribute (aAttr.getName (), aAttr.getValue ());
+          if (bCopyAnnotations)
+            copyAnnotation (aAttr, aAttrCopy);
+          aAttrCopies[i] = aAttrCopy;
+        }
+        aDst.addAttributes (aAttrCopies);
       }
       final int nChildren = aSrc.getChildCount ();
       for (int i = 0; i < nChildren; ++i)

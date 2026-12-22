@@ -92,6 +92,8 @@ public final class CompiledXsltPattern implements XsltPattern
   private final Set <ENodeKind> m_aNodeKinds;
   // See getParentNames; null if not every path names the parent of the node
   private final List <XdmQName> m_aParentNames;
+  // See isMatchedByNodeKind
+  private final boolean m_bMatchedByNodeKind;
 
   /**
    * Compile the expressions of a pattern that the matcher evaluates (the predicate pattern
@@ -189,6 +191,7 @@ public final class CompiledXsltPattern implements XsltPattern
     m_aFinalNames = m_aUnionPaths == null ? null : _getFinalNames (m_aUnionPaths);
     m_aNodeKinds = m_aUnionPaths == null ? null : _getNodeKinds (m_aUnionPaths, m_aLastSteps);
     m_aParentNames = m_aUnionPaths == null ? null : _getParentNames (m_aUnionPaths);
+    m_bMatchedByNodeKind = m_aUnionPaths != null && m_aNodeKinds != null && _isMatchedByNodeKind (m_aUnionPaths, m_aDirectPaths);
     final Map <IExpr, AbstractCompiledExpr> aCompiled = new IdentityHashMap <> ();
     _compileEvaluated (aExpr, aStaticCtx, aCompiled);
     if (m_aUnionPaths != null)
@@ -335,6 +338,55 @@ public final class CompiledXsltPattern implements XsltPattern
       }
     }
     return Collections.unmodifiableSet (ret);
+  }
+
+  /**
+   * @return <code>true</code> if the node test accepts every node of the kinds a step on the child or
+   *         attribute axis can select with it: a name test <code>*</code>, <code>node()</code>,
+   *         <code>text()</code>, <code>comment()</code>, <code>processing-instruction()</code>
+   *         without a name, <code>element()</code> and <code>attribute()</code> without name and type
+   *         (see {@link PatternMatcher#getSelectableKinds(EAxis, NodeTest, ENodeKind)}).
+   */
+  private static boolean _isKindOnlyTest (@NonNull final NodeTest aTest)
+  {
+    return switch (aTest.kind ())
+    {
+      case NAME -> aTest.anyName ();
+      case ANY_NODE, TEXT, COMMENT -> true;
+      case PROCESSING_INSTRUCTION -> aTest.name () == null;
+      case ELEMENT, ATTRIBUTE -> (aTest.anyName () || aTest.name () == null) &&
+                                 aTest.typeName () == null &&
+                                 aTest.typeDefinition () == null;
+      default -> false;
+    };
+  }
+
+  /**
+   * Whether a union pattern is decided by the node kind alone (see {@link #isMatchedByNodeKind()}):
+   * every path is a single relative step without predicates with a direct matcher (so its effective
+   * axis is child or attribute) and a node test of {@link #_isKindOnlyTest(NodeTest)}. Its direct
+   * matcher then accepts every node its last step accepts: the parent, or for a parentless node the
+   * node itself, is the context node, and no predicate is evaluated.
+   *
+   * @param aPaths
+   *        The paths of a union pattern.
+   * @param aDirectPaths
+   *        Parallel to the paths: their direct matchers, <code>null</code> for a path without one.
+   * @return <code>true</code> if every path has this shape.
+   */
+  private static boolean _isMatchedByNodeKind (@NonNull final List <IExpr.PathExpr> aPaths,
+                                               final PatternMatcher.@NonNull DirectPath [] aDirectPaths)
+  {
+    for (int i = 0; i < aDirectPaths.length; ++i)
+    {
+      final IExpr.PathExpr aPath = aPaths.get (i);
+      if (aDirectPaths[i] == null || aPath.start () != null || aPath.absolute () || aPath.steps ().size () != 1)
+        return false;
+      final IExpr.StepExpr aStep = aPath.steps ().getFirst ();
+      if (aStep.postfix () != null || !aStep.predicates ().isEmpty () || !_isKindOnlyTest (aStep.test ()))
+        return false;
+    }
+    return true;
   }
 
   /**
@@ -583,6 +635,12 @@ public final class CompiledXsltPattern implements XsltPattern
   public List <XdmQName> getParentNames ()
   {
     return m_aParentNames;
+  }
+
+  @Override
+  public boolean isMatchedByNodeKind ()
+  {
+    return m_bMatchedByNodeKind;
   }
 
   /**

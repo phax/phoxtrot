@@ -16,7 +16,12 @@
  */
 package com.helger.phoxtrot.xslt.instr;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+
+import java.math.BigDecimal;
+import java.math.BigInteger;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -26,11 +31,19 @@ import java.util.Map;
 import org.jspecify.annotations.NonNull;
 import org.junit.Test;
 
+import com.helger.phoxtrot.xpath.XPathException;
+import com.helger.phoxtrot.xpath.collation.CollationRegistry;
+import com.helger.phoxtrot.xpath.collation.ICollation;
+import com.helger.phoxtrot.xpath.context.DynamicContext;
+import com.helger.phoxtrot.xpath.context.StaticContext;
+import com.helger.phoxtrot.xpath.value.EAtomicType;
+import com.helger.phoxtrot.xpath.value.XdmAtomic;
 import com.helger.phoxtrot.xslt.XsltCompileOptions;
 import com.helger.phoxtrot.xslt.XsltCompiler;
 import com.helger.phoxtrot.xslt.XsltExecutable;
 import com.helger.phoxtrot.xslt.XsltTestHelper;
 import com.helger.phoxtrot.xslt.XsltTransformRequest;
+import com.helger.unittest.property.ChoiceSequence;
 import com.helger.unittest.property.Generators;
 import com.helger.unittest.property.IGenerator;
 import com.helger.unittest.property.PropertyChecker;
@@ -40,6 +53,8 @@ import com.helger.unittest.property.PropertyChecker;
  * against sorting in Java: the sort is stable in both directions, numbers
  * compare as doubles with NaN equal to itself and less than any other number,
  * and strings under the Unicode codepoint collation compare by code points.
+ * The comparison decided once per column of one kind of values gives the
+ * order of the generic comparison.
  *
  * @author Philip Helger
  */
@@ -92,6 +107,15 @@ public final class SortKeyDefPropertyTest
   private static final Comparator <Item> BY_NUMBER = (a, b) -> _compareNumbers (NUMBERS.get (a.number ()).doubleValue (),
                                                                                 NUMBERS.get (b.number ()).doubleValue ());
   private static final Comparator <Item> BY_STRING = (a, b) -> _compareCodepoints (a.string (), b.string ());
+
+  /** Strings whose UTF-16 order differs from their code point order, equal ones and case variants */
+  private static final String [] KEY_STRINGS = { "", "a", "A", "b", "ab", "\u00e4", "\uff21", "\ud83d\ude00", "\ud800\udc00" };
+  private static final double [] KEY_DOUBLES = { Double.NaN, 0.0, -0.0, 1.0, -1.5, 2.5, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY };
+  private static final long [] KEY_LONGS = { 0, 1, -1, 7, Long.MAX_VALUE, Long.MIN_VALUE };
+  /** The collations of a column: the codepoint collation (null), case-blind HTML ASCII and UCA */
+  private static final String [] COLLATIONS = { null,
+                                                "http://www.w3.org/2005/xpath-functions/collation/html-ascii-case-insensitive",
+                                                CollationRegistry.UCA_URI + "?lang=en" };
 
   private static final XsltExecutable ASCENDING = _compile ("ascending");
   private static final XsltExecutable DESCENDING = _compile ("descending");
@@ -188,5 +212,122 @@ public final class SortKeyDefPropertyTest
                                                                    .principalSerialized ();
       assertEquals (sSource, sExpected, sResult);
     });
+  }
+
+  /**
+   * Draw one key value of a column of the given profile: 0 strings, 1 doubles, 2 integers (also beyond a long),
+   * 3 numbers of all types, 4 anything (strings, untyped values, tokens and numbers, so that two values may not be
+   * comparable). About every sixth value is the empty key.
+   */
+  private static XdmAtomic _drawValue (@NonNull final ChoiceSequence aChoices, final int nProfile)
+  {
+    if (aChoices.draw (5) == 0)
+      return null;
+    final int nKind;
+    if (nProfile <= 2)
+      nKind = nProfile;
+    else
+      nKind = nProfile == 3 ? 1 + (int) aChoices.draw (2) : (int) aChoices.draw (5);
+    switch (nKind)
+    {
+      case 0:
+        return XdmAtomic.string (KEY_STRINGS[(int) aChoices.draw (KEY_STRINGS.length - 1)]);
+      case 1:
+        return XdmAtomic.dbl (KEY_DOUBLES[(int) aChoices.draw (KEY_DOUBLES.length - 1)]);
+      case 2:
+        if (aChoices.draw (4) == 0)
+          return XdmAtomic.integer (BigInteger.valueOf (Long.MAX_VALUE).add (BigInteger.valueOf (aChoices.draw (2))));
+        return XdmAtomic.integer (KEY_LONGS[(int) aChoices.draw (KEY_LONGS.length - 1)]);
+      case 3:
+        return aChoices.draw (1) == 0 ? XdmAtomic.decimal (new BigDecimal ("1.5")) : XdmAtomic.flt (0.5f);
+      case 4:
+        return XdmAtomic.of (EAtomicType.UNTYPED_ATOMIC, KEY_STRINGS[(int) aChoices.draw (KEY_STRINGS.length - 1)]);
+      default:
+        return XdmAtomic.of (EAtomicType.TOKEN, "a");
+    }
+  }
+
+  /** The result of a sort: the positions in order, or the error code */
+  @NonNull
+  private static String _sortOrError (@NonNull final XdmAtomic [] aValues,
+                                      final int nItems,
+                                      final SortKeyDef.@NonNull Settings [] aSettings,
+                                      @NonNull final DynamicContext aCtx,
+                                      final boolean bSpecialise)
+  {
+    try
+    {
+      final StringBuilder aSB = new StringBuilder ();
+      for (final int n : SortKeyDef.getSortOrder (aValues, nItems, aSettings, aCtx, bSpecialise))
+        aSB.append (n).append (',');
+      return aSB.toString ();
+    }
+    catch (final XPathException ex)
+    {
+      return ex.getCode ();
+    }
+  }
+
+  /**
+   * The comparison decided once per column (strings under the codepoint collation, doubles, integers) gives the order
+   * of the generic comparison, for one to three keys, ascending or descending, with empty keys, NaN, -0, equal values
+   * (stability), other collations and case orders, and for mixed columns also the same error.
+   */
+  @Test
+  public void testSpecialisedColumnsMatchGeneric ()
+  {
+    final DynamicContext aCtx = new DynamicContext (new StaticContext ());
+    final long nBefore = SortKeyDef.getSpecialisedColumnCount ();
+    new PropertyChecker ().setTries (3000).forAll (aChoices -> {
+      final int nKeys = 1 + (int) aChoices.draw (2);
+      final int nItems = (int) aChoices.draw (24);
+      final SortKeyDef.Settings [] aSettings = new SortKeyDef.Settings [nKeys];
+      final int [] aProfiles = new int [nKeys];
+      for (int k = 0; k < nKeys; ++k)
+      {
+        aProfiles[k] = (int) aChoices.draw (4);
+        final String sCollation = COLLATIONS[aChoices.draw (3) == 0 ? 1 + (int) aChoices.draw (1) : 0];
+        final ICollation aCollation = sCollation == null ? null : CollationRegistry.getCollation (sCollation);
+        final int nCaseOrder = aChoices.draw (4) == 0 ? (aChoices.draw (1) == 0 ? 1 : -1) : 0;
+        aSettings[k] = new SortKeyDef.Settings (aChoices.draw (1) == 1, null, nCaseOrder, aCollation);
+      }
+      final XdmAtomic [] aValues = new XdmAtomic [nItems * nKeys];
+      for (int i = 0; i < nItems; ++i)
+        for (int k = 0; k < nKeys; ++k)
+          aValues[i * nKeys + k] = _drawValue (aChoices, aProfiles[k]);
+      return new Object [] { aValues, Integer.valueOf (nItems), aSettings };
+    }, aCase -> {
+      final XdmAtomic [] aValues = (XdmAtomic []) aCase[0];
+      final int nItems = ((Integer) aCase[1]).intValue ();
+      final SortKeyDef.Settings [] aSettings = (SortKeyDef.Settings []) aCase[2];
+      assertEquals (_sortOrError (aValues, nItems, aSettings, aCtx, false),
+                    _sortOrError (aValues, nItems, aSettings, aCtx, true));
+    });
+    assertTrue (SortKeyDef.getSpecialisedColumnCount () > nBefore);
+  }
+
+  /** A sort by a string key and a number key with equal values keeps the input order of equal items. */
+  @Test
+  public void testSpecialisedColumnsAreStable ()
+  {
+    final DynamicContext aCtx = new DynamicContext (new StaticContext ());
+    final XdmAtomic [] aValues = { XdmAtomic.string ("b"),
+                                   XdmAtomic.dbl (1),
+                                   XdmAtomic.string ("a"),
+                                   XdmAtomic.dbl (2),
+                                   XdmAtomic.string ("b"),
+                                   XdmAtomic.dbl (1),
+                                   null,
+                                   XdmAtomic.dbl (Double.NaN),
+                                   XdmAtomic.string ("a"),
+                                   XdmAtomic.dbl (-0.0),
+                                   XdmAtomic.string ("a"),
+                                   XdmAtomic.dbl (0.0) };
+    final SortKeyDef.Settings aAscending = new SortKeyDef.Settings (false, null, 0, null);
+    final SortKeyDef.Settings aDescending = new SortKeyDef.Settings (true, null, 0, null);
+    assertArrayEquals (new int [] { 3, 4, 5, 1, 0, 2 },
+                       SortKeyDef.getSortOrder (aValues, 6, new SortKeyDef.Settings [] { aAscending, aAscending }, aCtx, true));
+    assertArrayEquals (new int [] { 0, 2, 4, 5, 1, 3 },
+                       SortKeyDef.getSortOrder (aValues, 6, new SortKeyDef.Settings [] { aDescending, aAscending }, aCtx, true));
   }
 }

@@ -429,9 +429,18 @@ public final class XsltFunctions
   {
     final XsltContext aXCtx = _xslt (aCtx, "key");
     final String sName = _getString (aArgs.get (0));
-    final XdmQName aName = _resolveName (aCtx.getStaticContext (), sName, "");
+    final StaticContext aSC = aCtx.getStaticContext ();
+    final Engine aEngine = aXCtx.getEngine ();
+    // Optimisation: the name of one of the last key() calls in the same static context (a literal
+    // name, called per node) is not resolved again
+    XdmQName aName = aEngine.getRecentKeyName (sName, aSC);
     if (aName == null)
-      throw new XPathException ("XTDE1260", "'" + sName + "' is not a valid key name");
+    {
+      aName = _resolveName (aSC, sName, "");
+      if (aName == null)
+        throw new XPathException ("XTDE1260", "'" + sName + "' is not a valid key name");
+      aEngine.setRecentKeyName (sName, aSC, aName);
+    }
     final IXdmNode aTop;
     if (aArgs.size () > 2)
     {
@@ -448,7 +457,7 @@ public final class XsltFunctions
       if (!aTop.isDocument ())
         throw new XPathException ("XTDE1270", "key() with two arguments requires the context node to be in a tree rooted at a document node");
     }
-    return aXCtx.getEngine ().findKeyNodes (aXCtx, aName, aArgs.get (1), aTop);
+    return aEngine.findKeyNodes (aXCtx, aName, aArgs.get (1), aTop);
   }
 
   /**

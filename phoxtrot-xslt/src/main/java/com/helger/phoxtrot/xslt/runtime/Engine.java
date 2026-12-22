@@ -33,8 +33,10 @@ import com.helger.annotation.style.ReturnsMutableCopy;
 import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.CommonsHashMap;
 import com.helger.collection.commons.CommonsHashSet;
+import com.helger.collection.commons.CommonsLinkedHashMap;
 import com.helger.collection.commons.ICommonsList;
 import com.helger.collection.commons.ICommonsMap;
+import com.helger.collection.commons.ICommonsOrderedMap;
 import com.helger.collection.commons.ICommonsSet;
 import com.helger.phoxtrot.xdm.EIDKind;
 import com.helger.phoxtrot.xdm.ENodeKind;
@@ -56,6 +58,7 @@ import com.helger.phoxtrot.xpath.context.StaticContext;
 import com.helger.phoxtrot.xpath.context.VariableFrame;
 import com.helger.phoxtrot.xpath.context.VariableFrameLayout;
 import com.helger.phoxtrot.xpath.eval.NodeSorter;
+import com.helger.phoxtrot.xpath.eval.NodeTestMatcher;
 import com.helger.phoxtrot.xpath.eval.SequenceTypeMatcher;
 import com.helger.phoxtrot.xpath.fn.FnAccessor;
 import com.helger.phoxtrot.xpath.ops.AtomicComparator;
@@ -117,6 +120,8 @@ public final class Engine
   private static final Object NAN_KEY = new Object ();
   // The key indexes built from the name index of the document, for tests
   private static final AtomicLong KEY_INDEXES_FROM_NAMES = new AtomicLong (0);
+  // The key() calls that looked up the declarations, the index and the collation themselves, for tests
+  private static final AtomicLong KEY_FULL_LOOKUPS = new AtomicLong (0);
 
   /**
    * Identifies one built key index: a key name, the root of the tree it indexes and, in a
@@ -125,6 +130,29 @@ public final class Engine
    */
   @Immutable
   private record KeyIndexId (@NonNull XdmQName name, @NonNull IXdmNode root, @Nullable PackageUnit unit)
+  {}
+
+  /**
+   * A key name as written in a key() call, the static context it was resolved in and the resolved
+   * name (see {@link #getRecentKeyName(String, StaticContext)}).
+   */
+  @Immutable
+  private record KeyName (@NonNull String lexical, @NonNull StaticContext staticContext, @NonNull XdmQName name)
+  {}
+
+  /**
+   * One key lookup that succeeded (see {@link #findKeyNodes(XsltContext, XdmQName, XdmSequence, IXdmNode)}): the key
+   * name, the tree root, the static context of the caller (in a multi-package stylesheet, where it selects the package,
+   * <code>null</code> otherwise), the built index and the settings of the first declaration.
+   */
+  @Immutable
+  private record KeyLookup (@NonNull XdmQName name,
+                            @NonNull IXdmNode root,
+                            @Nullable StaticContext staticContext,
+                            @NonNull ICommonsMap <Object, XdmSequence> index,
+                            @Nullable ICollation collation,
+                            boolean composite,
+                            boolean asStrings)
   {}
 
   private final CompiledStylesheet m_aSheet;
@@ -156,6 +184,18 @@ public final class Engine
   private final IXsltTraceListener m_aInstructionTraceListener;
   // The trace listener if it wants pattern matches, expressions and global variables, null otherwise
   private final IXsltTraceListener m_aExpressionTraceListener;
+  // The source element with namespace declarations whose in-scope namespaces were copied last
+  // (see copyInScopeNamespaces), null before the first one
+  private IXdmNode m_aLastNamespaceSource;
+  // The declarations the copies of m_aLastNamespaceSource and of the elements below it get, shared
+  // by all of them
+  private ICommonsOrderedMap <String, String> m_aLastCopiedNamespaces;
+  // The key names of the last two key() calls with another name, most recent first, null before
+  private KeyName m_aRecentKeyName0;
+  private KeyName m_aRecentKeyName1;
+  // The lookups of the last two key() calls with another name or tree, most recent first, null before
+  private KeyLookup m_aRecentKeyLookup0;
+  private KeyLookup m_aRecentKeyLookup1;
 
   /**
    * Set up the run-wide state of one transformation. The execution budget is the shared one of the
@@ -779,6 +819,26 @@ public final class Engine
   }
 
   /**
+   * Match the pattern of the rule at a position of a mode against an item, as
+   * {@link #_isPatternMatch(TemplateRule, Mode, IXdmItem, XsltContext)} does. A rule that the rule
+   * index marks as matched by node kind ({@link Mode#getMatchedKindMask(int)}) is answered from the
+   * kind of the item, unless an expression trace listener wants to see the match.
+   */
+  private boolean _isRulePatternMatch (@NonNull final Mode aMode,
+                                       final int nIndex,
+                                       @NonNull final TemplateRule aRule,
+                                       @NonNull final IXdmItem aItem,
+                                       @NonNull final XsltContext aCtx)
+  {
+    final int nKindMask = aMode.getMatchedKindMask (nIndex);
+    // Optimisation: a pattern that reads only the node kind (@*|node(), *, text()) is not matched;
+    // the cancellation check of _findRule stands for its own
+    if (nKindMask != 0 && m_aExpressionTraceListener == null)
+      return aItem instanceof final IXdmNode aNode && (nKindMask & (1 << NodeTestMatcher.getKind (aNode).ordinal ())) != 0;
+    return _isPatternMatch (aRule, aMode, aItem, aCtx);
+  }
+
+  /**
    * Test one rule of a mode for {@link #_findRule}: its import precedence must lie in the range and
    * its pattern must match the item. With <code>bCheckMultiple</code> the following rules of the
    * same precedence and priority are tested as well (on-multiple-match="fail" or
@@ -802,7 +862,7 @@ public final class Engine
     final int nPrec = aRule.getPrecedence ();
     if (nPrec < nMinPrecedence || nPrec > nMaxPrecedence)
       return false;
-    if (!_isPatternMatch (aRule, aMode, aItem, aCtx))
+    if (!_isRulePatternMatch (aMode, nIndex, aRule, aItem, aCtx))
       return false;
     if (bCheckMultiple)
     {
@@ -812,7 +872,7 @@ public final class Engine
         final TemplateRule aOther = aRules.get (j);
         if (aOther.getPrecedence () != nPrec || aOther.getPriority () != aRule.getPriority ())
           break;
-        if (aOther.getTemplate () != aRule.getTemplate () && _isPatternMatch (aOther, aMode, aItem, aCtx))
+        if (aOther.getTemplate () != aRule.getTemplate () && _isRulePatternMatch (aMode, j, aOther, aItem, aCtx))
         {
           if (aMode.isFailOnMultipleMatch ())
             throw XsltException.at (aRule.getTemplate ().getElement (),
@@ -1197,6 +1257,49 @@ public final class Engine
   }
 
   /**
+   * Declare the in-scope namespaces of a source element on its shallow copy (xsl:copy with
+   * copy-namespaces="yes", the built-in shallow-copy rule), with the result of
+   * {@link NodeCopier#copyNamespaces(IXdmNode, IXdmNode, boolean)} in the all-in-scope mode: every
+   * in-scope namespace except the <code>xml</code> one, in the order of
+   * {@link IXdmNode#getInScopeNamespaces()}. The in-scope namespaces of an element are those of its
+   * nearest ancestor-or-self that declares namespaces; without one nothing is declared and nothing
+   * is built. Otherwise the declarations are built once for that element and shared
+   * ({@link IXdmNode#declareSharedNamespaces(ICommonsOrderedMap)}) by the copies of every element
+   * whose nearest declaring ancestor-or-self it is, until another one is met. This relies on a node
+   * reachable by xsl:copy not changing its namespace declarations within a run (trees are finished
+   * before an expression can reach them).
+   *
+   * @param aSource
+   *        The source element.
+   * @param aCopy
+   *        Its new shallow copy, without namespace declarations.
+   */
+  public void copyInScopeNamespaces (@NonNull final IXdmNode aSource, @NonNull final IXdmNode aCopy)
+  {
+    // Optimisation: the walk up to the nearest declaring element reads only the declarations and
+    // builds no map; an element of a document without namespace declarations stops at the root
+    IXdmNode aDeclaring = aSource;
+    while (aDeclaring != null && !aDeclaring.hasDeclaredNamespaces ())
+      aDeclaring = aDeclaring.getParent ();
+    if (aDeclaring == null)
+      return;
+    // Optimisation: the copies of the elements below one declaring element (an identity transform of
+    // a document whose namespaces are declared on its document element) share one map instead of
+    // building the in-scope namespaces per element
+    if (aDeclaring != m_aLastNamespaceSource)
+    {
+      final ICommonsOrderedMap <String, String> aNamespaces = new CommonsLinkedHashMap <> ();
+      for (final Map.Entry <String, String> aEntry : aDeclaring.getInScopeNamespaces ().entrySet ())
+        if (!"xml".equals (aEntry.getKey ()) && !aEntry.getValue ().isEmpty ())
+          aNamespaces.put (aEntry.getKey (), aEntry.getValue ());
+      m_aLastNamespaceSource = aDeclaring;
+      m_aLastCopiedNamespaces = aNamespaces;
+    }
+    if (m_aLastCopiedNamespaces.isNotEmpty ())
+      aCopy.declareSharedNamespaces (m_aLastCopiedNamespaces);
+  }
+
+  /**
    * Apply the built-in template rule of a mode (XSLT 3.0 section 6.7). Any item in a mode with
    * on-no-match="fail" raises XTDE0555. An array is copied unchanged with shallow-copy and
    * deep-copy, ignored with deep-skip, and with text-only-copy and shallow-skip templates are
@@ -1291,7 +1394,7 @@ public final class Engine
           final String sBase = FnAccessor.getBaseUri (aNode);
           if (sBase != null)
             aCopy.setBaseUri (sBase);
-          NodeCopier.copyNamespaces (aNode, aCopy, true);
+          copyInScopeNamespaces (aNode, aCopy);
           final ContentOutput aContent = ContentOutput.createFor (aCopy, aOut, true);
           _applyToChildren (aNode, true, aMode, aCtx, aParams, aContent);
           aOut.appendNew (aContent.getParent ());
@@ -1843,6 +1946,61 @@ public final class Engine
   }
 
   /**
+   * Get the number of key() calls that looked up the key themselves.
+   *
+   * @return The number of key() calls so far (in this JVM) that looked up the declarations, the
+   *         index and the collation of the key, instead of taking them from one of the last two
+   *         lookups of their run. For tests that need to know which path ran: the result is the
+   *         same either way.
+   */
+  public static long getKeyFullLookupCount ()
+  {
+    return KEY_FULL_LOOKUPS.get ();
+  }
+
+  /**
+   * The key name a key() call with this name as written and this static context resolved to, if it
+   * is one of the last two names resolved (see {@link #setRecentKeyName(String, StaticContext, XdmQName)}).
+   * A key name is resolved against the namespaces of the static context only, so the same text in the
+   * same static context always gives the same name.
+   *
+   * @param sLexical
+   *        The key name as written.
+   * @param aSC
+   *        The static context of the call.
+   * @return The resolved name, or <code>null</code> if it must be resolved.
+   */
+  @Nullable
+  public XdmQName getRecentKeyName (@NonNull final String sLexical, @NonNull final StaticContext aSC)
+  {
+    final KeyName aName0 = m_aRecentKeyName0;
+    if (aName0 != null && aName0.staticContext () == aSC && aName0.lexical ().equals (sLexical))
+      return aName0.name ();
+    final KeyName aName1 = m_aRecentKeyName1;
+    if (aName1 != null && aName1.staticContext () == aSC && aName1.lexical ().equals (sLexical))
+      return aName1.name ();
+    return null;
+  }
+
+  /**
+   * Remember a key name resolved for a key() call, for {@link #getRecentKeyName(String, StaticContext)}.
+   *
+   * @param sLexical
+   *        The key name as written.
+   * @param aSC
+   *        The static context it was resolved in.
+   * @param aName
+   *        The resolved name.
+   */
+  public void setRecentKeyName (@NonNull final String sLexical,
+                                @NonNull final StaticContext aSC,
+                                @NonNull final XdmQName aName)
+  {
+    m_aRecentKeyName1 = m_aRecentKeyName0;
+    m_aRecentKeyName0 = new KeyName (sLexical, aSC, aName);
+  }
+
+  /**
    * Turn the node lists of a key index into the sequences that <code>key()</code> returns, each in
    * document order without duplicates, so that a lookup of one value returns its sequence without
    * copying or sorting it.
@@ -1919,41 +2077,49 @@ public final class Engine
   }
 
   /**
-   * fn:key (XSLT 3.0 section 20.2.2). In a multi-package stylesheet only the xsl:key declarations
-   * of the package of the calling expression are used. The index is built on first use per key
-   * name, tree root and package, and cached for the run. Values are atomised; with a non-composite
-   * key each value is looked up separately (NaN finds nothing; in backwards compatible mode,
-   * section 20.2.2, as its string value), with a composite key the whole sequence is one lookup
-   * key. The result is restricted to <code>aTop</code> and its descendants when it is not the root.
+   * @return The lookup of one of the last two key() calls with this key name, tree root and static
+   *         context of the caller (<code>null</code> outside a multi-package stylesheet), or
+   *         <code>null</code>.
+   */
+  @Nullable
+  private KeyLookup _getRecentKeyLookup (@NonNull final XdmQName aName,
+                                         @NonNull final IXdmNode aRoot,
+                                         @Nullable final StaticContext aCallerSC)
+  {
+    final KeyLookup aLookup0 = m_aRecentKeyLookup0;
+    if (aLookup0 != null && aLookup0.root () == aRoot && aLookup0.staticContext () == aCallerSC && aLookup0.name ().equals (aName))
+      return aLookup0;
+    final KeyLookup aLookup1 = m_aRecentKeyLookup1;
+    if (aLookup1 != null && aLookup1.root () == aRoot && aLookup1.staticContext () == aCallerSC && aLookup1.name ().equals (aName))
+      return aLookup1;
+    return null;
+  }
+
+  /**
+   * The full lookup of a key() call: the xsl:key declarations of the name (in a multi-package
+   * stylesheet only those of the package of the caller), the check of the tree, the index (built on
+   * first use per key name, tree root and package, and kept for the run) and the settings of the
+   * first declaration.
    *
-   * @param aCtx
-   *        Context.
-   * @param aName
-   *        Key name.
-   * @param aValues
-   *        Searched values (atomized).
-   * @param aTop
-   *        The node whose tree is searched; only its descendants-or-self are returned.
-   * @return Matching nodes in document order.
+   * @return The lookup. Never <code>null</code>.
    * @throws XPathException
    *         XTDE1260 if there is no such key (in the calling package), XTSE3430 if the tree is a
    *         streamed document, XTDE0640 if building the index of a key needs the same key again
    */
   @NonNull
-  public XdmSequence findKeyNodes (@NonNull final XsltContext aCtx,
-                                   @NonNull final XdmQName aName,
-                                   @NonNull final XdmSequence aValues,
-                                   @NonNull final IXdmNode aTop)
+  private KeyLookup _lookupKey (@NonNull final XsltContext aCtx,
+                                @NonNull final XdmQName aName,
+                                @NonNull final IXdmNode aRoot,
+                                @Nullable final StaticContext aCallerSC)
   {
+    KEY_FULL_LOOKUPS.incrementAndGet ();
     ICommonsList <KeyDefinition> aDefs = m_aSheet.getKey (aName);
     PackageUnit aUnit = null;
-    if (aDefs != null && m_aSheet.isMultiPackage ())
+    if (aDefs != null && aCallerSC != null)
     {
       // Keys are local to a package
       final PackageModel aPackages = m_aSheet.getPackages ();
-      final PackageUnit aCaller = aPackages.getUnitForScope (aCtx.getDynamicContext ()
-                                                                 .getStaticContext ()
-                                                                 .getFunctionLibrary ());
+      final PackageUnit aCaller = aPackages.getUnitForScope (aCallerSC.getFunctionLibrary ());
       aUnit = aCaller;
       aDefs = aDefs.getAll (x -> aPackages.getUnit (x.getElement ()) == aCaller);
       if (aDefs.isEmpty ())
@@ -1961,7 +2127,6 @@ public final class Engine
     }
     if (aDefs == null)
       throw new XPathException ("XTDE1260", "There is no key named " + aName.getEQName ());
-    final IXdmNode aRoot = aTop.getRoot ();
     // Building the index would read the whole document, of which a streamed
     // one holds only a part (go-xslt raises the same run-time error)
     if (aRoot instanceof final XdmDocumentNode aDoc && aDoc.isStreamed ())
@@ -1988,9 +2153,60 @@ public final class Engine
     final String sCollation = aDefs.getFirst ().getCollation ();
     final ICollation aCollation = CollationRegistry.CODEPOINT_URI.equals (sCollation) ? null
                                                                                       : CollationRegistry.getCollationOrThrow (sCollation);
+    return new KeyLookup (aName,
+                          aRoot,
+                          aCallerSC,
+                          aIndex,
+                          aCollation,
+                          aDefs.getFirst ().isComposite (),
+                          _isBackwardsCompatibleKey (aDefs));
+  }
+
+  /**
+   * fn:key (XSLT 3.0 section 20.2.2). In a multi-package stylesheet only the xsl:key declarations
+   * of the package of the calling expression are used. The index is built on first use per key
+   * name, tree root and package, and cached for the run. Values are atomised; with a non-composite
+   * key each value is looked up separately (NaN finds nothing; in backwards compatible mode,
+   * section 20.2.2, as its string value), with a composite key the whole sequence is one lookup
+   * key. The result is restricted to <code>aTop</code> and its descendants when it is not the root.
+   *
+   * @param aCtx
+   *        Context.
+   * @param aName
+   *        Key name.
+   * @param aValues
+   *        Searched values (atomized).
+   * @param aTop
+   *        The node whose tree is searched; only its descendants-or-self are returned.
+   * @return Matching nodes in document order.
+   * @throws XPathException
+   *         XTDE1260 if there is no such key (in the calling package), XTSE3430 if the tree is a
+   *         streamed document, XTDE0640 if building the index of a key needs the same key again
+   */
+  @NonNull
+  public XdmSequence findKeyNodes (@NonNull final XsltContext aCtx,
+                                   @NonNull final XdmQName aName,
+                                   @NonNull final XdmSequence aValues,
+                                   @NonNull final IXdmNode aTop)
+  {
+    final IXdmNode aRoot = aTop.getRoot ();
+    // Only a multi-package stylesheet selects the declarations by the package of the caller
+    final StaticContext aCallerSC = m_aSheet.isMultiPackage () ? aCtx.getDynamicContext ().getStaticContext () : null;
+    // Optimisation: a call with the name and tree of one of the last two lookups (Muenchian
+    // grouping calls one key over one tree per node) takes its index and settings without the
+    // lookups of the declarations, the index and the collation
+    KeyLookup aLookup = _getRecentKeyLookup (aName, aRoot, aCallerSC);
+    if (aLookup == null)
+    {
+      aLookup = _lookupKey (aCtx, aName, aRoot, aCallerSC);
+      m_aRecentKeyLookup1 = m_aRecentKeyLookup0;
+      m_aRecentKeyLookup0 = aLookup;
+    }
+    final ICommonsMap <Object, XdmSequence> aIndex = aLookup.index ();
+    final ICollation aCollation = aLookup.collation ();
     final XdmSequence aAtoms = Atomizer.atomize (aValues);
     XdmSequence ret;
-    if (aDefs.getFirst ().isComposite ())
+    if (aLookup.composite ())
     {
       final ICommonsList <Object> aKey = new CommonsArrayList <> ();
       for (final IXdmItem aAtom : aAtoms)
@@ -1999,7 +2215,7 @@ public final class Engine
     }
     else
     {
-      final boolean bAsStrings = _isBackwardsCompatibleKey (aDefs);
+      final boolean bAsStrings = aLookup.asStrings ();
       if (aAtoms.size () == 1)
       {
         // Optimisation: the sequence of one value is returned as kept in the index, without a

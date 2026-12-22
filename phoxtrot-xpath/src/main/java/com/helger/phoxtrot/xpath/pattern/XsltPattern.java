@@ -116,6 +116,24 @@ public interface XsltPattern
   }
 
   /**
+   * Check whether the pattern is decided by the node kind alone: every alternative is a single
+   * relative step on the child or attribute axis without predicates whose node test accepts every
+   * node of the kinds the step can select (<code>*</code>, <code>node()</code>, <code>text()</code>,
+   * <code>comment()</code>, <code>processing-instruction()</code> without a name, <code>@*</code>,
+   * <code>element()</code> and <code>attribute()</code> without name and type), as in
+   * <code>@*|node()</code>. A host may then answer {@link #matches(IXdmItem, DynamicContext)} from
+   * {@link #getNodeKinds()} without matching.
+   *
+   * @return <code>true</code> if {@link #matches(IXdmItem, DynamicContext)} is <code>true</code> for
+   *         every node of a kind in {@link #getNodeKinds()} and <code>false</code> for every other
+   *         item, whatever the context, without evaluating anything.
+   */
+  default boolean isMatchedByNodeKind ()
+  {
+    return false;
+  }
+
+  /**
    * The names the parent of a node this pattern matches must have: if every alternative of the
    * pattern is a path whose last step takes the child or attribute axis (without parentheses) and
    * whose step before it is a child step with an exact element name test (<code>a/b/*</code>,
