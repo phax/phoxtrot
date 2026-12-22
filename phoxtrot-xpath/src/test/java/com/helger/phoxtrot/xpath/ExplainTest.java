@@ -135,6 +135,9 @@ public final class ExplainTest
     assertEquals (sFast, _attr (_explain ("('a', 'b') != a"), "comparison", "evaluation"));
     assertNull (_attr (_explain ("@x = 1"), "comparison", "evaluation"));
     assertNull (_attr (_explain ("@x eq 'a'"), "comparison", "evaluation"));
+    assertEquals ("string comparison if one operand is one string or untyped value (strings, untyped values; codepoint collation)",
+                  _attr (_explain ("@x = @y"), "comparison", "evaluation"));
+    assertNull (_attr (_explain ("@x < @y"), "comparison", "evaluation"));
   }
 
   @Test

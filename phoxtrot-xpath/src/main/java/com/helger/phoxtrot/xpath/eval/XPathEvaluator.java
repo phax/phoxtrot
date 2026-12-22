@@ -3474,6 +3474,86 @@ public final class XPathEvaluator
     }
 
     /**
+     * @return <code>true</code> if the item is exactly xs:string or xs:untypedAtomic or an
+     *         untyped node (whose typed value is the xs:untypedAtomic or, for comments, processing
+     *         instructions and namespace nodes, the xs:string of its string value): a general
+     *         comparison of such an item with another such item casts xs:untypedAtomic to
+     *         xs:string and compares the strings under the default collation, without an error.
+     */
+    private static boolean _isStringComparable (@NonNull final IXdmItem aItem)
+    {
+      if (aItem instanceof final XdmAtomic aAtomic)
+      {
+        final EAtomicType eType = aAtomic.getType ();
+        return eType == EAtomicType.STRING || eType == EAtomicType.UNTYPED_ATOMIC;
+      }
+      return aItem instanceof final IXdmNode aNode && _isUntyped (aNode);
+    }
+
+    /**
+     * @return <code>true</code> if {@link #_isStringComparable(IXdmItem)} accepts every item.
+     */
+    private static boolean _isAllStringComparable (@NonNull final XdmSequence aValue)
+    {
+      final int nSize = aValue.size ();
+      for (int i = 0; i < nSize; ++i)
+        if (!_isStringComparable (aValue.get (i)))
+          return false;
+      return true;
+    }
+
+    /**
+     * @return The string an item that {@link #_isStringComparable(IXdmItem)} accepts is compared
+     *         as.
+     */
+    @NonNull
+    private static String _getComparisonString (@NonNull final IXdmItem aItem)
+    {
+      return aItem instanceof final XdmAtomic aAtomic ? aAtomic.getString () : ((IXdmNode) aItem).getStringValue ();
+    }
+
+    /**
+     * Decide a general <code>=</code> or <code>!=</code> of two evaluated operands by
+     * comparing strings, as the generic comparison would under the codepoint collation, when one
+     * operand is exactly one item and that item and every item of the other operand are accepted
+     * by {@link #_isStringComparable(IXdmItem)}: the comparison is true if the string of an item
+     * of the other operand is equal (or unequal for <code>!=</code>) to the string of the one
+     * item. No pair of such items raises an error, so the order of the pairs does not matter.
+     *
+     * @return <code>null</code> for any other operands, and for <code>=</code> against at least
+     *         {@link XPathOperators#EQUALITY_INDEX_MIN_SIZE} items (the equality index of the
+     *         generic comparison answers that); the caller then compares generically.
+     */
+    @Nullable
+    private Boolean _trySingleStringComparison (@NonNull final XdmSequence aLeft, @NonNull final XdmSequence aRight)
+    {
+      final IXdmItem aSingle;
+      final XdmSequence aOther;
+      if (aLeft.isSingleton () && _isStringComparable (aLeft.getFirst ()))
+      {
+        aSingle = aLeft.getFirst ();
+        aOther = aRight;
+      }
+      else
+        if (aRight.isSingleton () && _isStringComparable (aRight.getFirst ()))
+        {
+          aSingle = aRight.getFirst ();
+          aOther = aLeft;
+        }
+        else
+          return null;
+      final boolean bEqual = m_eOp == EComparisonOp.GENERAL_EQ;
+      final int nSize = aOther.size ();
+      if ((bEqual && nSize >= XPathOperators.EQUALITY_INDEX_MIN_SIZE) || !_isAllStringComparable (aOther))
+        return null;
+      final String sSingle = _getComparisonString (aSingle);
+      for (int i = 0; i < nSize; ++i)
+        if (sSingle.equals (_getComparisonString (aOther.get (i))) == bEqual)
+          return Boolean.TRUE;
+      return Boolean.FALSE;
+    }
+
+    /**
      * Decide a general <code>=</code> or <code>!=</code> of a value with the literal strings by
      * comparing strings, as the generic comparison would under the codepoint collation: an
      * xs:untypedAtomic atom (also the typed value of an untyped node) is cast to xs:string, and the
@@ -3486,27 +3566,15 @@ public final class XPathEvaluator
     @Nullable
     private Boolean _tryLiteralStringComparison (@NonNull final XdmSequence aValue)
     {
-      final int nSize = aValue.size ();
       // Every item first, so that a value the generic comparison rejects is never decided here
-      for (int i = 0; i < nSize; ++i)
-      {
-        final IXdmItem aItem = aValue.get (i);
-        if (aItem instanceof final XdmAtomic aAtomic)
-        {
-          final EAtomicType eType = aAtomic.getType ();
-          if (eType != EAtomicType.STRING && eType != EAtomicType.UNTYPED_ATOMIC)
-            return null;
-        }
-        else
-          if (!(aItem instanceof final IXdmNode aNode) || !_isUntyped (aNode))
-            return null;
-      }
+      if (!_isAllStringComparable (aValue))
+        return null;
+      final int nSize = aValue.size ();
       final boolean bEqual = m_eOp == EComparisonOp.GENERAL_EQ;
       final Set <String> aLiteralSet = m_aLiteralStringSet;
       for (int i = 0; i < nSize; ++i)
       {
-        final IXdmItem aItem = aValue.get (i);
-        final String sValue = aItem instanceof final XdmAtomic aAtomic ? aAtomic.getString () : ((IXdmNode) aItem).getStringValue ();
+        final String sValue = _getComparisonString (aValue.get (i));
         if (aLiteralSet != null)
         {
           // Optimisation: a long literal list (a code list written inline) is one hash lookup
@@ -3597,7 +3665,26 @@ public final class XPathEvaluator
       }
       final XdmSequence aLeft = m_aLeft.evaluate (aCtx);
       final XdmSequence aRight = m_aRight.evaluate (aCtx);
+      if ((m_eOp == EComparisonOp.GENERAL_EQ || m_eOp == EComparisonOp.GENERAL_NE) &&
+          !aCtx.getStaticContext ().isXPath10Compatibility () &&
+          CollationRegistry.CODEPOINT_URI.equals (aCtx.getStaticContext ().getDefaultCollation ()))
+      {
+        // Optimisation: one string or untyped value against strings and untyped values (@type = $t,
+        // @id = current()/@ref) compares strings, without the atomisation and the generic
+        // comparison of each pair
+        final Boolean aFast = _trySingleStringComparison (aLeft, aRight);
+        if (aFast != null)
+          return _bool (aFast.booleanValue ());
+      }
       return XPathOperators.compare (m_eOp, aLeft, aRight, aCtx);
+    }
+
+    /**
+     * @return <code>true</code> if the operand is a literal or a sequence of only literals.
+     */
+    private static boolean _isConstant (@NonNull final AbstractCompiledExpr aOperand)
+    {
+      return aOperand instanceof LiteralNode || (aOperand instanceof final SequenceNode aSequence && aSequence.m_aConstant != null);
     }
 
     @Override
@@ -3615,6 +3702,12 @@ public final class XPathEvaluator
           else
             if (m_aLiteralStrings != null)
               aNode.setAttribute ("evaluation", "string comparison with literals (strings, untyped values; codepoint collation)");
+            else
+              if ((m_eOp == EComparisonOp.GENERAL_EQ || m_eOp == EComparisonOp.GENERAL_NE) &&
+                  !_isConstant (m_aLeft) &&
+                  !_isConstant (m_aRight))
+                aNode.setAttribute ("evaluation",
+                                    "string comparison if one operand is one string or untyped value (strings, untyped values; codepoint collation)");
       aEC.add (m_aLeft, aNode, null);
       aEC.add (m_aRight, aNode, null);
     }
