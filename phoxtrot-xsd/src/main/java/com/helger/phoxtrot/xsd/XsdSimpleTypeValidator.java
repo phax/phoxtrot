@@ -21,6 +21,7 @@ import org.jspecify.annotations.Nullable;
 
 import com.helger.annotation.concurrent.Immutable;
 import com.helger.annotation.style.PresentForCodeCoverage;
+import com.helger.base.state.ETriState;
 import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.CommonsHashSet;
 import com.helger.collection.commons.ICommonsList;
@@ -267,6 +268,15 @@ final class XsdSimpleTypeValidator
     }
     if (eVersion == EXsdVersion.V10 && _isYearZero (ePrim, sValue))
       throw XsdCompiler.invalid ("cvc-datatype-valid", "year 0000 is not a valid year in XSD 1.0");
+    // Fast path: the common xs:date and xs:dateTime forms are decided in place,
+    // with the verdict of the cast, without building the value
+    final ETriState eDate = XsdLexScan.getDateLexFast (ePrim, sValue);
+    if (eDate.isDefined ())
+    {
+      if (eDate.isFalse ())
+        throw _notValid (sValue, ePrim);
+      return;
+    }
     if (XsdValueCompare.castOrNull (sValue, ePrim) == null)
       throw _notValid (sValue, ePrim);
   }

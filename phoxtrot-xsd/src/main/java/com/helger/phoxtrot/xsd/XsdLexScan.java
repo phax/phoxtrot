@@ -20,7 +20,11 @@ import org.jspecify.annotations.NonNull;
 
 import com.helger.annotation.concurrent.Immutable;
 import com.helger.annotation.style.PresentForCodeCoverage;
+import com.helger.base.state.ETriState;
 import com.helger.phoxtrot.xpath.ops.XsdLexical;
+import com.helger.phoxtrot.xpath.value.DateTimeCalendar;
+import com.helger.phoxtrot.xpath.value.EAtomicType;
+import com.helger.phoxtrot.xpath.value.XdmDateTimeValue;
 
 /**
  * Hand-written lexical scanners for the hot datatypes (go-xslt
@@ -230,5 +234,132 @@ final class XsdLexScan
       default:
         return false;
     }
+  }
+
+  /**
+   * @return The value of the two ASCII digits at <code>i</code> and
+   *         <code>i + 1</code>, which must exist, or -1 if one of them is no
+   *         ASCII digit.
+   */
+  private static int _twoDigits (@NonNull final String s, final int i)
+  {
+    final char c1 = s.charAt (i);
+    final char c2 = s.charAt (i + 1);
+    if (!_isDigit (c1) || !_isDigit (c2))
+      return -1;
+    return (c1 - '0') * 10 + (c2 - '0');
+  }
+
+  /**
+   * The timezone that ends a date/time lexical: nothing, <code>Z</code> or
+   * <code>(+|-)hh:mm</code> with at most 14:00 (Datatypes 1.1
+   * <code>timezoneFrag</code>).
+   *
+   * @param s
+   *        The lexical.
+   * @param nPos
+   *        Where the timezone starts.
+   * @return {@link ETriState#TRUE} for a valid timezone (or none),
+   *         {@link ETriState#FALSE} for one of the right shape that is out of
+   *         range, {@link ETriState#UNDEFINED} for any other rest.
+   */
+  @NonNull
+  private static ETriState _timezoneAtEnd (@NonNull final String s, final int nPos)
+  {
+    final int nRest = s.length () - nPos;
+    if (nRest == 0)
+      return ETriState.TRUE;
+    if (nRest == 1)
+      return s.charAt (nPos) == 'Z' ? ETriState.TRUE : ETriState.UNDEFINED;
+    if (nRest != 6)
+      return ETriState.UNDEFINED;
+    final char cSign = s.charAt (nPos);
+    if ((cSign != '+' && cSign != '-') || s.charAt (nPos + 3) != ':')
+      return ETriState.UNDEFINED;
+    final int nHour = _twoDigits (s, nPos + 1);
+    final int nMinute = _twoDigits (s, nPos + 4);
+    if (nHour < 0 || nMinute < 0)
+      return ETriState.UNDEFINED;
+    return ETriState.valueOf (nMinute <= 59 && nHour * 60 + nMinute <= XdmDateTimeValue.MAX_TIMEZONE_MINUTES);
+  }
+
+  /**
+   * Decide the common xs:date and xs:dateTime lexical forms in place (go-xslt
+   * <code>dateLexicalFast</code>, extended by timezone offsets and fractional
+   * seconds): a year of exactly four digits without sign, then for xs:date
+   * <code>-MM-DD</code>, for xs:dateTime <code>-MM-DDThh:mm:ss</code> with an
+   * optional fraction, each followed by no timezone, <code>Z</code> or
+   * <code>(+|-)hh:mm</code>. The verdict is the one of the cast
+   * ({@link XdmDateTimeValue#parse}): the month 1 to 12, the day in the month
+   * (proleptic Gregorian, year 0000 a leap year), minute and second below 60,
+   * the hour below 24 or <code>24:00:00</code> with a zero fraction, the
+   * timezone at most 14:00. The XSD 1.0 rule against year 0000 is checked by
+   * the caller before. Anything else (a sign, a longer year, white space,
+   * another type) is left to the general path.
+   *
+   * @param ePrim
+   *        The built-in primitive of the value.
+   * @param s
+   *        The whitespace-normalised value.
+   * @return {@link ETriState#TRUE} if the value is valid,
+   *         {@link ETriState#FALSE} if it is invalid and
+   *         {@link ETriState#UNDEFINED} if the general path must decide.
+   */
+  @NonNull
+  static ETriState getDateLexFast (@NonNull final EAtomicType ePrim, @NonNull final String s)
+  {
+    if (ePrim != EAtomicType.DATE && ePrim != EAtomicType.DATE_TIME)
+      return ETriState.UNDEFINED;
+    final int nLen = s.length ();
+    if (nLen < 10 || s.charAt (4) != '-' || s.charAt (7) != '-')
+      return ETriState.UNDEFINED;
+    final int nCentury = _twoDigits (s, 0);
+    final int nYearInCentury = _twoDigits (s, 2);
+    final int nMonth = _twoDigits (s, 5);
+    final int nDay = _twoDigits (s, 8);
+    if (nCentury < 0 || nYearInCentury < 0 || nMonth < 0 || nDay < 0)
+      return ETriState.UNDEFINED;
+    final boolean bDateOK = nMonth >= 1 &&
+                            nMonth <= 12 &&
+                            nDay >= 1 &&
+                            nDay <= DateTimeCalendar.getDaysInMonth (nCentury * 100 + nYearInCentury, nMonth);
+    if (ePrim == EAtomicType.DATE)
+    {
+      final ETriState eTimezone = _timezoneAtEnd (s, 10);
+      if (!eTimezone.isDefined ())
+        return ETriState.UNDEFINED;
+      return ETriState.valueOf (bDateOK && eTimezone.isTrue ());
+    }
+    if (nLen < 19 || s.charAt (10) != 'T' || s.charAt (13) != ':' || s.charAt (16) != ':')
+      return ETriState.UNDEFINED;
+    final int nHour = _twoDigits (s, 11);
+    final int nMinute = _twoDigits (s, 14);
+    final int nSecond = _twoDigits (s, 17);
+    if (nHour < 0 || nMinute < 0 || nSecond < 0)
+      return ETriState.UNDEFINED;
+    int nPos = 19;
+    boolean bZeroFraction = true;
+    if (nPos < nLen && s.charAt (nPos) == '.')
+    {
+      nPos++;
+      final int nFractionStart = nPos;
+      while (nPos < nLen && _isDigit (s.charAt (nPos)))
+      {
+        if (s.charAt (nPos) != '0')
+          bZeroFraction = false;
+        nPos++;
+      }
+      // A dot without digits is left to the general path
+      if (nPos == nFractionStart)
+        return ETriState.UNDEFINED;
+    }
+    final ETriState eTimezone = _timezoneAtEnd (s, nPos);
+    if (!eTimezone.isDefined ())
+      return ETriState.UNDEFINED;
+    // Two digits of seconds are below 60 with any fraction
+    final boolean bTimeOK = nMinute <= 59 &&
+                            nSecond <= 59 &&
+                            (nHour < 24 || (nHour == 24 && nMinute == 0 && nSecond == 0 && bZeroFraction));
+    return ETriState.valueOf (bDateOK && bTimeOK && eTimezone.isTrue ());
   }
 }
