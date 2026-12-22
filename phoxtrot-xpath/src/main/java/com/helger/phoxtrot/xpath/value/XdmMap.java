@@ -320,6 +320,96 @@ public final class XdmMap implements IXdmItem
   }
 
   /**
+   * @return <code>true</code> if all slots of the range have the same hash.
+   */
+  private static boolean _isSameHash (@NonNull final Slot [] aSlots, final int nFrom, final int nTo)
+  {
+    final int nHash = aSlots[nFrom].m_nHash;
+    for (int i = nFrom + 1; i < nTo; ++i)
+      if (aSlots[i].m_nHash != nHash)
+        return false;
+    return true;
+  }
+
+  /**
+   * Build the branch node of a range of slots with distinct keys in one pass,
+   * creating every node once: the slots are grouped by the five hash bits of
+   * this level (a stable counting sort, so a collision list keeps the order
+   * of the range), then each group becomes a kid: a single slot as it is,
+   * slots of one hash a collision list, any other group a branch one level
+   * down. This gives the trie that inserting the slots one by one with
+   * {@link #_assoc(Node, int, Slot)} gives. The recursion depth is bounded by
+   * the trie depth, see {@link Node}: below the last level (shift 30) all
+   * slots of a group have the same hash.
+   *
+   * @param aSlots
+   *        The slots; the range is reordered in place.
+   * @param nFrom
+   *        The first index of the range.
+   * @param nTo
+   *        The index after the range; the range holds at least one slot.
+   * @param nShift
+   *        The shift of the hash bits of this level.
+   * @param aScratch
+   *        An array as long as the slots, for the counting sort.
+   * @param aCounts
+   *        32 counters per level (7 levels), for the counting sort.
+   * @return The new branch node.
+   */
+  @NonNull
+  private static Node _buildRecursive (@NonNull final Slot [] aSlots,
+                                       final int nFrom,
+                                       final int nTo,
+                                       final int nShift,
+                                       @NonNull final Slot [] aScratch,
+                                       final int @NonNull [] aCounts)
+  {
+    final int nBase = nShift / 5 * 32;
+    Arrays.fill (aCounts, nBase, nBase + 32, 0);
+    int nBitmap = 0;
+    for (int i = nFrom; i < nTo; ++i)
+    {
+      final int nIndex = (aSlots[i].m_nHash >>> nShift) & 31;
+      aCounts[nBase + nIndex]++;
+      nBitmap |= 1 << nIndex;
+    }
+    // Counts to start positions, then distribute; afterwards every counter
+    // holds the end of its group
+    int nPos = nFrom;
+    for (int nIndex = 0; nIndex < 32; ++nIndex)
+    {
+      final int nCount = aCounts[nBase + nIndex];
+      aCounts[nBase + nIndex] = nPos;
+      nPos += nCount;
+    }
+    for (int i = nFrom; i < nTo; ++i)
+    {
+      final Slot aSlot = aSlots[i];
+      aScratch[aCounts[nBase + ((aSlot.m_nHash >>> nShift) & 31)]++] = aSlot;
+    }
+    System.arraycopy (aScratch, nFrom, aSlots, nFrom, nTo - nFrom);
+    final Object [] aKids = new Object [Integer.bitCount (nBitmap)];
+    int nKid = 0;
+    int nStart = nFrom;
+    for (int nIndex = 0; nIndex < 32; ++nIndex)
+    {
+      if ((nBitmap & (1 << nIndex)) == 0)
+        continue;
+      final int nEnd = aCounts[nBase + nIndex];
+      if (nEnd - nStart == 1)
+        aKids[nKid] = aSlots[nStart];
+      else
+        if (_isSameHash (aSlots, nStart, nEnd))
+          aKids[nKid] = new Node (0, Arrays.copyOfRange (aSlots, nStart, nEnd, Object [].class));
+        else
+          aKids[nKid] = _buildRecursive (aSlots, nStart, nEnd, nShift + 5, aScratch, aCounts);
+      nKid++;
+      nStart = nEnd;
+    }
+    return new Node (nBitmap, aKids);
+  }
+
+  /**
    * Write all slots below a node into the target array, in trie order (not in
    * iteration order). The recursion depth is bounded by the trie depth, see
    * {@link Node}.
@@ -716,8 +806,10 @@ public final class XdmMap implements IXdmItem
     /**
      * Build the trie from the collected entries in their insertion order (a
      * replaced entry keeps its first position), numbering them from 0 and
-     * computing the uniform key and value types on the way. The ordered view is
-     * set right away. The builder is unusable afterwards (its entry map is
+     * computing the uniform key and value types on the way. The trie is built
+     * in one pass ({@link XdmMap#_buildRecursive}), not by inserting the
+     * entries one by one, which would copy the path of every entry. The
+     * ordered view is set right away. The builder is unusable afterwards (its entry map is
      * dropped, so a further call fails with a
      * <code>NullPointerException</code>).
      *
@@ -730,8 +822,9 @@ public final class XdmMap implements IXdmItem
       m_aMap = null;
       if (aMap.isEmpty ())
         return EMPTY;
-      final Entry [] aOrdered = new Entry [aMap.size ()];
-      Node aRoot = null;
+      final int nSize = aMap.size ();
+      final Entry [] aOrdered = new Entry [nSize];
+      final Slot [] aSlots = new Slot [nSize];
       EAtomicType eKeyType = null;
       EAtomicType eValueType = null;
       int nOrder = 0;
@@ -742,9 +835,15 @@ public final class XdmMap implements IXdmItem
         final EAtomicType eEntryValueType = aEntry.value ().getSingleAtomicType ();
         eKeyType = nOrder == 0 || eEntryKeyType == eKeyType ? eEntryKeyType : null;
         eValueType = nOrder == 0 || eEntryValueType == eValueType ? eEntryValueType : null;
-        aRoot = _assoc (aRoot, 0, new Slot (aItem.getKey (), aItem.getKey ().hashCode (), nOrder, aEntry));
+        aSlots[nOrder] = new Slot (aItem.getKey (), aItem.getKey ().hashCode (), nOrder, aEntry);
         aOrdered[nOrder++] = aEntry;
       }
+      final Node aRoot;
+      // A single entry (map:entry, map:put on a builder) needs no sorting
+      if (nSize == 1)
+        aRoot = new Node (1 << (aSlots[0].m_nHash & 31), new Object [] { aSlots[0] });
+      else
+        aRoot = _buildRecursive (aSlots, 0, nSize, 0, new Slot [nSize], new int [7 * 32]);
       return new XdmMap (aRoot, nOrder, nOrder, eKeyType, eValueType, aOrdered);
     }
   }
