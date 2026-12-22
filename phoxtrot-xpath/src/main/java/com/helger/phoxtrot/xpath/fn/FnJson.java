@@ -68,6 +68,12 @@ public final class FnJson
 {
   private static final String NS_FN = XdmConstants.NS_FN;
 
+  /**
+   * The largest map of fn:xml-to-json whose keys are compared one by one to
+   * find a duplicate; a larger one uses a hash set.
+   */
+  private static final int SMALL_MAP_SIZE = 8;
+
   /** The resolved options of the JSON parsing functions. */
   @Immutable
   private record JsonOptions (String duplicates, boolean escape, UnaryOperator <String> fallback, boolean validate)
@@ -92,13 +98,42 @@ public final class FnJson
   @NotThreadSafe
   private static final class XdmHandler implements JsonParser.IHandler
   {
-    private final String m_sDuplicates;
+    /** The number of entries of the key atom cache, a power of two. */
+    private static final int KEY_CACHE_SIZE = 64;
+
+    private final boolean m_bReject;
+    private final boolean m_bUseLast;
     private final ArrayDeque <XdmFrame> m_aStack = new ArrayDeque <> ();
+    // The key atoms of recent keys by the low bits of their hash code: the
+    // objects of an array of records repeat the same keys
+    private final XdmAtomic [] m_aKeyCache = new XdmAtomic [KEY_CACHE_SIZE];
     private XdmSequence m_aResult = XdmSequence.EMPTY;
 
     XdmHandler (@NonNull final String sDuplicates)
     {
-      m_sDuplicates = sDuplicates;
+      m_bReject = "reject".equals (sDuplicates);
+      m_bUseLast = "use-last".equals (sDuplicates);
+    }
+
+    /**
+     * @param sKey
+     *        A key of the JSON input.
+     * @return The xs:string atom of the key: the one of an earlier key with
+     *         the same characters if the cache still holds it, otherwise a
+     *         new one, which replaces the cached atom of its cache entry.
+     */
+    @NonNull
+    private XdmAtomic _getKeyAtom (@NonNull final String sKey)
+    {
+      final int nIndex = sKey.hashCode () & (KEY_CACHE_SIZE - 1);
+      final XdmAtomic aCached = m_aKeyCache[nIndex];
+      // Fast path: a key seen before keeps its atom (atoms are immutable and
+      // never told apart by identity)
+      if (aCached != null && aCached.getString ().equals (sKey))
+        return aCached;
+      final XdmAtomic ret = XdmAtomic.string (sKey);
+      m_aKeyCache[nIndex] = ret;
+      return ret;
     }
 
     /**
@@ -123,22 +158,15 @@ public final class FnJson
           aTop.m_aArray.add (aValue);
         else
         {
-          final XdmAtomic aKey = XdmAtomic.string (aTop.m_sKey);
-          if (aTop.m_aMap.containsKey (aKey))
-          {
-            switch (m_sDuplicates)
-            {
-              case "reject":
-                throw XPathException.of ("FOJS0003", "Duplicate key '" + aTop.m_sKey + "' in the JSON input");
-              case "use-last":
-                aTop.m_aMap.put (aKey, aValue);
-                break;
-              default:
-                break;
-            }
-          }
-          else
+          final XdmAtomic aKey = _getKeyAtom (aTop.m_sKey);
+          // One lookup per member: put replaces (keeping the position),
+          // putIfAbsent keeps the first value and tells whether it was a
+          // duplicate
+          if (m_bUseLast)
             aTop.m_aMap.put (aKey, aValue);
+          else
+            if (!aTop.m_aMap.putIfAbsent (aKey, aValue) && m_bReject)
+              throw XPathException.of ("FOJS0003", "Duplicate key '" + aTop.m_sKey + "' in the JSON input");
         }
     }
 
@@ -205,11 +233,21 @@ public final class FnJson
     private String m_sKey;
     private boolean m_bKeyEscaped;
 
-    XmlFrame (@NonNull final IXdmNode aElement, final boolean bObject)
+    /**
+     * @param aElement
+     *        The map or array element.
+     * @param bObject
+     *        <code>true</code> for a map.
+     * @param bTrackKeys
+     *        <code>true</code> if the keys of a map must be collected to
+     *        find duplicates; with <code>duplicates=retain</code> nothing
+     *        reads them.
+     */
+    XmlFrame (@NonNull final IXdmNode aElement, final boolean bObject, final boolean bTrackKeys)
     {
       m_aElement = aElement;
       m_bObject = bObject;
-      m_aKeys = bObject ? new CommonsHashSet <> () : null;
+      m_aKeys = bObject && bTrackKeys ? new CommonsHashSet <> () : null;
     }
   }
 
@@ -261,7 +299,9 @@ public final class FnJson
       }
       if (aTop.m_bObject)
       {
-        if (!aTop.m_aKeys.add (aTop.m_bKeyEscaped ? _unescape (aTop.m_sKey) : aTop.m_sKey))
+        // Without a key set (duplicates=retain) every member is kept; the
+        // parser writes only valid escapes, so _unescape cannot fail here
+        if (aTop.m_aKeys != null && !aTop.m_aKeys.add (aTop.m_bKeyEscaped ? _unescape (aTop.m_sKey) : aTop.m_sKey))
         {
           switch (m_sDuplicates)
           {
@@ -298,7 +338,7 @@ public final class FnJson
 
     public void startObject ()
     {
-      m_aStack.push (new XmlFrame (_element ("map"), true));
+      m_aStack.push (new XmlFrame (_element ("map"), true, !"retain".equals (m_sDuplicates)));
     }
 
     public void key (final String sKey, final boolean bEscaped)
@@ -315,7 +355,7 @@ public final class FnJson
 
     public void startArray ()
     {
-      m_aStack.push (new XmlFrame (_element ("array"), false));
+      m_aStack.push (new XmlFrame (_element ("array"), false, false));
     }
 
     public void endArray ()
@@ -847,6 +887,23 @@ public final class FnJson
     }
   }
 
+  /**
+   * @param aKeys
+   *        The keys of the first members of a map.
+   * @param nCount
+   *        The number of keys to look at.
+   * @param sKey
+   *        The key to find.
+   * @return <code>true</code> if one of the first keys equals it.
+   */
+  private static boolean _containsKey (@NonNull final String [] aKeys, final int nCount, @NonNull final String sKey)
+  {
+    for (int i = 0; i < nCount; ++i)
+      if (aKeys[i].equals (sKey))
+        return true;
+    return false;
+  }
+
   /** A pending element of fn:xml-to-json, or a literal to write. */
   @Immutable
   private record XmlTask (IXdmNode element, boolean inMap, int depth, String literal)
@@ -902,7 +959,11 @@ public final class FnJson
             if (aChild.getKind () == ENodeKind.ELEMENT)
               aChildren.add (aChild);
           aSB.append (bMap ? '{' : '[');
-          final ICommonsSet <String> aKeys = new CommonsHashSet <> ();
+          // The keys of a map so far, to find duplicates: a small map is
+          // scanned, a larger one gets a hash set; an array needs neither
+          final int nChildCount = aChildren.size ();
+          final ICommonsSet <String> aKeySet = bMap && nChildCount > SMALL_MAP_SIZE ? new CommonsHashSet <> (nChildCount) : null;
+          final String [] aSmallKeys = bMap && aKeySet == null ? new String [nChildCount] : null;
           final StringBuilder aClose = new StringBuilder ();
           if (!aChildren.isEmpty ())
             _newline (aClose, bIndent, nDepth);
@@ -923,8 +984,11 @@ public final class FnJson
                 throw _invalid ("a child of map has no key attribute");
               final boolean bKeyEscaped = _getBooleanAttr (aChild, "escaped-key");
               final String sKey = aKeyAttr.getValue ();
-              if (!aKeys.add (bKeyEscaped ? _unescape (sKey) : sKey))
+              final String sUnescapedKey = bKeyEscaped ? _unescape (sKey) : sKey;
+              if (aKeySet != null ? !aKeySet.add (sUnescapedKey) : _containsKey (aSmallKeys, i, sUnescapedKey))
                 throw _invalid ("duplicate key '" + sKey + "'");
+              if (aSmallKeys != null)
+                aSmallKeys[i] = sUnescapedKey;
               _appendJsonString (aPrefix, sKey, bKeyEscaped);
               aPrefix.append (bIndent ? ": " : ":");
             }
