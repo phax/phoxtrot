@@ -20,6 +20,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.time.format.TextStyle;
 import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
 import java.util.Locale;
@@ -184,6 +185,101 @@ final class BenchExpected
       aLastEnd = aLine.end ();
     }
     return nLength + "/" + DAY_MONTH_YEAR.format (aLastEnd);
+  }
+
+  @NonNull
+  static String xpathFormatDateNames (@NonNull final BenchData aData)
+  {
+    long nLength = 0;
+    for (final Line aLine : aData.getAllLines ())
+    {
+      final LocalDate aStart = aLine.start ();
+      nLength += aStart.getDayOfWeek ().getDisplayName (TextStyle.FULL, Locale.ENGLISH).length () +
+                 2 +
+                 Integer.toString (aStart.getDayOfMonth ()).length () +
+                 1 +
+                 aStart.getMonth ().getDisplayName (TextStyle.FULL, Locale.ENGLISH).length () +
+                 1 +
+                 Integer.toString (aStart.getYear ()).length ();
+    }
+    return Long.toString (nLength);
+  }
+
+  /** @return <code>fn:translate</code> for strings without surrogates. */
+  @NonNull
+  private static String _translate (@NonNull final String s, @NonNull final String sMap, @NonNull final String sTrans)
+  {
+    final StringBuilder aSB = new StringBuilder ();
+    for (final char c : s.toCharArray ())
+    {
+      final int nIndex = sMap.indexOf (c);
+      if (nIndex < 0)
+        aSB.append (c);
+      else
+        if (nIndex < sTrans.length ())
+          aSB.append (sTrans.charAt (nIndex));
+    }
+    return aSB.toString ();
+  }
+
+  @NonNull
+  static String xpathTranslate (@NonNull final BenchData aData)
+  {
+    long nLength = 0;
+    int nUpper = 0;
+    for (final Line aLine : aData.getAllLines ())
+    {
+      nLength += _translate (aLine.sku (), "-0123456789", "_abcdefghij").length ();
+      if (_translate (aLine.item (), "abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ").equals (aLine.item ()
+                                                                                                             .toUpperCase (Locale.ROOT)))
+        nUpper++;
+    }
+    return nLength + "/" + nUpper;
+  }
+
+  @NonNull
+  static String xpathAggregates (@NonNull final BenchData aData)
+  {
+    final StringBuilder aSB = new StringBuilder ();
+    for (final String sCat : new String [] { "A", "B", "C" })
+    {
+      long nSum = 0;
+      int nMax = Integer.MIN_VALUE;
+      int nMin = Integer.MAX_VALUE;
+      int nCount = 0;
+      for (final Line aLine : aData.getAllLines ())
+        if (aLine.cat ().equals (sCat))
+        {
+          nSum += aLine.qty ();
+          nMax = Math.max (nMax, aLine.qty ());
+          nMin = Math.min (nMin, aLine.qty ());
+          nCount++;
+        }
+      if (aSB.length () > 0)
+        aSB.append (',');
+      aSB.append (nSum);
+      if (nCount > 0)
+      {
+        // avg is the double sum divided by the count, times 1000, truncated (idiv 1)
+        final double dAvg = (double) nSum / nCount;
+        aSB.append (':').append (nMax).append (':').append (nMin).append (':').append ((long) (dAvg * 1000));
+      }
+    }
+    long nIDs = 0;
+    for (final Line aLine : aData.getAllLines ())
+      nIDs += aLine.id ();
+    return aSB.append ('/').append (nIDs).toString ();
+  }
+
+  @NonNull
+  static String xpathStringEquals (@NonNull final BenchData aData)
+  {
+    int nAOrC = 0;
+    for (final Line aLine : aData.getAllLines ())
+      if ("A".equals (aLine.cat ()) || "C".equals (aLine.cat ()))
+        nAOrC++;
+    // A tax rate is never a category letter
+    return nAOrC + "/" + aData.getLineCount ();
   }
 
   @NonNull

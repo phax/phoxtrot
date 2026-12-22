@@ -76,6 +76,35 @@ public enum EXPathCase implements IHasID <String>
                               " || ' ' || format-date(xs:date(end), '[Y0001]-[M01]-[D01]'))))" +
                               " || '/' || format-date(xs:date((/invoice/lines/line/period/end)[last()]), '[D01].[M01].[Y0001]')",
                BenchExpected::xpathFormatDate),
+  /**
+   * <code>format-date</code> with day and month names per line (names in title case already,
+   * markers of printable ASCII characters).
+   */
+  FORMAT_DATE_NAMES ("format-date-names",
+                     "string-length(string-join(/invoice/lines/line/period ! format-date(xs:date(start), '[FNn], [D1] [MNn] [Y]')))",
+                     BenchExpected::xpathFormatDateNames),
+  /** <code>translate</code> per line, with map and translation strings without surrogates. */
+  TRANSLATE ("translate",
+             "string-length(string-join(/invoice/lines/line ! translate(sku, '-0123456789', '_abcdefghij')))" +
+                          " || '/' || count(/invoice/lines/line[translate(item, 'abcdefghijklmnopqrstuvwxyz', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') = upper-case(item)])",
+             BenchExpected::xpathTranslate),
+  /**
+   * <code>sum</code>, <code>max</code>, <code>min</code> and <code>avg</code> over untyped
+   * nodes (elements and attributes) per category and over the whole document.
+   */
+  AGGREGATES ("aggregates",
+              "string-join(for $c in ('A', 'B', 'C') return let $ls := /invoice/lines/line[@cat = $c]" +
+                            " return string-join((sum($ls/qty), max($ls/qty), min($ls/qty), avg($ls/qty) * 1000 idiv 1) ! string(xs:integer(.)), ':'), ',')" +
+                            " || '/' || xs:integer(sum(/invoice/lines/line/@id))",
+              BenchExpected::xpathAggregates),
+  /**
+   * General <code>=</code> and <code>!=</code> between an untyped node and one string or another
+   * untyped node, outside predicates.
+   */
+  STRING_EQUALS ("string-equals",
+                 "sum(for $l in /invoice/lines/line, $c in ('A', 'C') return if ($l/@cat = $c) then 1 else 0)" +
+                                  " || '/' || sum(for $l in /invoice/lines/line return if ($l/tax/@rate != $l/@cat) then 1 else 0)",
+                 BenchExpected::xpathStringEquals),
   /** Decimal, integer and double arithmetic and comparisons per line. */
   ARITHMETIC ("arithmetic",
               "sum(for $l in /invoice/lines/line return xs:decimal($l/qty) * xs:decimal($l/price))" +

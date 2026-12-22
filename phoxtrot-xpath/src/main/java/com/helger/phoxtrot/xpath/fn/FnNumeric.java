@@ -27,7 +27,9 @@ import org.jspecify.annotations.Nullable;
 
 import com.helger.annotation.concurrent.Immutable;
 import com.helger.annotation.style.PresentForCodeCoverage;
+import com.helger.phoxtrot.xdm.ENodeKind;
 import com.helger.phoxtrot.xdm.IXdmItem;
+import com.helger.phoxtrot.xdm.IXdmNode;
 import com.helger.phoxtrot.xdm.XdmConstants;
 import com.helger.phoxtrot.xdm.XdmQName;
 import com.helger.phoxtrot.xpath.XPathException;
@@ -40,6 +42,7 @@ import com.helger.phoxtrot.xpath.ops.AtomicArithmetic;
 import com.helger.phoxtrot.xpath.ops.AtomicCaster;
 import com.helger.phoxtrot.xpath.ops.AtomicComparator;
 import com.helger.phoxtrot.xpath.ops.Atomizer;
+import com.helger.phoxtrot.xpath.ops.XsdLexical;
 import com.helger.phoxtrot.xpath.parser.XPathParser;
 import com.helger.phoxtrot.xpath.value.EAtomicType;
 import com.helger.phoxtrot.xpath.value.IXdmFunction;
@@ -60,6 +63,15 @@ public final class FnNumeric
   private static final long GOLDEN_GAMMA = 0x9e3779b97f4a7c15L;
   private static final String SIG_NEXT = "() as map(xs:string, item())";
   private static final String SIG_PERMUTE = "(item()*) as item()*";
+
+  /** The implementation of <code>fn:sum#1</code>, known by identity (see {@link #getUntypedAggregate}) */
+  public static final IXPathFunction SUM = FnNumeric::_sum;
+  /** The implementation of <code>fn:avg#1</code>, known by identity */
+  public static final IXPathFunction AVG = FnNumeric::_avg;
+  /** The implementation of <code>fn:min#1</code>, known by identity */
+  public static final IXPathFunction MIN = (aCtx, aArgs) -> _minMax (aCtx, aArgs, false);
+  /** The implementation of <code>fn:max#1</code>, known by identity */
+  public static final IXPathFunction MAX = (aCtx, aArgs) -> _minMax (aCtx, aArgs, true);
 
   @PresentForCodeCoverage
   private static final FnNumeric INSTANCE = new FnNumeric ();
@@ -840,6 +852,127 @@ public final class FnNumeric
   }
 
   /**
+   * @return <code>true</code> if the node has neither a schema type nor a type annotation and is
+   *         a document, element, attribute or text node: its typed value is the xs:untypedAtomic
+   *         of its string value (see {@link Atomizer#getUntypedValue(IXdmNode)}).
+   */
+  private static boolean _isUntypedValueNode (@NonNull final IXdmNode aNode)
+  {
+    if (aNode.getSchemaType () != null || aNode.getTypeAnnotation () != null)
+      return false;
+    final ENodeKind eKind = aNode.getKind ();
+    return eKind == ENodeKind.ELEMENT || eKind == ENodeKind.ATTRIBUTE || eKind == ENodeKind.TEXT || eKind == ENodeKind.DOCUMENT;
+  }
+
+  /**
+   * @param aImpl
+   *        The implementation of a resolved function.
+   * @return <code>true</code> if it is the built-in <code>fn:sum</code>,
+   *         <code>fn:avg</code>, <code>fn:min</code> or <code>fn:max</code> of arity 1, which
+   *         {@link #getUntypedAggregate(IXPathFunction, XdmSequence, DynamicContext)} answers.
+   */
+  public static boolean isUntypedAggregate (@NonNull final IXPathFunction aImpl)
+  {
+    return aImpl == SUM || aImpl == AVG || aImpl == MIN || aImpl == MAX;
+  }
+
+  /**
+   * Check whether the argument of an aggregate function (see
+   * {@link #isUntypedAggregate(IXPathFunction)}), before the function conversion rules, is one
+   * {@link #getUntypedAggregate(IXPathFunction, XdmSequence, DynamicContext)} takes: at least one
+   * item, and only xs:untypedAtomic values and untyped document, element, attribute and text
+   * nodes. The function conversion rules cannot fail for such a value (they atomise it to
+   * xs:untypedAtomic values and keep them).
+   *
+   * @param aValue
+   *        The argument as evaluated.
+   * @return <code>true</code> if the argument consists of such items only.
+   */
+  public static boolean isUntypedAggregateInput (@NonNull final XdmSequence aValue)
+  {
+    final int nCount = aValue.size ();
+    if (nCount == 0)
+      return false;
+    for (int i = 0; i < nCount; ++i)
+    {
+      final IXdmItem aItem = aValue.get (i);
+      if (aItem instanceof final XdmAtomic aAtomic)
+      {
+        if (aAtomic.getType () != EAtomicType.UNTYPED_ATOMIC)
+          return false;
+      }
+      else
+        if (!(aItem instanceof final IXdmNode aNode) || !_isUntypedValueNode (aNode))
+          return false;
+    }
+    return true;
+  }
+
+  /**
+   * <code>fn:sum</code>, <code>fn:avg</code>, <code>fn:min</code> or <code>fn:max</code> of
+   * arity 1 over an argument that {@link #isUntypedAggregateInput(XdmSequence)} accepts, with the
+   * doubles read from the strings (whitespace collapsed, the lexical space of the cast to
+   * xs:double) instead of an xs:untypedAtomic and an xs:double value per item: the same result
+   * as the general path, which casts every value to xs:double (rule 1 of the aggregate
+   * functions) and then adds from left to right starting with the first value (so that a single
+   * <code>-0</code> stays <code>-0</code>), divides the sum by the count with the
+   * <code>div</code> operator, or keeps the first of equal extremes, NaN if any value is NaN. The
+   * interruption checks of the general path (one per 1024 values after the first) are made after
+   * the loop, and only if every string is a double, so that their number is the same on every
+   * path.
+   *
+   * @param aImpl
+   *        The function, one {@link #isUntypedAggregate(IXPathFunction)} accepts.
+   * @param aValue
+   *        The argument as evaluated.
+   * @param aCtx
+   *        The dynamic context of the call.
+   * @return The result, or <code>null</code> if a string is no xs:double: the general path
+   *         then raises its error (FORG0001).
+   */
+  @Nullable
+  public static XdmSequence getUntypedAggregate (@NonNull final IXPathFunction aImpl,
+                                                 @NonNull final XdmSequence aValue,
+                                                 @NonNull final DynamicContext aCtx)
+  {
+    final boolean bMax = aImpl == MAX;
+    final int nCount = aValue.size ();
+    double dSum = 0;
+    double dBest = 0;
+    boolean bAnyNaN = false;
+    for (int i = 0; i < nCount; ++i)
+    {
+      final IXdmItem aItem = aValue.get (i);
+      final String sValue = aItem instanceof final XdmAtomic aAtomic ? aAtomic.getString () : ((IXdmNode) aItem).getStringValue ();
+      final String s = XsdLexical.collapseWhitespace (sValue);
+      if (!XsdLexical.isDoubleLexical (s))
+        return null;
+      final double d = AtomicCaster.parseDoubleLexical (s);
+      if (Double.isNaN (d))
+        bAnyNaN = true;
+      if (i == 0)
+      {
+        dSum = d;
+        dBest = d;
+      }
+      else
+      {
+        dSum += d;
+        // Equal values (also 0 and -0) keep the first one
+        if (bMax ? d > dBest : d < dBest)
+          dBest = d;
+      }
+    }
+    for (int i = 0x400; i < nCount; i += 0x400)
+      aCtx.checkInterrupt ();
+    if (aImpl == SUM)
+      return _one (XdmAtomic.dbl (dSum));
+    if (aImpl == AVG)
+      return _one (AtomicArithmetic.arithmetic (EBinaryOp.DIVIDE, XdmAtomic.dbl (dSum), XdmAtomic.integer (nCount), aCtx));
+    return _one (XdmAtomic.dbl (bAnyNaN ? Double.NaN : dBest));
+  }
+
+  /**
    * Register <code>fn:abs</code>, <code>fn:ceiling</code>,
    * <code>fn:floor</code>, <code>fn:round</code> and
    * <code>fn:round-half-to-even</code> (arity 1 and 2), <code>fn:number</code>
@@ -881,21 +1014,15 @@ public final class FnNumeric
                    "count",
                    "(item()*) as xs:integer",
                    (aCtx, aArgs) -> _one (XdmAtomic.integer (aArgs.get (0).size ())));
-    aLib.register (sNS, "sum", "(xs:anyAtomicType*) as xs:anyAtomicType", FnNumeric::_sum);
+    aLib.register (sNS, "sum", "(xs:anyAtomicType*) as xs:anyAtomicType", SUM);
     aLib.register (sNS, "sum", "(xs:anyAtomicType*, xs:anyAtomicType?) as xs:anyAtomicType?", FnNumeric::_sum);
-    aLib.register (sNS, "avg", "(xs:anyAtomicType*) as xs:anyAtomicType?", FnNumeric::_avg);
-    aLib.register (sNS,
-                   "max",
-                   "(xs:anyAtomicType*) as xs:anyAtomicType?",
-                   (aCtx, aArgs) -> _minMax (aCtx, aArgs, true));
+    aLib.register (sNS, "avg", "(xs:anyAtomicType*) as xs:anyAtomicType?", AVG);
+    aLib.register (sNS, "max", "(xs:anyAtomicType*) as xs:anyAtomicType?", MAX);
     aLib.register (sNS,
                    "max",
                    "(xs:anyAtomicType*, xs:string) as xs:anyAtomicType?",
                    (aCtx, aArgs) -> _minMax (aCtx, aArgs, true));
-    aLib.register (sNS,
-                   "min",
-                   "(xs:anyAtomicType*) as xs:anyAtomicType?",
-                   (aCtx, aArgs) -> _minMax (aCtx, aArgs, false));
+    aLib.register (sNS, "min", "(xs:anyAtomicType*) as xs:anyAtomicType?", MIN);
     aLib.register (sNS,
                    "min",
                    "(xs:anyAtomicType*, xs:string) as xs:anyAtomicType?",

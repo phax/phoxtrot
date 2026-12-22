@@ -946,6 +946,22 @@ public final class FormatDateTime
   }
 
   /**
+   * @return <code>true</code> if every char of the string is between U+0021 and U+007E, none of
+   *         which is whitespace or a space character.
+   */
+  private static boolean _isPrintableAscii (@NonNull final String s)
+  {
+    final int nLen = s.length ();
+    for (int i = 0; i < nLen; ++i)
+    {
+      final char c = s.charAt (i);
+      if (c <= ' ' || c >= 0x7f)
+        return false;
+    }
+    return true;
+  }
+
+  /**
    * @param s
    *        The content of a variable marker.
    * @return It without any whitespace or space characters (F&amp;O 3.1 section
@@ -954,6 +970,10 @@ public final class FormatDateTime
   @NonNull
   private static String _stripWhitespace (@NonNull final String s)
   {
+    // Optimisation: a marker of printable ASCII characters (the usual one) has no whitespace or
+    // space character and is used as it is
+    if (_isPrintableAscii (s))
+      return s;
     final StringBuilder aSB = new StringBuilder ();
     for (final int c : StringHelper.getCodePoints (s))
       if (!Character.isWhitespace (c) && !Character.isSpaceChar (c))

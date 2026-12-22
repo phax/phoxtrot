@@ -26,6 +26,7 @@ import org.jspecify.annotations.NonNull;
 
 import com.helger.annotation.concurrent.Immutable;
 import com.helger.annotation.style.PresentForCodeCoverage;
+import com.helger.annotation.style.VisibleForTesting;
 import com.helger.base.string.StringHelper;
 import com.helger.base.string.XmlWhitespace;
 import com.helger.phoxtrot.xdm.IXdmItem;
@@ -487,22 +488,36 @@ public final class FnString
   }
 
   /**
-   * <code>fn:translate($arg as xs:string?, $mapString as xs:string,
-   * $transString as xs:string) as xs:string</code> (F&amp;O 3.1 section
-   * 5.4.9): replace every code point that occurs in the map string (its first
-   * occurrence counts) by the code point at the same position of the
-   * translation string, or drop it if the translation string is shorter.
+   * @return <code>true</code> if the string contains a surrogate char.
+   */
+  private static boolean _hasSurrogate (@NonNull final String s)
+  {
+    final int nLen = s.length ();
+    for (int i = 0; i < nLen; ++i)
+      if (Character.isSurrogate (s.charAt (i)))
+        return true;
+    return false;
+  }
+
+  /**
+   * The translation of <code>fn:translate</code> by code points: every code point of the string
+   * that occurs in the map string (its first occurrence counts) is replaced by the code point at
+   * the same position of the translation string, or dropped if the translation string is shorter.
    *
-   * @param aArgs
-   *        The arguments.
+   * @param s
+   *        The string to translate.
+   * @param sMap
+   *        The map string.
+   * @param sTrans
+   *        The translation string.
    * @return The translated string.
    */
   @NonNull
-  private static XdmSequence _translate (@NonNull final List <XdmSequence> aArgs)
+  @VisibleForTesting
+  static String translateCodePoints (@NonNull final String s, @NonNull final String sMap, @NonNull final String sTrans)
   {
-    final String s = _optString (aArgs.get (0));
-    final int [] aMap = StringHelper.getCodePoints (_optString (aArgs.get (1)));
-    final int [] aTrans = StringHelper.getCodePoints (_optString (aArgs.get (2)));
+    final int [] aMap = StringHelper.getCodePoints (sMap);
+    final int [] aTrans = StringHelper.getCodePoints (sTrans);
     final StringBuilder aSB = new StringBuilder (s.length ());
     StringHelper.iterateCodePoints (s, c -> {
       int nIndex = -1;
@@ -518,7 +533,74 @@ public final class FnString
         if (nIndex < aTrans.length)
           aSB.appendCodePoint (aTrans[nIndex]);
     });
-    return _str (aSB.toString ());
+    return aSB.toString ();
+  }
+
+  /**
+   * The translation of {@link #translateCodePoints(String, String, String)} by chars, for map and
+   * translation strings without surrogates: a code point to replace is then one char, and a
+   * surrogate of the string is in no map, so a surrogate pair is copied as it is. A string without
+   * a char of the map string is returned as it is.
+   *
+   * @param s
+   *        The string to translate.
+   * @param sMap
+   *        The map string, without surrogates.
+   * @param sTrans
+   *        The translation string, without surrogates.
+   * @return The translated string.
+   */
+  @NonNull
+  @VisibleForTesting
+  static String translateChars (@NonNull final String s, @NonNull final String sMap, @NonNull final String sTrans)
+  {
+    final int nLen = s.length ();
+    final int nTransLen = sTrans.length ();
+    StringBuilder aSB = null;
+    for (int i = 0; i < nLen; ++i)
+    {
+      final char c = s.charAt (i);
+      final int nIndex = sMap.indexOf (c);
+      if (nIndex < 0)
+      {
+        if (aSB != null)
+          aSB.append (c);
+        continue;
+      }
+      if (aSB == null)
+      {
+        // The first char to replace: the chars before it are kept as they are
+        aSB = new StringBuilder (nLen);
+        aSB.append (s, 0, i);
+      }
+      if (nIndex < nTransLen)
+        aSB.append (sTrans.charAt (nIndex));
+    }
+    return aSB == null ? s : aSB.toString ();
+  }
+
+  /**
+   * <code>fn:translate($arg as xs:string?, $mapString as xs:string,
+   * $transString as xs:string) as xs:string</code> (F&amp;O 3.1 section
+   * 5.4.9): replace every code point that occurs in the map string (its first
+   * occurrence counts) by the code point at the same position of the
+   * translation string, or drop it if the translation string is shorter.
+   *
+   * @param aArgs
+   *        The arguments.
+   * @return The translated string.
+   */
+  @NonNull
+  private static XdmSequence _translate (@NonNull final List <XdmSequence> aArgs)
+  {
+    final String s = _optString (aArgs.get (0));
+    final String sMap = _optString (aArgs.get (1));
+    final String sTrans = _optString (aArgs.get (2));
+    // Optimisation: without surrogates in the map and translation strings every code point to
+    // replace is one char, so the chars are translated without two code point arrays
+    if (!_hasSurrogate (sMap) && !_hasSurrogate (sTrans))
+      return _str (translateChars (s, sMap, sTrans));
+    return _str (translateCodePoints (s, sMap, sTrans));
   }
 
   /**

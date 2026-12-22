@@ -775,6 +775,32 @@ public final class FormatWords
   }
 
   /**
+   * @return <code>true</code> if {@link #titleCase(String)} would return the
+   *         string unchanged: the same walk, testing each code point instead of
+   *         writing it.
+   */
+  private static boolean _isTitleCase (@NonNull final String s)
+  {
+    final int nLen = s.length ();
+    boolean bUpNext = true;
+    int i = 0;
+    while (i < nLen)
+    {
+      final int c = s.codePointAt (i);
+      i += Character.charCount (c);
+      if (c == ' ' || c == '-')
+        bUpNext = true;
+      else
+      {
+        if ((bUpNext ? Character.toUpperCase (c) : Character.toLowerCase (c)) != c)
+          return false;
+        bUpNext = false;
+      }
+    }
+    return true;
+  }
+
+  /**
    * Title case: the first letter of every space- or hyphen-separated word upper
    * case, the rest lower case.
    *
@@ -785,6 +811,9 @@ public final class FormatWords
   @NonNull
   public static String titleCase (@NonNull final String s)
   {
+    // Optimisation: the month and day names of the tables are in title case already
+    if (_isTitleCase (s))
+      return s;
     final StringBuilder aSB = new StringBuilder ();
     boolean bUpNext = true;
     for (final int c : StringHelper.getCodePoints (s))

@@ -18,7 +18,9 @@ package com.helger.phoxtrot.xpath.fn;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 
+import org.jspecify.annotations.NonNull;
 import org.junit.Test;
 
 /**
@@ -148,5 +150,71 @@ public final class FormatWordsTest
     assertEquals ("th", FormatWords.getOrdinalSuffix (111));
     assertEquals ("th", FormatWords.getOrdinalSuffix (-12));
     assertEquals ("Hello-World Foo", FormatWords.titleCase ("hELLO-wORLD foo"));
+  }
+
+  /** The title case as it was built without the unchanged-string shortcut. */
+  @NonNull
+  private static String _titleCaseBuilt (@NonNull final String s)
+  {
+    final StringBuilder aSB = new StringBuilder ();
+    boolean bUpNext = true;
+    for (final int c : s.codePoints ().toArray ())
+    {
+      if (c == ' ' || c == '-')
+      {
+        bUpNext = true;
+        aSB.appendCodePoint (c);
+      }
+      else
+        if (bUpNext)
+        {
+          aSB.appendCodePoint (Character.toUpperCase (c));
+          bUpNext = false;
+        }
+        else
+          aSB.appendCodePoint (Character.toLowerCase (c));
+    }
+    return aSB.toString ();
+  }
+
+  /**
+   * Title case returns a name that is in title case already as it is, and builds every other one
+   * as before.
+   */
+  @Test
+  public void testTitleCaseMatchesBuilt ()
+  {
+    for (final String s : new String [] { "",
+                                          "April",
+                                          "april",
+                                          "APRIL",
+                                          "Ap-ril",
+                                          "ap ril",
+                                          "Ap Ril",
+                                          "a-B c",
+                                          "-a",
+                                          " ",
+                                          "\u00e9",
+                                          "\u00c9",
+                                          "\u00c9t\u00e9",
+                                          "\u00e9t\u00e9",
+                                          "stra\u00dfe",
+                                          "Stra\u00dfe",
+                                          "D\u00e9cembre",
+                                          "\u01c5",
+                                          "\u01c6",
+                                          "123",
+                                          "1st",
+                                          "Wednesday",
+                                          "\ud801\udc00\ud801\udc28",
+                                          "\ud801\udc28",
+                                          "\ud800",
+                                          "A\udc00b" })
+    {
+      final String sBuilt = _titleCaseBuilt (s);
+      assertEquals (s, sBuilt, FormatWords.titleCase (s));
+      if (sBuilt.equals (s))
+        assertSame (s, s, FormatWords.titleCase (s));
+    }
   }
 }

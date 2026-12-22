@@ -362,6 +362,20 @@ public final class AtomicCaster
   }
 
   /**
+   * The value of an xs:double lexical form without an atomic value, as the cast of the string to
+   * xs:double gives it.
+   *
+   * @param s
+   *        A whitespace-collapsed string accepted by
+   *        {@link XsdLexical#isDoubleLexical(String)}.
+   * @return The value.
+   */
+  public static double parseDoubleLexical (@NonNull final String s)
+  {
+    return _parseDouble (s);
+  }
+
+  /**
    * The cast of a whitespace-collapsed string to xs:double.
    *
    * @param sValue

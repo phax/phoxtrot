@@ -31,6 +31,7 @@ import com.helger.annotation.Nonnegative;
 import com.helger.annotation.concurrent.Immutable;
 import com.helger.annotation.concurrent.NotThreadSafe;
 import com.helger.annotation.style.ReturnsMutableCopy;
+import com.helger.annotation.style.VisibleForTesting;
 import com.helger.base.enforce.ValueEnforcer;
 import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.ICommonsList;
@@ -44,7 +45,11 @@ import com.helger.phoxtrot.xdm.IXdmItem;
  * <p>
  * A sequence of exactly one item keeps the item in a field of its own, without
  * an item array; every other sequence keeps an array that is never shared with
- * a caller.
+ * a caller and never written. A suffix of a sequence (<code>tail</code>,
+ * <code>subsequence($s, 2)</code>, <code>$s[position() &gt; 1]</code>) that
+ * keeps at least half of the array shares the array from an offset on (see
+ * {@link #subSequence(int, int)}), so that a recursion over the rest of a
+ * sequence copies each item at most about twice instead of once per step.
  *
  * @author Philip Helger
  */
@@ -56,31 +61,35 @@ public final class XdmSequence implements Iterable <IXdmItem>
   /** The shared empty sequence. */
   public static final XdmSequence EMPTY = new XdmSequence (NO_ITEMS);
 
-  // The items of a sequence of zero or at least two items; null for one item
+  // The items of a sequence of zero or at least two items are those of this array from m_nOffset
+  // to its end; null for one item
   private final IXdmItem [] m_aItems;
-  // The only item of a sequence of one item; null otherwise
-  private final IXdmItem m_aSingle;
-  // An item type all items of a sequence of at least two items were found to match (see
-  // getWithItemTypeMark), or null
-  private final Object m_aItemTypeMark;
+  // The index of the first item in m_aItems (0 unless the sequence is a suffix of another one)
+  private final int m_nOffset;
+  // For one item: the item. Otherwise an item type all items were found to match (see
+  // getWithItemTypeMark), or null. One field for both keeps an instance at 24 bytes (compressed
+  // oops) with the offset.
+  private final Object m_aSingleOrMark;
 
   private XdmSequence (@NonNull final IXdmItem [] aItems)
   {
-    this (aItems, null);
+    this (aItems, 0, null);
   }
 
-  private XdmSequence (@NonNull final IXdmItem [] aItems, @Nullable final Object aItemTypeMark)
+  private XdmSequence (@NonNull final IXdmItem [] aItems,
+                       @Nonnegative final int nOffset,
+                       @Nullable final Object aItemTypeMark)
   {
     m_aItems = aItems;
-    m_aSingle = null;
-    m_aItemTypeMark = aItemTypeMark;
+    m_nOffset = nOffset;
+    m_aSingleOrMark = aItemTypeMark;
   }
 
   private XdmSequence (@NonNull final IXdmItem aSingle)
   {
     m_aItems = null;
-    m_aSingle = aSingle;
-    m_aItemTypeMark = null;
+    m_nOffset = 0;
+    m_aSingleOrMark = aSingle;
   }
 
   /**
@@ -175,11 +184,12 @@ public final class XdmSequence implements Iterable <IXdmItem>
   {
     if (m_aItems == null)
     {
-      aTarget[nPos] = m_aSingle;
+      aTarget[nPos] = (IXdmItem) m_aSingleOrMark;
       return nPos + 1;
     }
-    System.arraycopy (m_aItems, 0, aTarget, nPos, m_aItems.length);
-    return nPos + m_aItems.length;
+    final int nSize = m_aItems.length - m_nOffset;
+    System.arraycopy (m_aItems, m_nOffset, aTarget, nPos, nSize);
+    return nPos + nSize;
   }
 
   /**
@@ -190,7 +200,7 @@ public final class XdmSequence implements Iterable <IXdmItem>
   @Nonnegative
   public int size ()
   {
-    return m_aItems == null ? 1 : m_aItems.length;
+    return m_aItems == null ? 1 : m_aItems.length - m_nOffset;
   }
 
   /**
@@ -200,7 +210,7 @@ public final class XdmSequence implements Iterable <IXdmItem>
    */
   public boolean isEmpty ()
   {
-    return m_aItems != null && m_aItems.length == 0;
+    return m_aItems != null && m_aItems.length == m_nOffset;
   }
 
   /**
@@ -212,7 +222,7 @@ public final class XdmSequence implements Iterable <IXdmItem>
   @Nullable
   public EAtomicType getSingleAtomicType ()
   {
-    return m_aSingle instanceof final XdmAtomic aAtomic ? aAtomic.getType () : null;
+    return m_aItems == null && m_aSingleOrMark instanceof final XdmAtomic aAtomic ? aAtomic.getType () : null;
   }
 
   /**
@@ -238,10 +248,15 @@ public final class XdmSequence implements Iterable <IXdmItem>
   public IXdmItem get (@Nonnegative final int nIndex)
   {
     if (m_aItems != null)
-      return m_aItems[nIndex];
+    {
+      // A negative index must not reach the items before the offset
+      if (nIndex < 0)
+        throw new ArrayIndexOutOfBoundsException (nIndex);
+      return m_aItems[m_nOffset + nIndex];
+    }
     if (nIndex != 0)
       throw new ArrayIndexOutOfBoundsException (nIndex);
-    return m_aSingle;
+    return (IXdmItem) m_aSingleOrMark;
   }
 
   /**
@@ -255,14 +270,20 @@ public final class XdmSequence implements Iterable <IXdmItem>
   public IXdmItem getFirst ()
   {
     if (m_aItems == null)
-      return m_aSingle;
-    if (m_aItems.length == 0)
+      return (IXdmItem) m_aSingleOrMark;
+    if (m_aItems.length == m_nOffset)
       throw new NoSuchElementException ();
-    return m_aItems[0];
+    return m_aItems[m_nOffset];
   }
 
   /**
-   * Get a range of items.
+   * Get a range of items. A suffix of at least two items (the range ends at the end of this
+   * sequence) that keeps at least half of the item array shares the array, with the item type
+   * mark; any other range of at least two items is copied. Measured against the array and not
+   * against this sequence, a recursion that drops the first item per step (<code>tail($s)</code>)
+   * shares until half of the array is dropped and then copies the other half once, so it copies
+   * each item at most about twice in all (instead of once per step, quadratic), and a short range
+   * never keeps a long array alive.
    *
    * @param nFrom
    *        0-based start, inclusive
@@ -275,18 +296,53 @@ public final class XdmSequence implements Iterable <IXdmItem>
   {
     if (nFrom >= nTo)
       return EMPTY;
-    if (nFrom == 0 && nTo == size ())
+    final int nSize = size ();
+    if (nFrom == 0 && nTo == nSize)
       return this;
-    final IXdmItem [] aItems = m_aItems == null ? new IXdmItem [] { m_aSingle } : m_aItems;
-    if (nTo - nFrom == 1 && nFrom < aItems.length)
-      return new XdmSequence (aItems[nFrom]);
-    // Arrays.copyOfRange pads a range beyond the end with null, as before
-    final IXdmItem [] aRange = Arrays.copyOfRange (aItems, nFrom, nTo);
+    final IXdmItem [] aItems;
+    final int nOffset;
+    final Object aMark;
+    if (m_aItems == null)
+    {
+      aItems = new IXdmItem [] { (IXdmItem) m_aSingleOrMark };
+      nOffset = 0;
+      aMark = null;
+    }
+    else
+    {
+      aItems = m_aItems;
+      nOffset = m_nOffset;
+      aMark = m_aSingleOrMark;
+    }
+    if (nTo - nFrom == 1 && nOffset + nFrom < aItems.length)
+      return new XdmSequence (aItems[nOffset + nFrom]);
+    if (nTo == nSize && 2L * (nTo - nFrom) >= aItems.length)
+    {
+      // Optimisation: a suffix that keeps at least half of the array shares it (the array is
+      // never written), so that a recursion over tail($s) is linear and not quadratic
+      return new XdmSequence (aItems, nOffset + nFrom, aMark);
+    }
+    // Arrays.copyOfRange pads a range beyond the end with null, as before (the end of the
+    // array is the end of the sequence)
+    final IXdmItem [] aRange = Arrays.copyOfRange (aItems, nOffset + nFrom, nOffset + nTo);
     if (aRange.length == 1)
       return new XdmSequence (aRange[0]);
     // The items of a range are items of this sequence: they match the item type it is marked with
     // (unless padded beyond the end)
-    return new XdmSequence (aRange, nTo <= aItems.length ? m_aItemTypeMark : null);
+    return new XdmSequence (aRange, 0, nTo <= nSize ? aMark : null);
+  }
+
+  /**
+   * Internal, for tests: check whether two sequences share their item array.
+   *
+   * @param aOther
+   *        The other sequence. May not be <code>null</code>.
+   * @return <code>true</code> if both keep their items in the same array.
+   */
+  @VisibleForTesting
+  boolean isSharingItemsWith (@NonNull final XdmSequence aOther)
+  {
+    return m_aItems != null && m_aItems == aOther.m_aItems;
   }
 
   /**
@@ -298,7 +354,7 @@ public final class XdmSequence implements Iterable <IXdmItem>
   @Nullable
   public Object getItemTypeMark ()
   {
-    return m_aItemTypeMark;
+    return m_aItems == null ? null : m_aSingleOrMark;
   }
 
   /**
@@ -315,9 +371,9 @@ public final class XdmSequence implements Iterable <IXdmItem>
   @NonNull
   public XdmSequence getWithItemTypeMark (@NonNull final Object aItemType)
   {
-    if (m_aItems == null || m_aItems.length < 2 || aItemType.equals (m_aItemTypeMark))
+    if (m_aItems == null || m_aItems.length - m_nOffset < 2 || aItemType.equals (m_aSingleOrMark))
       return this;
-    return new XdmSequence (m_aItems, aItemType);
+    return new XdmSequence (m_aItems, m_nOffset, aItemType);
   }
 
   /**
@@ -332,10 +388,15 @@ public final class XdmSequence implements Iterable <IXdmItem>
     if (m_aItems == null)
     {
       final ICommonsList <IXdmItem> ret = new CommonsArrayList <> (1);
-      ret.add (m_aSingle);
+      ret.add ((IXdmItem) m_aSingleOrMark);
       return ret;
     }
-    return new CommonsArrayList <> (m_aItems);
+    if (m_nOffset == 0)
+      return new CommonsArrayList <> (m_aItems);
+    final ICommonsList <IXdmItem> ret = new CommonsArrayList <> (m_aItems.length - m_nOffset);
+    for (int i = m_nOffset; i < m_aItems.length; ++i)
+      ret.add (m_aItems[i]);
+    return ret;
   }
 
   /**
@@ -361,12 +422,12 @@ public final class XdmSequence implements Iterable <IXdmItem>
           if (m_bDone)
             throw new NoSuchElementException ();
           m_bDone = true;
-          return m_aSingle;
+          return (IXdmItem) m_aSingleOrMark;
         }
       };
     return new Iterator <> ()
     {
-      private int m_nIndex = 0;
+      private int m_nIndex = m_nOffset;
 
       public boolean hasNext ()
       {
@@ -397,6 +458,9 @@ public final class XdmSequence implements Iterable <IXdmItem>
     private int m_nSize = 0;
     // Whether m_aBuf is owned by a built sequence and must not be written
     private boolean m_bShared = false;
+    // A sequence of at least two items added to the empty builder, whose items are the items of
+    // the builder until the next change (m_aFirst and m_aBuf are null meanwhile); otherwise null
+    private XdmSequence m_aSharedSeq;
 
     /** A builder whose buffer starts with room for 8 items. */
     public Builder ()
@@ -417,6 +481,19 @@ public final class XdmSequence implements Iterable <IXdmItem>
     }
 
     /**
+     * Copy the items of the shared sequence into a buffer of its own with room for the given
+     * number of items.
+     */
+    private void _copySharedSequence (@Nonnegative final int nCapacity)
+    {
+      final IXdmItem [] aBuf = new IXdmItem [nCapacity];
+      m_aSharedSeq._copyTo (aBuf, 0);
+      m_aBuf = aBuf;
+      m_bShared = false;
+      m_aSharedSeq = null;
+    }
+
+    /**
      * Make room for more items at once: the buffer gets at least the room for
      * the current and the additional items (growing to at least double its
      * size, so that repeated calls stay linear), and is no longer shared with a
@@ -428,6 +505,11 @@ public final class XdmSequence implements Iterable <IXdmItem>
       final int nTotal = m_nSize + nAdditional;
       if (nTotal <= 1)
         return;
+      if (m_aSharedSeq != null)
+      {
+        _copySharedSequence (Math.max (m_nSize * 2, nTotal));
+        return;
+      }
       if (m_aBuf == null)
       {
         m_aBuf = new IXdmItem [Math.max (m_nInitialCapacity, nTotal)];
@@ -455,6 +537,12 @@ public final class XdmSequence implements Iterable <IXdmItem>
     @NonNull
     public Builder add (@NonNull final IXdmItem aItem)
     {
+      if (m_aSharedSeq != null)
+      {
+        _copySharedSequence (m_nSize * 2);
+        m_aBuf[m_nSize++] = aItem;
+        return this;
+      }
       if (m_aBuf == null)
       {
         if (m_nSize == 0)
@@ -479,8 +567,8 @@ public final class XdmSequence implements Iterable <IXdmItem>
 
     /**
      * Append all items of a sequence, in order: into an empty builder by
-     * sharing the item array of the sequence until the next change, otherwise
-     * copied at once.
+     * sharing the sequence until the next change (so that {@link #build()}
+     * returns it), otherwise copied at once.
      *
      * @param aSeq
      *        The sequence whose items are appended.
@@ -490,27 +578,28 @@ public final class XdmSequence implements Iterable <IXdmItem>
     public Builder addAll (@NonNull final XdmSequence aSeq)
     {
       if (aSeq.m_aItems == null)
-        return add (aSeq.m_aSingle);
-      final int nCount = aSeq.m_aItems.length;
+        return add ((IXdmItem) aSeq.m_aSingleOrMark);
+      final int nCount = aSeq.size ();
       if (nCount > 1 && m_nSize == 0)
       {
-        // The array of a sequence is never written: share it until the next
-        // change
+        // A sequence is immutable: share it until the next change (also a
+        // suffix that shares the array of another sequence)
         m_aFirst = null;
-        m_aBuf = aSeq.m_aItems;
+        m_aBuf = null;
+        m_bShared = false;
+        m_aSharedSeq = aSeq;
         m_nSize = nCount;
-        m_bShared = true;
       }
       else
         if (nCount > 1)
         {
           _reserve (nCount);
-          System.arraycopy (aSeq.m_aItems, 0, m_aBuf, m_nSize, nCount);
+          aSeq._copyTo (m_aBuf, m_nSize);
           m_nSize += nCount;
         }
         else
           if (nCount == 1)
-            add (aSeq.m_aItems[0]);
+            add (aSeq.getFirst ());
       return this;
     }
 
@@ -529,7 +618,9 @@ public final class XdmSequence implements Iterable <IXdmItem>
      * Build the sequence from the items added so far.
      *
      * @return {@link XdmSequence#EMPTY} if no item was added, the single-item
-     *         sequence for one item, otherwise a sequence over the buffer
+     *         sequence for one item, the sequence added to the empty builder
+     *         by {@link #addAll(XdmSequence)} if nothing was added since,
+     *         otherwise a sequence over the buffer
      *         (taken over if it is exactly full, else a trimmed copy). The
      *         builder stays usable and later additions do not affect the
      *         result.
@@ -537,6 +628,8 @@ public final class XdmSequence implements Iterable <IXdmItem>
     @NonNull
     public XdmSequence build ()
     {
+      if (m_aSharedSeq != null)
+        return m_aSharedSeq;
       if (m_nSize == 0)
         return EMPTY;
       if (m_nSize == 1)
