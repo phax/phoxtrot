@@ -3166,7 +3166,41 @@ number of reported elements computed in Java.
 
 ### S77 - Items of go-xslt 0.5.0, and two bugs found while checking them
 
-Status: open (2026-12-22).
+Status: done (2026-12-22), every row and both bugs, in five branches merged into main, plus two follow-ups found by
+measuring the merge: the one-pass `XdmMap.Builder` build allocated more for small maps (`serialize-json` +15 %;
+now only from 16 entries on, `db4f391`) and `xsl:sort` copied the order and the key columns (recursion cases with a
+sort +5 % allocation; now on the payloads, `a675a26`). Not ported: go-xslt `86c63ee` (one-pass leaf) and
+the byte-level tail writes of the serializer (no gain in Java, `_escapeText` already appends runs). `key()` keeps the
+last two lookups per run instead of resolving the name at compile time. The XSD white space bug is in go-xslt too
+(reproduced at `3a5a22c` with a Go test, `nonWSText`/`strings.TrimSpace` in `internal/xsd/instance.go`; not filed).
+The final gate found an older bug by a random seed of `XdmParserPropertyTest.testBytesMatchByteStream`: the UTF-8
+decision of `XdmParser.getUtf8TextStart` read a malformed encoding declaration (`encoding="'TF-8"`) as none and decoded
+the document as UTF-8, where the parser rejects it; it now fails closed. Open decision: an XML 1.1 RestrictedChar in disable-output-escaping text is written as a character reference (SERE0006
+would be defensible too).
+
+Gates on the merge: QT3 0 fails, XSLT30 the 7 known fails by name (also with `-Dxslt30.writeTo=true`: 7,886 writer and
+SAX runs without difference), xsd native 5 / 4 by name. `compare.sh f220354 <merge>` with `-prof gc` (3 forks unless
+noted; the times of this machine moved by up to 25 % between runs of the same commit, the allocation is the firmer
+figure):
+
+| Case | Time | Allocation per run |
+| ---- | ---: | -----------------: |
+| xslt `identity` (10,000) | 0.80 | 0.70 |
+| xslt `identity-rule` (10,000) | 0.70 | 0.68 |
+| xslt `dispatch`, `keys`, `muenchian` (10,000) | 0.77, 0.88, 0.89 | 1.01, 0.99, 0.96 |
+| xslt `serialize-xml`, `-html`, `-json` (10,000) | 1.00, 0.91, 0.97 | 0.91, 1.01, 0.97 |
+| xslt `sort` (10,000, 5 forks) | 0.79 to 1.09 between runs | 1.02 |
+| xslt `recursion` (10,000) | 1.09 (each branch alone 0.68 to 1.11) | 0.99 |
+| xpath `aggregates`, `string-equals`, `translate` (1,000, 1 fork) | 0.78, 0.93, 0.77 | 0.48, 0.62, 0.60 |
+| xpath `format-date`, `format-date-names` (1,000, 1 fork) | 0.74, 0.74 | 0.82, 0.67 |
+| recursion `tail`, `subsequence` (1 fork) | 0.83, 0.86 | 0.34, 0.34 |
+| recursion `position`, `function`, `sort` (5 forks) | 0.91, 1.02, 0.92 | 0.49, 0.99, 0.99 |
+| json `parse`, `lookup`, `json-to-xml`, `xml-to-json` | 0.72, 0.75, 0.76, 0.81 | 0.80, 0.83, 0.77, 0.92 |
+| xsd 1.0 / 1.1 (10,000) | 0.97 / 0.98 | 0.95 / 0.94 |
+
+The `recursion` and `sort` times could not be resolved on this machine (the base alone moved between 4.3 and 6.8 ms
+and between 21 and 33 ms); the sort specialisation shows no gain on `sort` (two keys), which a quieter machine should
+confirm or revert.
 
 Found by reading `00ea394..3a5a22c` of go-xslt (`upstream/main` on 2026-12-22; `00ea394` was `upstream/main` when S55
 was written): 170 commits, released as v0.5.0 (performance rounds 13 to 22 in one release; rounds 13 to 15 were already

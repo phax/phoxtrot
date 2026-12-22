@@ -338,6 +338,34 @@ v0.6.2 - work in progress
   `and`/`or` chains are one loop without boolean sequences (also `not(...)`), an `or` of four or more operands that
   start with `self::N` or `parent::N` evaluates only the operands of the names of the context node and its parent,
   and `self::`/`parent::` steps in conditions test their one node directly
+* XSD validation: element-only content, empty content and nilled elements no longer accept Unicode white space other
+  than space, tab, CR and LF (such as U+00A0 or U+3000) as white space (cvc-complex-type.2.3)
+* Serialization: with the xml and xhtml methods, a character the XML version does not allow is now SERE0006 in
+  comments, processing instructions and text with disable-output-escaping too (XML 1.0: the C0 controls; XML 1.1: the
+  C1 controls other than NEL in comments and processing instructions, written as character references in
+  disable-output-escaping text); U+0000, U+FFFE, U+FFFF and unpaired surrogates are SERE0006 with both versions
+* `XdmParser` (bytes, streams, files): a document whose XML declaration has a malformed encoding declaration (a quote
+  inside the value, no quotes) is no longer read as UTF-8 but rejected by the parser
+* New `IXdmNode.addAttributes (IXdmNode [])`: appends several parentless attributes at once
+* Faster from the ideas of go-xslt 0.5.0 (suggestion S77):
+  * XSLT: `xsl:copy` and the shallow-copy rule share the in-scope namespaces of the nearest declaring element, template
+    rules whose patterns read only the node kind (`@*|node()`, `*`, `text()`) are answered from the kind of the node,
+    `key()` reuses the resolved name and index of the last two lookups, `xsl:sort` decides the comparison of each sort
+    key once, and literal and deep-copied attributes are added with one array
+  * XPath: `tail`, `subsequence` without length, `remove($s, 1)` and `[position() > n]` share the items of their
+    argument when they keep at least half of it (a recursion over the rest of a sequence is linear instead of
+    quadratic); `sum`, `avg`, `min` and `max` over untyped nodes read the numbers from the strings; a general `=` or
+    `!=` of one string or untyped value against strings and untyped nodes compares strings, also without a literal;
+    `translate` and `format-date` names without extra copies
+  * JSON: `fn:parse-json`, `fn:json-doc` and `fn:json-to-xml` take a string without escapes as written,
+    `fn:parse-json` needs one map lookup per member, maps of many entries build their hash trie in one pass, and
+    `fn:json-to-xml` with `duplicates=retain` and `fn:xml-to-json` for arrays and small maps collect no key set
+  * Serialization: the xml method writes start tags in place when no character map, normalisation,
+    cdata-section-elements, suppress-indentation or indentation applies; JSON strings are written in runs
+  * XSD: plain string types without facets, the common `xs:date`/`xs:dateTime` forms and elements without attributes
+    are validated with less work
+* Benchmark group `json` (`parse`, `lookup`, `json-to-xml`, `xml-to-json`), cases `xslt`/`identity-rule` and
+  `xpath`/`aggregates`, `string-equals`, `translate`, `format-date-names`
 
 v0.6.1 - 2026-12-11
 * Faster template rule matching (suggestion S69): the direct pattern matcher no longer tests the last step twice,

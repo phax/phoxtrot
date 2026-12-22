@@ -19,7 +19,10 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   checkout cannot link against older engines); it rejects older commits before building anything. Inputs are
   generated (`BenchData`, fixed seed) and every workload checks its result once against a value computed in Java; a new
   workload needs such a check, and its case ID in both `EWorkloadGroup.getAllCaseIDs` and the `@Param` list of its JMH
-  class. Reports: `docs/benchmarks/` (dated reports before the rename use the old module and package names).
+  class. Reports: `docs/benchmarks/` (dated reports before the rename use the old module and package names). The group
+  `json` (`JsonWorkload`: `parse`, `lookup`, `json-to-xml`, `xml-to-json`) runs the JSON functions on a JSON array of the
+  `BenchData` lines; the `xml-to-json` case must give back the generated text, so the generator writes JSON in the form
+  `fn:xml-to-json` writes.
 - Command line client (`phoxtrot-cli`, package `com.helger.phoxtrot.cli`, modelled on `../xmlperm/ph-xmlperm-cli`):
   picocli, shaded executable JAR (not in the BOM), groups `xslt` (`check`, `run`, `explain`), `xpath` (`check`, `streamability`,
   `eval`, `explain`) and `xsd` (`check`, `validate`); exit codes 0/1/2/3 (`PhoxtrotCli.EXIT_*`). Secure by default: every file
@@ -202,10 +205,21 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   `XmlWhitespace` (`XsdLexical` delegates to it); do not add private copies.
 - `XdmMap` is a persistent hash trie and `XdmArray.append` shares a backing array; both stay immutable from the outside.
   Iterate with `entries ()`/`members ()` (views); `getAllEntries ()`/`getAllMembers ()` copy.
+- `XdmMap.Builder.build` creates the trie of a map with at least `ONE_PASS_BUILD_MIN_SIZE` (16) entries in one pass
+  (`XdmMap._buildRecursive`, grouped by the hash bits of each level, the shape `_assoc` gives) and inserts the entries
+  of a smaller map one by one (the one-pass build allocates more for the small maps of JSON records); a change of the
+  trie layout must change both. `JsonParser._string` returns a substring for a string that `_getPlainEnd` accepts (no
+  backslash, only XML characters, with the escape option no U+007F to U+009F); a new rule in `_emit` must also be
+  reflected there (`JsonParserPropertyTest`).
 - `XdmSequence` keeps a single item in a field without an array (an item array has 0 or at least 2 entries).
   `XdmSequence.Builder` hands an exactly full buffer to the built sequence and copies it on the next change;
   `XdmSequence.ListBuilder` is the `List` to pass to code that fills one (axis navigation) instead of an `ArrayList`
   copied afterwards. `IExpr.LiteralExpr.sequence ()` is the sequence of the literal, built once.
+  A sequence of zero or at least two items reads `m_aItems` from `m_nOffset` on: `subSequence` hands out a suffix of at
+  least two items that keeps at least half of the array as a view on it (S77), anything else is copied; the single item
+  and the item type mark share one field (24 bytes per instance). Code in `XdmSequence` that reads `m_aItems` adds the
+  offset. `Builder.addAll` into an empty builder keeps the sequence itself (`m_aSharedSeq`) until the next change.
+  Test: `XdmSequencePropertyTest`.
 - `XdmAtomic` shares the `xs:integer` values -128 to 127 (`integer`, and `of` for `INTEGER` with a `BigInteger`):
   never tell atomic values apart by identity (a test that needs two equal instances uses a larger value).
 - XSLT static contexts declare the locals one by one and the globals as one shared set
@@ -272,6 +286,15 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   XSD 1.1 assertions read (`XsdValidationRun.annotateAssertType`/`getAssertType`) are emptied whenever no element with
   assertions is open (`enterAssertedElement`/`leaveComplexElement` around `_validateComplexContent`): a new reader may
   only read them for the subtree of an open asserted element.
+- XSD simple types carry a `ValidationCache` (primitive, effective whiteSpace, `acceptsEveryString`, `idLike`), filled by
+  `XsdCompiler._createValidationCaches` at the end of `compile` and never written afterwards; a type without one
+  (created later, `ABSENT`, `ERROR`) takes the general path. `acceptsEveryString`
+  (`XsdSimpleTypeValidator.isEveryStringAccepted`) must mirror `_checkAtomicRecursive`: a new check in that walk that
+  can reject a string-family value must also exclude the type there. `validateIn` returns at once for such a type;
+  `XsdValidationCachePropertyTest` compares with a compilation whose caches are removed. `checkPrimitiveLexical`
+  decides the common `xs:date`/`xs:dateTime` forms with `XsdLexScan.getDateLexFast` (after the 1.0 year-0000 check,
+  verdict of the cast; `XsdDateLexFastPropertyTest`). `annotateAssertType` records nothing while no asserted element
+  is open. Instance white space (element-only, empty, nilled content) is XML white space only (`XmlWhitespace`).
 - Streaming (plan: `docs/PLAN.md`, "Streaming"): `-Dxslt30.streaming=true` claims it in the XSLT30 harness (out dir
   `phoxtrot-xslt-conformance/target/streaming`, accepted file `xslt30-streaming.md`); with `-Dxslt30.schemaAware=true` as well
   it writes to `target/schema-aware-streaming` and is no gate (`checkAccepted` off by default). The engine switches are
@@ -337,6 +360,18 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   parameters do not matter, no html checks, namespace fixup as for xml). A handler's `SAXException` leaves the engine
   as `SaxResultSink.HandlerException` (no `xsl:try` catches it) and is thrown unwrapped by `XsltTransformer.runTo`;
   the fallback emits the finished tree with `XdmToSax.emit`.
+- Serializer (`phoxtrot-xpath`, package `serialize`): `MarkupWriter` decides once per serialization whether it takes the
+  plain path (xml method, no character map, normalisation none, no cdata-section-elements, no suppress-indentation, no
+  indent; `isPlain`). `_writePlainStartTag` writes the start tags below the top level in place and gives the start tag
+  back to `_writeStartTag` (buffer truncated, bindings unwound) whenever the element or an attribute name would need a
+  declaration or a chosen prefix; it must keep writing exactly the characters of the general path
+  (`XdmSerializerPropertyTest.testPlainPathMatchesGeneral*`, which forces the general path with an unused
+  suppress-indentation name). A new parameter or per-element rule that the general path applies must exclude the plain
+  path or be applied there too. SERE0006 (Serialization 3.1 section 5.1.1) is decided by `_isXmlChar` (Char of the
+  version, every construct) and `_isLiteralXmlChar` (comments, PIs, disable-output-escaping text; XML 1.1
+  RestrictedChar only as a character reference in disable-output-escaping text). `JsonWriter` writes strings in runs
+  (`AS_IS` table, `OutputCharset.canEncodeAll`) and checks duplicate names linearly up to
+  `MAX_LINEAR_DUPLICATE_CHECK` members (`JsonWriterPropertyTest` against the per-code-point form).
 - Early exit (XPath 3.1 section 2.3.4): where only existence or the effective boolean value matters (`fn:exists`,
   `fn:empty`, `fn:boolean`, `fn:not` resolved to their built-in implementation, `and`/`or`, `if`, `satisfies`,
   predicates, `XPathEvaluator.evaluateEffectiveBooleanValue`), paths ending in an axis step and filter expressions
@@ -432,6 +467,15 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   XPath 1.0 compatibility mode; any other value (numbers, xs:anyURI, xs:token and other subtypes, typed nodes) is
   compared generically with the operand already evaluated. Test: `XPathEvaluatorPropertyTest.testLiteralStringComparison`
   (against the literal as `(L)[true()]`).
+  Since S77 also without a literal: a general `=`/`!=` whose evaluated operands are one xs:string, xs:untypedAtomic or
+  untyped node against only such items compares strings (`ComparisonNode._trySingleStringComparison`, same conditions;
+  `=` against at least `EQUALITY_INDEX_MIN_SIZE` items is left to the equality index). Test: `SingleStringComparisonTest`.
+- Aggregates of untyped values (S77): a static call of the built-in `fn:sum`/`avg`/`min`/`max` of arity 1 (by identity,
+  `FnNumeric.SUM`/`AVG`/`MIN`/`MAX`) whose argument is only untyped document, element, attribute and text nodes and
+  xs:untypedAtomic values (`FnNumeric.isUntypedAggregateInput`) is answered by `FnNumeric.getUntypedAggregate` from the
+  strings (`FunctionCallNode._evalAggregate`, inside `enterCall`), with the general path's order of additions, first of
+  equal extremes, NaN and number of interruption checks; a string that is no double falls back to the implementation.
+  Dynamic calls take the general path. Test: `UntypedAggregateTest`.
 - `generate-id` comparisons: `ComparisonNode` answers `=`, `!=`, `eq` and `ne` of two static calls of the built-in
   `fn:generate-id` (recognised by identity, `FnAccessor.GENERATE_ID`) under the codepoint collation by comparing the
   nodes, with the errors of the calls (left first), and creates no identifier; the identifiers a run gives out
@@ -628,6 +672,20 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   (disjoint) in rule order, so precedence, priority, xsl:next-match, xsl:apply-imports and the multiple-match check (which still
   scans the following rules of the full list) are unchanged. A rule added to a mode after `sortRules` would not be in
   the index; rules are only added at compile time.
+- Rules matched by node kind (S77): a pattern whose union paths are all single relative steps without predicates
+  whose node test reads only the kind (`CompiledXsltPattern._isKindOnlyTest`) is `XsltPattern.isMatchedByNodeKind`;
+  `Mode` keeps a kind mask per rule (`getMatchedKindMask`, only with the rule index) and `Engine._isRulePatternMatch`
+  answers such a rule from `NodeTestMatcher.getKind` (also in the multiple-match scan), except with an expression
+  trace listener (match attempts stay traced). Explain marks them (`match` attribute of the mode index).
+- S77 runtime memos and shortcuts: `Engine.copyInScopeNamespaces` (xsl:copy, shallow-copy) shares the in-scope map
+  of the nearest declaring ancestor-or-self, remembered for the last such element (relies on declarations not
+  changing within a run); `key()` takes the resolved name (`Engine.getRecentKeyName`) and the index and settings
+  (`findKeyNodes`, two slots, `getKeyFullLookupCount` for tests) from the last two lookups, only successful
+  resolutions are kept so XTDE1260/XTDE0640 stay; `SortKeyDef.getSortOrder` decides each sort key once (STRING/
+  DOUBLE/LONG/GENERIC, `getSpecialisedColumnCount`) and compares a specialised key on the payloads; literal attributes
+  go in at once (`ContentOutput.appendNewAttributes`) only without attribute sets, for at least 2 unprefixed
+  attributes without a namespace whose names are distinct after xsl:namespace-alias (namespace-alias-1909), deep
+  copies use `IXdmNode.addAttributes`.
 - `xsl:for-each` whose body is only `<xsl:sequence select="."/>` (`ControlInstructions.ContextItemSequenceBody`, the
   XSLT 2.0 way to sort a sequence) appends its (sorted) items at once and counts one step per item; with an
   instruction trace listener it runs the body per item. `SortKeyDef.sort` keeps the key values in one flat array and

@@ -100,8 +100,8 @@ Do:
 - **End patterns in an exact name**: `cbc:ID`, `cac:Party/cbc:Name`, `@currencyID`. These rules are only tested
   against nodes of that name.
 - **For wildcards, name the parent**: `cac:TaxTotal/*` or `cac:Party/@*` is only tested against the children or
-  attributes of `cac:TaxTotal` or `cac:Party`. A bare `*`, `node()` or `@*` rule is tested against every node of that
-  kind.
+  attributes of `cac:TaxTotal` or `cac:Party`. A bare `*`, `node()`, `@*` or `text()` rule (also a union of
+  them, such as the identity template `@*|node()`) is not tested at all: the kind of the node decides it.
 - **Use child and attribute steps** (`/ubl:Invoice/cac:AccountingSupplierParty/cac:Party`). They are matched bottom
   up with one candidate per step (`PatternMatcher.DirectPath`), including the pattern `/`.
 - **Keep predicates in patterns positional-free and focus-free**: `cac:TaxSubtotal[cbc:Percent = 0]` is fine; the
@@ -165,6 +165,14 @@ Do:
   operands that begin with `self::N` or `parent::N` (exact names, also as the first operand of an `and`) on, only the
   operands of the names of the context node and its parent are evaluated. Grouping the operands by the element name
   (`self::cbc:ID and (parent::A[...] or parent::B[...])`) is no longer needed for speed.
+- **Recurse over the rest of a sequence from the front**: `tail($s)`, `subsequence($s, 2)`, `remove($s, 1)` and
+  `$s[position() > 1]` share the items of `$s` as long as they keep at least half of them, so the recursion is linear.
+  Cutting from the end (`subsequence($s, 1, count($s) - 1)`) still copies.
+- **Aggregate untyped nodes directly**: `sum(//line/qty)`, `avg`, `min` and `max` over untyped nodes read the numbers
+  from the strings; a cast per item (`sum(//line/xs:decimal(qty))`) takes the general path.
+- **Compare with one string**: `@type = $t` and `@id = current()/@ref` compare strings when one side is a single string or
+  untyped value and the other only strings and untyped nodes (codepoint collation); for `=` against 64 or more items the
+  equality index answers.
 
 Avoid:
 
@@ -192,8 +200,28 @@ Avoid:
   item type, so a recursion over `$params[position() > 1]` checks its parameter once.
 - **Sort a sequence with `xsl:for-each` + `xsl:sort` + `<xsl:sequence select="."/>`** and nothing else in the body:
   this shape is recognised and appends the sorted items at once.
+- **Sort keys of one type**: a sort key whose values are all strings (codepoint collation, no `case-order`), all
+  doubles or all integers is compared without the generic comparison; mixed types fall back to it.
+- **Plain literal attributes**: a literal result element with several unprefixed attributes and no
+  `xsl:use-attribute-sets` gets its attributes added at once.
 - **Keep `xsl:result-document` out of stylesheets whose principal result should be streamed**: its presence switches
   off writing the result while it is built.
+
+## Output, JSON and schema validation
+
+- **Serialize with the xml method without per-element options**: start tags, attributes, text and end tags are written
+  straight into the output buffer when no character map, no `normalization-form`, no `cdata-section-elements`, no
+  `suppress-indentation` and no `indent` apply. Elements and attributes whose prefixes are declared in the tree take
+  this path; a name whose prefix the serializer must declare or choose itself falls back to the general path for that
+  start tag. Without a character map and normalisation, text and attribute values of every method are escaped without
+  the character map step.
+- **JSON**: strings without backslash escapes and without characters that are no XML characters (with
+  `escape=true()` also without U+007F to U+009F) are taken from the input as they are. Objects with many members become
+  maps built in one pass. JSON output writes strings in runs of characters that need no escaping, and
+  `allow-duplicate-names` skips the duplicate check.
+- **XSD**: restrictions of `xs:string`, `xs:normalizedString` and `xs:token` without facets other than whiteSpace and
+  without assertions (at every step) are accepted without any work per value. `xs:date` and `xs:dateTime` values with
+  a four-digit year (optional fraction and timezone) are checked without building a value.
 
 ## Measuring
 
@@ -206,6 +234,6 @@ see the expressions of each template body as well.
 
 `phoxtrot-xslt-benchmark` (JMH) has workloads for most of these rules, e.g. the groups `schematron` (rule index,
 pattern shapes, code lists), `filter` (candidate predicates), `recursion` (position predicates), `expr` (function
-calls, the preceding axis) and `small` (threading modes). To find what dominates a real stylesheet, profile it with
+calls, the preceding axis), `json` (the JSON functions) and `small` (threading modes). To find what dominates a real stylesheet, profile it with
 Java Flight Recorder as described in the benchmark's README; template rules, functions and instructions show up as
 `Engine._invokeRule`, `UserFunction._invoke` and the nested node classes of `XPathEvaluator`.
