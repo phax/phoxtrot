@@ -35,6 +35,8 @@ public enum EXsltCase implements IHasID <String>
 {
   /** The identity transform with <code>on-no-match="shallow-copy"</code>: copy and serialise every node. */
   IDENTITY ("identity", (aData, sOut) -> BenchAssert.assertEquals ("identity output", aData.getXml (), sOut)),
+  /** The identity transform of XSLT 1.0: one template rule <code>@*|node()</code> with <code>xsl:copy</code>. */
+  IDENTITY_RULE ("identity-rule", (aData, sOut) -> BenchAssert.assertEquals ("identity-rule output", aData.getXml (), sOut)),
   /** Template dispatch over four modes with value and structure predicates in the patterns. */
   DISPATCH ("dispatch", (aData, sOut) -> BenchAssert.assertEquals ("dispatch output", BenchExpected.xsltDispatch (aData), sOut)),
   /** Three <code>xsl:key</code> indexes and one lookup per line. */
