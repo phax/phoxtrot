@@ -317,6 +317,42 @@ public final class XsdInstanceValidationTest
     }
   }
 
+  /**
+   * Element-only content admits only XML white space (space, tab, CR, LF) as character children
+   * (cvc-complex-type.2.3); other Unicode white space is character data. The same set is used for the
+   * white-space-tolerant 1.0 readings of empty content (cvc-complex-type.2.1) and of a nilled element (cvc-elt.3.2.1).
+   */
+  @Test
+  public void testOnlyXmlWhiteSpaceIsWhiteSpace ()
+  {
+    final String sXsi = " xmlns:xsi='http://www.w3.org/2001/XMLSchema-instance'";
+    final String [] aNonXmlSpaces = { "&#xA0;", "&#x3000;", "&#x2028;", "&#x85;", "&#x2003;" };
+    for (final EXsdVersion eVersion : new EXsdVersion [] { EXsdVersion.V10, EXsdVersion.V11 })
+    {
+      final Compiled aCompiled = XsdTestSupport.compile (PRELUDE, null, eVersion);
+      assertEquals (aCompiled.message (), EVerdict.VALID, aCompiled.verdict ());
+      final XsdSchema aSchema = aCompiled.schema ();
+      final String sVer = eVersion.getID () + ": ";
+      // XML white space stays white space
+      assertEquals (sVer, "", _firstErrorCode (aSchema, "<eBase> &#x9;&#xA;&#xD;<a>x</a> </eBase>"));
+      assertEquals (sVer, "", _firstErrorCode (aSchema, "<eNilCT" + sXsi + " xsi:nil='true'/>"));
+      if (eVersion == EXsdVersion.V10)
+      {
+        assertEquals (sVer, "", _firstErrorCode (aSchema, "<eEmpty> &#x9;&#xA;&#xD;</eEmpty>"));
+        assertEquals (sVer, "", _firstErrorCode (aSchema, "<eNilCT" + sXsi + " xsi:nil='true'> &#x9;</eNilCT>"));
+      }
+      for (final String sSpace : aNonXmlSpaces)
+      {
+        // Unicode white space that is no XML white space is character data
+        assertEquals (sVer + sSpace, "cvc-complex-type.2.3", _firstErrorCode (aSchema, "<eBase>" + sSpace + "<a>x</a></eBase>"));
+        assertEquals (sVer + sSpace, "cvc-complex-type.2.1", _firstErrorCode (aSchema, "<eEmpty>" + sSpace + "</eEmpty>"));
+        assertEquals (sVer + sSpace,
+                      "cvc-elt.3.2.1",
+                      _firstErrorCode (aSchema, "<eNilCT" + sXsi + " xsi:nil='true'>" + sSpace + "</eNilCT>"));
+      }
+    }
+  }
+
   /** A not-well-formed instance and one without a document element are invalid, never "no verdict". */
   @Test
   public void testInstanceNotWellFormed ()
