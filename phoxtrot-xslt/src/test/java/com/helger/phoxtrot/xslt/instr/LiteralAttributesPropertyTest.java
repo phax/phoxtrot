@@ -16,6 +16,7 @@
  */package com.helger.phoxtrot.xslt.instr;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 import java.io.StringWriter;
 import java.util.ArrayList;
@@ -108,5 +109,24 @@ public final class LiteralAttributesPropertyTest
       aAtOnce.transform (_request (sSource), aSW);
       assertEquals (sExpected, aSW.toString ());
     });
+  }
+
+  /**
+   * A namespace alias that maps a namespaced attribute onto the name of an unprefixed one gives the
+   * result of the attribute by attribute path (the later attribute wins).
+   */
+  @Test
+  public void testAliasedAttributesOfTheSameName ()
+  {
+    final String sSheet = XsltTestHelper.SHEET.replace ("<xsl:stylesheet ", "<xsl:stylesheet xmlns:a='urn:a' ") +
+                          "<xsl:namespace-alias stylesheet-prefix='a' result-prefix='#default'/>" +
+                          "<xsl:attribute-set name='none'/>" +
+                          "<xsl:template match='/'><out><a:foo a:bar='baz' bar='zoo'/>" +
+                          "<a:foo xsl:use-attribute-sets='none' a:bar='baz' bar='zoo'/></out></xsl:template>" +
+                          XsltTestHelper.END;
+    final String sOut = XsltCompiler.compile (sSheet, new XsltCompileOptions ())
+                                    .transform (_request ("<r/>"))
+                                    .principalSerialized ();
+    assertTrue (sOut, sOut.contains ("><foo bar=\"zoo\"/><foo bar=\"zoo\"/></out>"));
   }
 }

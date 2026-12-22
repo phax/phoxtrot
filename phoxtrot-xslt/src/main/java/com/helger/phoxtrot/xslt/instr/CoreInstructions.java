@@ -392,11 +392,12 @@ public final class CoreInstructions
     }
     final ICommonsList <XdmQName> aSets = getUseAttributeSets (aCtx, aEl, true);
     // The literal attributes can be added at once (ContentOutput.appendNewAttributes) if no attribute
-    // set comes before them and all are in no namespace: the names written on the element are
-    // distinct, and only a namespaced name can be renamed by a namespace alias or the fixup
+    // set comes before them and all are in no namespace (no fixup can rename them) with distinct
+    // names after the namespace alias (an alias can move a namespaced name onto an unprefixed one)
     boolean bPlainAttributes = aSets.isEmpty () && aAttrNames.size () > 1;
+    final ICommonsSet <String> aLocalNames = new CommonsHashSet <> ();
     for (final XdmQName aAttrName : aAttrNames)
-      if (aAttrName.hasNamespace () || aAttrName.hasPrefix ())
+      if (aAttrName.hasNamespace () || aAttrName.hasPrefix () || !aLocalNames.add (aAttrName.localName ()))
         bPlainAttributes = false;
     final boolean bAttributesAtOnce = bPlainAttributes;
     final SequenceConstructor aBody = aCtx.compileSequenceConstructor (aEl, aEl.getChildren ());
