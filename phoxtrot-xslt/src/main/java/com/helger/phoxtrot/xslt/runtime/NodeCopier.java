@@ -119,6 +119,16 @@ public final class NodeCopier
     // Most elements declare nothing: no copy of an empty map for them
     if (!bAllInScope && !aSource.hasDeclaredNamespaces ())
       return;
+    if (bAllInScope)
+    {
+      // Optimisation: without a declaration on the element or an ancestor only the xml namespace is
+      // in scope, which is never declared; the walk reads the declarations and builds no map
+      IXdmNode aDeclaring = aSource;
+      while (aDeclaring != null && !aDeclaring.hasDeclaredNamespaces ())
+        aDeclaring = aDeclaring.getParent ();
+      if (aDeclaring == null)
+        return;
+    }
     final Map <String, String> aNamespaces = bAllInScope ? aSource.getInScopeNamespaces ()
                                                          : aSource.declaredNamespaces ();
     for (final Map.Entry <String, String> aEntry : aNamespaces.entrySet ())

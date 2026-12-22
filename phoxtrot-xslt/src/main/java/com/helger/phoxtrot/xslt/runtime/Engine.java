@@ -33,8 +33,10 @@ import com.helger.annotation.style.ReturnsMutableCopy;
 import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.CommonsHashMap;
 import com.helger.collection.commons.CommonsHashSet;
+import com.helger.collection.commons.CommonsLinkedHashMap;
 import com.helger.collection.commons.ICommonsList;
 import com.helger.collection.commons.ICommonsMap;
+import com.helger.collection.commons.ICommonsOrderedMap;
 import com.helger.collection.commons.ICommonsSet;
 import com.helger.phoxtrot.xdm.EIDKind;
 import com.helger.phoxtrot.xdm.ENodeKind;
@@ -156,6 +158,12 @@ public final class Engine
   private final IXsltTraceListener m_aInstructionTraceListener;
   // The trace listener if it wants pattern matches, expressions and global variables, null otherwise
   private final IXsltTraceListener m_aExpressionTraceListener;
+  // The source element with namespace declarations whose in-scope namespaces were copied last
+  // (see copyInScopeNamespaces), null before the first one
+  private IXdmNode m_aLastNamespaceSource;
+  // The declarations the copies of m_aLastNamespaceSource and of the elements below it get, shared
+  // by all of them
+  private ICommonsOrderedMap <String, String> m_aLastCopiedNamespaces;
 
   /**
    * Set up the run-wide state of one transformation. The execution budget is the shared one of the
@@ -1197,6 +1205,49 @@ public final class Engine
   }
 
   /**
+   * Declare the in-scope namespaces of a source element on its shallow copy (xsl:copy with
+   * copy-namespaces="yes", the built-in shallow-copy rule), with the result of
+   * {@link NodeCopier#copyNamespaces(IXdmNode, IXdmNode, boolean)} in the all-in-scope mode: every
+   * in-scope namespace except the <code>xml</code> one, in the order of
+   * {@link IXdmNode#getInScopeNamespaces()}. The in-scope namespaces of an element are those of its
+   * nearest ancestor-or-self that declares namespaces; without one nothing is declared and nothing
+   * is built. Otherwise the declarations are built once for that element and shared
+   * ({@link IXdmNode#declareSharedNamespaces(ICommonsOrderedMap)}) by the copies of every element
+   * whose nearest declaring ancestor-or-self it is, until another one is met. This relies on a node
+   * reachable by xsl:copy not changing its namespace declarations within a run (trees are finished
+   * before an expression can reach them).
+   *
+   * @param aSource
+   *        The source element.
+   * @param aCopy
+   *        Its new shallow copy, without namespace declarations.
+   */
+  public void copyInScopeNamespaces (@NonNull final IXdmNode aSource, @NonNull final IXdmNode aCopy)
+  {
+    // Optimisation: the walk up to the nearest declaring element reads only the declarations and
+    // builds no map; an element of a document without namespace declarations stops at the root
+    IXdmNode aDeclaring = aSource;
+    while (aDeclaring != null && !aDeclaring.hasDeclaredNamespaces ())
+      aDeclaring = aDeclaring.getParent ();
+    if (aDeclaring == null)
+      return;
+    // Optimisation: the copies of the elements below one declaring element (an identity transform of
+    // a document whose namespaces are declared on its document element) share one map instead of
+    // building the in-scope namespaces per element
+    if (aDeclaring != m_aLastNamespaceSource)
+    {
+      final ICommonsOrderedMap <String, String> aNamespaces = new CommonsLinkedHashMap <> ();
+      for (final Map.Entry <String, String> aEntry : aDeclaring.getInScopeNamespaces ().entrySet ())
+        if (!"xml".equals (aEntry.getKey ()) && !aEntry.getValue ().isEmpty ())
+          aNamespaces.put (aEntry.getKey (), aEntry.getValue ());
+      m_aLastNamespaceSource = aDeclaring;
+      m_aLastCopiedNamespaces = aNamespaces;
+    }
+    if (m_aLastCopiedNamespaces.isNotEmpty ())
+      aCopy.declareSharedNamespaces (m_aLastCopiedNamespaces);
+  }
+
+  /**
    * Apply the built-in template rule of a mode (XSLT 3.0 section 6.7). Any item in a mode with
    * on-no-match="fail" raises XTDE0555. An array is copied unchanged with shallow-copy and
    * deep-copy, ignored with deep-skip, and with text-only-copy and shallow-skip templates are
@@ -1291,7 +1342,7 @@ public final class Engine
           final String sBase = FnAccessor.getBaseUri (aNode);
           if (sBase != null)
             aCopy.setBaseUri (sBase);
-          NodeCopier.copyNamespaces (aNode, aCopy, true);
+          copyInScopeNamespaces (aNode, aCopy);
           final ContentOutput aContent = ContentOutput.createFor (aCopy, aOut, true);
           _applyToChildren (aNode, true, aMode, aCtx, aParams, aContent);
           aOut.appendNew (aContent.getParent ());

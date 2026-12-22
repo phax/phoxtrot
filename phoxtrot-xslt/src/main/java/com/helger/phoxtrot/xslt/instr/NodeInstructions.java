@@ -502,7 +502,7 @@ public final class NodeInstructions
           final IXdmNode aCopy = NodeCopier.copyShallow (aNode);
           aCopy.setBaseUri (FnAccessor.getBaseUri (aNode));
           if (bCopyNamespaces)
-            NodeCopier.copyNamespaces (aNode, aCopy, true);
+            aCtx2.getEngine ().copyInScopeNamespaces (aNode, aCopy);
           final ContentOutput aContent = ContentOutput.createFor (aCopy, aRtOut, !bNoInherit && aValidation == null);
           if (aSets.isNotEmpty ())
             aCtx2.getEngine ().applyAttributeSets (aSets, aCtx2, aContent);
