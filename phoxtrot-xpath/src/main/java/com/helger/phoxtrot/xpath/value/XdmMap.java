@@ -107,6 +107,14 @@ public final class XdmMap implements IXdmItem
     }
   }
 
+  /**
+   * The number of entries from which {@link Builder#build()} creates the trie in
+   * one pass. Below it the entries are inserted one by one: the one-pass build
+   * needs two slot arrays and its counters, which cost more than the few path
+   * copies of a small map (one map per record, as JSON objects are).
+   */
+  private static final int ONE_PASS_BUILD_MIN_SIZE = 16;
+
   /** The shared empty map. */
   public static final XdmMap EMPTY = new XdmMap (null, 0, 0, null, null, new Entry [0]);
 
@@ -806,9 +814,10 @@ public final class XdmMap implements IXdmItem
     /**
      * Build the trie from the collected entries in their insertion order (a
      * replaced entry keeps its first position), numbering them from 0 and
-     * computing the uniform key and value types on the way. The trie is built
-     * in one pass ({@link XdmMap#_buildRecursive}), not by inserting the
-     * entries one by one, which would copy the path of every entry. The
+     * computing the uniform key and value types on the way. From
+     * {@link XdmMap#ONE_PASS_BUILD_MIN_SIZE} entries on the trie is built in one
+     * pass ({@link XdmMap#_buildRecursive}), not by inserting the entries one by
+     * one, which would copy the path of every entry. The
      * ordered view is set right away. The builder is unusable afterwards (its entry map is
      * dropped, so a further call fails with a
      * <code>NullPointerException</code>).
@@ -824,7 +833,10 @@ public final class XdmMap implements IXdmItem
         return EMPTY;
       final int nSize = aMap.size ();
       final Entry [] aOrdered = new Entry [nSize];
-      final Slot [] aSlots = new Slot [nSize];
+      // Small maps insert their slots one by one (see ONE_PASS_BUILD_MIN_SIZE)
+      final boolean bOnePass = nSize >= ONE_PASS_BUILD_MIN_SIZE;
+      final Slot [] aSlots = bOnePass ? new Slot [nSize] : null;
+      Node aRoot = null;
       EAtomicType eKeyType = null;
       EAtomicType eValueType = null;
       int nOrder = 0;
@@ -835,14 +847,14 @@ public final class XdmMap implements IXdmItem
         final EAtomicType eEntryValueType = aEntry.value ().getSingleAtomicType ();
         eKeyType = nOrder == 0 || eEntryKeyType == eKeyType ? eEntryKeyType : null;
         eValueType = nOrder == 0 || eEntryValueType == eValueType ? eEntryValueType : null;
-        aSlots[nOrder] = new Slot (aItem.getKey (), aItem.getKey ().hashCode (), nOrder, aEntry);
+        final Slot aSlot = new Slot (aItem.getKey (), aItem.getKey ().hashCode (), nOrder, aEntry);
+        if (bOnePass)
+          aSlots[nOrder] = aSlot;
+        else
+          aRoot = _assoc (aRoot, 0, aSlot);
         aOrdered[nOrder++] = aEntry;
       }
-      final Node aRoot;
-      // A single entry (map:entry, map:put on a builder) needs no sorting
-      if (nSize == 1)
-        aRoot = new Node (1 << (aSlots[0].m_nHash & 31), new Object [] { aSlots[0] });
-      else
+      if (bOnePass)
         aRoot = _buildRecursive (aSlots, 0, nSize, 0, new Slot [nSize], new int [7 * 32]);
       return new XdmMap (aRoot, nOrder, nOrder, eKeyType, eValueType, aOrdered);
     }
