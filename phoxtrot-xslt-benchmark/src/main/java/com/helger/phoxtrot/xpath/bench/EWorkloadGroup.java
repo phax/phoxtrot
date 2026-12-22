@@ -56,7 +56,9 @@ public enum EWorkloadGroup implements IHasID <String>
   /** Single test expressions per element: {@link ExpressionWorkload}. */
   EXPRESSION ("expr"),
   /** Stylesheets of the shape of the ISO Schematron skeleton: {@link SchematronWorkload}. */
-  SCHEMATRON ("schematron");
+  SCHEMATRON ("schematron"),
+  /** A JSON round trip: {@link JsonWorkload}. */
+  JSON ("json");
 
   /** The case of the XPath group that runs the rule set. */
   public static final String XPATH_RULES = "rules";
@@ -131,6 +133,9 @@ public enum EWorkloadGroup implements IHasID <String>
       case SCHEMATRON:
         ret.addAll (SchematronWorkload.getAllCaseIDs ());
         break;
+      case JSON:
+        ret.addAll (JsonWorkload.getAllCaseIDs ());
+        break;
     }
     return ret;
   }
@@ -178,6 +183,8 @@ public enum EWorkloadGroup implements IHasID <String>
         return new ExpressionWorkload (sCase, nSize);
       case SCHEMATRON:
         return new SchematronWorkload (sCase, nSize);
+      case JSON:
+        return new JsonWorkload (sCase, nSize);
     }
     throw new IllegalArgumentException ("Unknown case '" + sCase + "' of group '" + m_sID + "'");
   }
