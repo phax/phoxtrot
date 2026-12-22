@@ -124,6 +124,15 @@ final class OutputCharset
   }
 
   /**
+   * @return <code>true</code> if the output encoding can represent every character, so that
+   *         {@link #canEncode(int)} is always <code>true</code>.
+   */
+  boolean canEncodeAll ()
+  {
+    return m_aEncoder == null;
+  }
+
+  /**
    * Apply the Unicode normalisation of the normalization-form parameter
    * (the Unicode normalisation phase, Serialization 3.1 section 4).
    *
