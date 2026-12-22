@@ -266,6 +266,133 @@ public final class XdmMapPropertyTest
 
 
   /**
+   * Keys for large maps: integers, decimals and doubles of the same values
+   * (the same keys by op:same-key), NaN as xs:double and xs:float (the same
+   * key), zero and negative zero, strings, xs:untypedAtomic and xs:anyURI of
+   * the same text (the same keys), and strings made of "Aa" and "BB", which
+   * all of one length have the same Java hash code.
+   */
+  private static final IGenerator <XdmAtomic> LARGE_KEYS = Generators.oneOf (Generators.ints (-3000, 3000)
+                                                                                        .map (x -> XdmAtomic.integer (x.longValue ())),
+                                                                              Generators.ints (-3000, 3000)
+                                                                                        .map (x -> XdmAtomic.decimal (BigDecimal.valueOf (x.longValue ())
+                                                                                                                                .setScale (1))),
+                                                                              Generators.ints (-3000, 3000)
+                                                                                        .map (x -> XdmAtomic.dbl (x.doubleValue () / 2)),
+                                                                              Generators.of (XdmAtomic.dbl (Double.NaN),
+                                                                                             XdmAtomic.flt (Float.NaN),
+                                                                                             XdmAtomic.dbl (-0.0),
+                                                                                             XdmAtomic.integer (0)),
+                                                                              Generators.ints (0, 3000)
+                                                                                        .flatMap (x -> Generators.of (XdmAtomic.string ("k" + x),
+                                                                                                                      XdmAtomic.untyped ("k" + x),
+                                                                                                                      XdmAtomic.anyUri ("k" + x))),
+                                                                              Generators.lists (Generators.of ("Aa", "BB"), 1, 6)
+                                                                                        .flatMap (x -> Generators.of (XdmAtomic.string (String.join ("", x)),
+                                                                                                                      XdmAtomic.untyped (String.join ("", x)))));
+
+  /** A put (mostly) or a remove of one of the large keys */
+  private static final IGenerator <Op> LARGE_OPS = LARGE_KEYS.flatMap (aKey -> Generators.ints (0, 9)
+                                                                                         .map (x -> new Op (0,
+                                                                                                            x.intValue () != 0,
+                                                                                                            aKey,
+                                                                                                            x.intValue () == 1 ? XdmSequence.of (XdmAtomic.string ("v"))
+                                                                                                                               : XdmSequence.of (XdmAtomic.integer (x.longValue ())))));
+
+  /** Apply an operation to a persistent map. */
+  @NonNull
+  private static XdmMap _apply (@NonNull final XdmMap aMap, @NonNull final Op aOp)
+  {
+    return aOp.put () ? aMap.put (aOp.key (), aOp.value ()) : aMap.remove (aOp.key ());
+  }
+
+  /**
+   * Both maps have the same entries (identical keys and values) in the same
+   * order, and give the same entry for every probe key.
+   */
+  private static void _assertSameMaps (@NonNull final String sMsg,
+                                       @NonNull final XdmMap aExpected,
+                                       @NonNull final XdmMap aActual,
+                                       @NonNull final List <XdmAtomic> aProbes)
+  {
+    assertEquals (sMsg, aExpected.size (), aActual.size ());
+    final Iterator <XdmMap.Entry> aIt = aActual.entries ().iterator ();
+    for (final XdmMap.Entry aEntry : aExpected.entries ())
+    {
+      final XdmMap.Entry aOther = aIt.next ();
+      assertSame (sMsg, aEntry.key (), aOther.key ());
+      assertSame (sMsg, aEntry.value (), aOther.value ());
+    }
+    assertFalse (sMsg, aIt.hasNext ());
+    for (final XdmAtomic aKey : aProbes)
+    {
+      final XdmMap.Entry aEntry = aExpected.getEntry (aKey);
+      final XdmMap.Entry aOther = aActual.getEntry (aKey);
+      if (aEntry == null)
+        assertNull (sMsg + " " + aKey, aOther);
+      else
+      {
+        assertSame (sMsg + " " + aKey, aEntry.key (), aOther.key ());
+        assertSame (sMsg + " " + aKey, aEntry.value (), aOther.value ());
+      }
+    }
+  }
+
+  /**
+   * A {@link XdmMap.Builder} with up to 2,000 operations builds its trie in one
+   * pass (suggestion S77); the map must be the one that the same operations
+   * give one <code>put</code>/<code>remove</code> at a time: the same
+   * entries in the same order, the same lookups (also of keys that are equal
+   * across types and of keys with equal hash codes), uniform types exactly
+   * those of its entries, and the same maps after further persistent
+   * operations on both.
+   */
+  @Test
+  public void testBuilderMatchesPutForLargeMaps ()
+  {
+    new PropertyChecker ().setTries (200)
+                          .forAll (Generators.lists (LARGE_OPS, 0, 2000), Generators.lists (LARGE_OPS, 0, 40), (aOps, aMoreOps) -> {
+                            final XdmMap.Builder aBuilder = new XdmMap.Builder ();
+                            XdmMap aPersistent = XdmMap.EMPTY;
+                            final List <XdmAtomic> aProbes = new ArrayList <> ();
+                            aProbes.add (XdmAtomic.integer (100_000));
+                            aProbes.add (XdmAtomic.string ("absent"));
+                            for (final Op aOp : aOps)
+                            {
+                              if (aOp.put ())
+                                aBuilder.put (aOp.key (), aOp.value ());
+                              else
+                                aBuilder.remove (aOp.key ());
+                              aPersistent = _apply (aPersistent, aOp);
+                              aProbes.add (aOp.key ());
+                            }
+                            XdmMap aBuilt = aBuilder.build ();
+                            _assertSameMaps ("built", aPersistent, aBuilt, aProbes);
+                            // The uniform types of a built map are exactly those of all its entries
+                            EAtomicType eKeyType = null;
+                            EAtomicType eValueType = null;
+                            boolean bFirst = true;
+                            for (final XdmMap.Entry aEntry : aBuilt.entries ())
+                            {
+                              eKeyType = bFirst || eKeyType == aEntry.key ().getType () ? aEntry.key ().getType () : null;
+                              eValueType = bFirst || eValueType == aEntry.value ().getSingleAtomicType () ? aEntry.value ().getSingleAtomicType ()
+                                                                                                          : null;
+                              bFirst = false;
+                            }
+                            assertSame (eKeyType, aBuilt.getUniformKeyType ());
+                            assertSame (eValueType, aBuilt.getUniformValueType ());
+                            // The trie built in one pass supports the persistent operations
+                            for (final Op aOp : aMoreOps)
+                            {
+                              aBuilt = _apply (aBuilt, aOp);
+                              aPersistent = _apply (aPersistent, aOp);
+                              aProbes.add (aOp.key ());
+                              _assertSameMaps ("after " + aOp, aPersistent, aBuilt, aProbes);
+                            }
+                          });
+  }
+
+  /**
    * <code>map:merge</code> of two maps contains every key of both, with the
    * value chosen by the <code>duplicates</code> option (F&amp;O 3.1 section
    * 17.1.2), and raises FOJS0003 for a duplicate with <code>reject</code>;

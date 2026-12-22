@@ -23,6 +23,7 @@ import static org.junit.Assert.fail;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -548,6 +549,114 @@ public final class FnJsonPropertyTest
       // Errors other than a stack overflow (XPDY0130) are not expected for valid JSON
       for (final String sError : aErrors)
         assertTrue ("depth " + nDepth + ": " + sError, sError.endsWith ("XPDY0130"));
+    });
+  }
+
+  /**
+   * Keys of the duplicate tests: escaped forms of "a" and "b", keys whose hash
+   * codes are equal ("Aa", "BB") or equal in the low bits ("a", "!").
+   */
+  private static final String [] DUPLICATE_KEYS = { "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "!", "Aa", "BB", "\\u0061", "\\u0062" };
+
+  /** @return The key as fn:parse-json decodes it. */
+  @NonNull
+  private static String _getDecodedKey (@NonNull final String sKey)
+  {
+    return sKey.replace ("\\u0061", "a").replace ("\\u0062", "b");
+  }
+
+  /**
+   * Objects with up to 20 members whose keys repeat, twice in an array (the
+   * second object sees the keys of the first): <code>fn:parse-json</code>
+   * keeps the first or the last value of a key or rejects duplicates, as the
+   * option says, in the order of the first occurrence; <code>fn:json-to-xml</code>
+   * keeps all members, the first of each key or rejects duplicates; and
+   * <code>fn:xml-to-json</code> rejects a map with a duplicate key after
+   * unescaping, for small and larger maps (F&amp;O 3.1 sections 17.5.1,
+   * 17.5.3 and 17.5.4).
+   */
+  @Test
+  public void testDuplicateKeys ()
+  {
+    final IGenerator <List <Integer>> aMembers = Generators.lists (Generators.ints (0, DUPLICATE_KEYS.length - 1), 0, 20);
+    new PropertyChecker ().setTries (1500).forAll (aMembers, aKeyIndexes -> {
+      final StringBuilder aObject = new StringBuilder ("{");
+      final Map <String, String> aFirst = new LinkedHashMap <> ();
+      final Map <String, String> aLast = new LinkedHashMap <> ();
+      final List <String> aAll = new ArrayList <> ();
+      boolean bDuplicate = false;
+      for (int i = 0; i < aKeyIndexes.size (); ++i)
+      {
+        final String sKey = DUPLICATE_KEYS[aKeyIndexes.get (i).intValue ()];
+        if (i > 0)
+          aObject.append (',');
+        aObject.append ('"').append (sKey).append ("\":").append (i);
+        final String sDecoded = _getDecodedKey (sKey);
+        final String sEntry = sDecoded + "=" + i;
+        if (aFirst.putIfAbsent (sDecoded, sEntry) != null)
+          bDuplicate = true;
+        aLast.put (sDecoded, sEntry);
+        aAll.add (sEntry);
+      }
+      aObject.append ('}');
+      final String sJson = "[" + aObject + "," + aObject + "]";
+      final XdmSequence aV = XdmSequence.of (XdmAtomic.string (sJson));
+      final String sFirst = String.join (",", aFirst.values ());
+      final String sLast = String.join (",", aLast.values ());
+      final String sAll = String.join (",", aAll);
+      for (final String sDuplicates : new String [] { "use-first", "use-last", "reject", "retain" })
+      {
+        final XdmSequence aW = XdmSequence.of (XdmAtomic.string (sDuplicates));
+        // retain is no parse-json option
+        if (!"retain".equals (sDuplicates))
+        {
+          final String sExpected = "reject".equals (sDuplicates) && bDuplicate ? "FOJS0003"
+                                                                               : "use-last".equals (sDuplicates) ? sLast + ";" + sLast
+                                                                                                                 : sFirst + ";" + sFirst;
+          String sActual;
+          try
+          {
+            sActual = ((XdmAtomic) _eval ("string-join(parse-json($v, map{'duplicates':$w})?* ! string-join(map:for-each(., function($k, $x) { $k || '=' || $x }), ','), ';')",
+                                          aV,
+                                          aW).get (0)).getString ();
+          }
+          catch (final XPathException ex)
+          {
+            sActual = ex.getCode ();
+          }
+          assertEquals (sJson + " parse-json " + sDuplicates, sExpected, sActual);
+        }
+        // use-last is no json-to-xml option
+        if (!"use-last".equals (sDuplicates))
+        {
+          final String sExpected = "reject".equals (sDuplicates) && bDuplicate ? "FOJS0003"
+                                                                               : "retain".equals (sDuplicates) ? sAll + ";" + sAll
+                                                                                                               : sFirst + ";" + sFirst;
+          String sActual;
+          try
+          {
+            sActual = ((XdmAtomic) _eval ("string-join(json-to-xml($v, map{'duplicates':$w})/*/* ! string-join(* ! (@key || '=' || .), ','), ';')",
+                                          aV,
+                                          aW).get (0)).getString ();
+          }
+          catch (final XPathException ex)
+          {
+            sActual = ex.getCode ();
+          }
+          assertEquals (sJson + " json-to-xml " + sDuplicates, sExpected, sActual);
+        }
+      }
+      // The escaped keys stay escaped in the XML; xml-to-json compares them unescaped
+      String sError = null;
+      try
+      {
+        _eval ("xml-to-json(json-to-xml($v, map{'escape':true()}))", aV, XdmSequence.EMPTY);
+      }
+      catch (final XPathException ex)
+      {
+        sError = ex.getCode ();
+      }
+      assertEquals (sJson + " xml-to-json", bDuplicate ? "FOJS0006" : null, sError);
     });
   }
 }
