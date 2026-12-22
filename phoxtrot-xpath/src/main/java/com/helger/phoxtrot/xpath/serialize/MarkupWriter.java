@@ -214,6 +214,7 @@ final class MarkupWriter
   {
     private final IXdmNode m_aElement;
     private final int m_nDepth;
+    // null for a prefixed element written by the plain path: its name is written from the element
     private final String m_sQName;
     private final int m_nUndoMark;
     private final boolean m_bIndentClose;
@@ -225,7 +226,7 @@ final class MarkupWriter
 
     Frame (@NonNull final IXdmNode aElement,
            final int nDepth,
-           @NonNull final String sQName,
+           @Nullable final String sQName,
            final int nUndoMark,
            final boolean bIndentClose,
            final boolean bSetsSuppress,
@@ -253,6 +254,15 @@ final class MarkupWriter
   private final boolean m_bHtml5;
   private final boolean m_bXml11;
   private final boolean m_bIndent;
+  // Text and attribute values need neither the character map nor Unicode normalisation
+  private final boolean m_bDirectEscape;
+  // The cdata-section-elements and suppress-indentation parameters name elements
+  private final boolean m_bHasCdataElements;
+  private final boolean m_bHasSuppressIndentation;
+  // The plain path (see _writePlainStartTag) is taken for this serialization
+  private final boolean m_bPlain;
+  // The number of start tags the plain path wrote, for tests
+  private int m_nPlainStartTagCount = 0;
   // Output namespace scope with an undo log
   private final ICommonsMap <String, String> m_aScope = new CommonsLinkedHashMap <> ();
   private final ICommonsList <String []> m_aUndo = new CommonsArrayList <> ();
@@ -299,7 +309,33 @@ final class MarkupWriter
     m_bHtml5 = (m_bHtml || m_bXhtml) && _getHtmlVersion (aParams, m_bHtml).compareTo (BigDecimal.valueOf (5)) >= 0;
     m_bXml11 = !m_bHtml && aParams.isXml11 ();
     m_bIndent = aParams.isIndent ();
+    m_bDirectEscape = !aParams.hasCharacterMap () && "none".equals (aParams.getNormalizationForm ());
+    m_bHasCdataElements = aParams.getAllCdataSectionElements ().isNotEmpty ();
+    m_bHasSuppressIndentation = aParams.getAllSuppressIndentation ().isNotEmpty ();
+    // Decided once: what the plain path leaves out must not apply to any element
+    m_bPlain = SerializationParams.METHOD_XML.equals (sMethod) &&
+               m_bDirectEscape &&
+               !m_bHasCdataElements &&
+               !m_bHasSuppressIndentation &&
+               !m_bIndent;
     m_aScope.put ("xml", XdmConstants.NS_XML);
+  }
+
+  /**
+   * @return <code>true</code> if this writer takes the plain path for the start tags below the top
+   *         level (see {@link #_writePlainStartTag(IXdmNode)}).
+   */
+  boolean isPlain ()
+  {
+    return m_bPlain;
+  }
+
+  /**
+   * @return The number of start tags the plain path has written so far, for tests.
+   */
+  int getPlainStartTagCount ()
+  {
+    return m_nPlainStartTagCount;
   }
 
   /**
@@ -368,19 +404,71 @@ final class MarkupWriter
   }
 
   /**
-   * With the xml and xhtml methods and XML 1.0: a non-whitespace C0 control character cannot be
-   * written in any form (Serialization 3.1 section 4).
+   * @param cp
+   *        A code point (a surrogate without its pair stands for itself).
+   * @param bXml11
+   *        <code>true</code> for XML 1.1, <code>false</code> for XML 1.0.
+   * @return <code>true</code> if the character matches the production Char of the XML version
+   *         (XML 1.0 and XML 1.1 section 2.2), so that it can appear in a document in some form,
+   *         literally or as a character reference: not U+0000, no surrogate code point, not U+FFFE
+   *         or U+FFFF, and with XML 1.0 none of the non-whitespace C0 controls #x1 to #x1F.
+   */
+  private static boolean _isXmlChar (final int cp, final boolean bXml11)
+  {
+    if (cp < 0x20)
+      return cp == 0x9 || cp == 0xA || cp == 0xD || (bXml11 && cp != 0);
+    if (cp < 0xD800)
+      return true;
+    if (cp < 0xE000)
+      return false;
+    return cp != 0xFFFE && cp != 0xFFFF;
+  }
+
+  /**
+   * @param cp
+   *        A code point (a surrogate without its pair stands for itself).
+   * @param bXml11
+   *        <code>true</code> for XML 1.1, <code>false</code> for XML 1.0.
+   * @return <code>true</code> if the character may appear literally in a document of the XML
+   *         version: a character of {@link #_isXmlChar(int, boolean)} that with XML 1.1 is no
+   *         RestrictedChar (#x1 to #x1F bar tab, LF and CR, #x7F to #x9F bar NEL), which XML 1.1
+   *         only allows as a character reference (XML 1.1 section 2.2).
+   */
+  private static boolean _isLiteralXmlChar (final int cp, final boolean bXml11)
+  {
+    if (bXml11 &&
+        ((cp >= 0x1 && cp <= 0x1F && cp != 0x9 && cp != 0xA && cp != 0xD) || (cp >= 0x7F && cp <= 0x9F && cp != 0x85)))
+      return false;
+    return _isXmlChar (cp, bXml11);
+  }
+
+  /**
+   * @return The SERE0006 error for a character that the XML version of the output does not allow
+   *         where it is to be written.
+   */
+  @NonNull
+  private XPathException _createSere0006 (final int cp, @NonNull final String sWhere)
+  {
+    return XPathException.of ("SERE0006",
+                              "The character #x" +
+                                          Integer.toHexString (cp).toUpperCase (Locale.ROOT) +
+                                          " cannot be serialized as XML " +
+                                          (m_bXml11 ? "1.1" : "1.0") +
+                                          sWhere);
+  }
+
+  /**
+   * With the xml and xhtml methods: a character that is no character of the XML version of the
+   * output (see {@link #_isXmlChar(int, boolean)}) cannot be written in any form, not even as a
+   * character reference (Serialization 3.1 section 5.1.1). Nothing is checked with the html method.
    *
    * @throws XPathException
    *         SERE0006 for such a character
    */
-  private void _checkXml10Char (final int cp)
+  private void _checkXmlChar (final int cp)
   {
-    if (!m_bXml11 && !m_bHtml && cp >= 0x1 && cp <= 0x1F && cp != 0x9 && cp != 0xA && cp != 0xD)
-      throw XPathException.of ("SERE0006",
-                               "The character #x" +
-                                           Integer.toHexString (cp).toUpperCase (Locale.ROOT) +
-                                           " cannot be serialized as XML 1.0");
+    if (!m_bHtml && !_isXmlChar (cp, m_bXml11))
+      throw _createSere0006 (cp, "");
   }
 
   /**
@@ -390,12 +478,14 @@ final class MarkupWriter
    * {@link #_isAlwaysReferenced(int)}), with the html method the C1 controls #x80 to #x9F.
    *
    * @throws XPathException
-   *         SERE0006 for a C0 control character with XML 1.0
+   *         SERE0006 with the xml and xhtml methods for a character that is no character of the
+   *         XML version (see {@link #_checkXmlChar(int)}), e.g. a C0 control character with XML 1.0
    */
   private void _appendChar (@NonNull final StringBuilder aSB, final int cp)
   {
     // Fast path: from U+00A0 on, only LINE SEPARATOR is one of the control
-    // characters checked here, so the rest needs the encoding check only
+    // characters checked here, so the rest needs the encoding check only,
+    // bar the few code points from U+D800 on that are no XML characters
     if (cp < 0xA0 || cp == 0x2028)
     {
       if (m_bHtml)
@@ -408,7 +498,7 @@ final class MarkupWriter
       }
       else
       {
-        _checkXml10Char (cp);
+        _checkXmlChar (cp);
         if (_isAlwaysReferenced (cp))
         {
           _charRef (aSB, cp);
@@ -416,6 +506,10 @@ final class MarkupWriter
         }
       }
     }
+    else
+      // Surrogates without their pair, U+FFFE and U+FFFF are no XML characters
+      if (cp >= 0xD800 && (cp <= 0xDFFF || cp == 0xFFFE || cp == 0xFFFF))
+        _checkXmlChar (cp);
 
     if (!m_aCharset.canEncode (cp))
       _charRef (aSB, cp);
@@ -432,7 +526,8 @@ final class MarkupWriter
    * every other character goes through {@link #_appendChar(StringBuilder, int)}.
    *
    * @throws XPathException
-   *         SERE0006 for a C0 control character with XML 1.0
+   *         SERE0006 with the xml and xhtml methods for a character that is no character of the
+   *         XML version, e.g. a C0 control character with XML 1.0
    */
   private void _escapeText (@NonNull final StringBuilder aSB, @NonNull final String s)
   {
@@ -505,7 +600,14 @@ final class MarkupWriter
   /**
    * Write text with disable-output-escaping: written as it is, except that a character the encoding
    * cannot represent is written as a character reference, since the request to disable output
-   * escaping is ignored for it (XSLT 3.0 section 26.2).
+   * escaping is ignored for it (XSLT 3.0 section 26.2). With the xml and xhtml methods the same
+   * holds for a character XML 1.1 allows only as a character reference (RestrictedChar), while a
+   * character that is no character of the XML version cannot be written in any form
+   * (Serialization 3.1 section 5.1.1).
+   *
+   * @throws XPathException
+   *         SERE0006 with the xml and xhtml methods for a character that is no character of the
+   *         XML version, e.g. a C0 control character with XML 1.0
    */
   private void _writeUnescaped (@NonNull final StringBuilder aSB, @NonNull final String s)
   {
@@ -513,10 +615,22 @@ final class MarkupWriter
     {
       final int cp = s.codePointAt (i);
       i += Character.charCount (cp);
-      if (!m_aCharset.canEncode (cp))
-        _charRef (aSB, cp);
+      // Fast path: printable ASCII is allowed literally by both XML versions
+      // and can be encoded by every output encoding
+      if (cp >= 0x20 && cp < 0x7F)
+        aSB.append ((char) cp);
       else
-        aSB.appendCodePoint (cp);
+        if (!m_bHtml && !_isLiteralXmlChar (cp, m_bXml11))
+        {
+          _checkXmlChar (cp);
+          // An XML 1.1 RestrictedChar: only a character reference can carry it
+          _charRef (aSB, cp);
+        }
+        else
+          if (!m_aCharset.canEncode (cp))
+            _charRef (aSB, cp);
+          else
+            aSB.appendCodePoint (cp);
     }
   }
 
@@ -528,7 +642,8 @@ final class MarkupWriter
    * they are.
    *
    * @throws XPathException
-   *         SERE0006 for a C0 control character with XML 1.0
+   *         SERE0006 with the xml and xhtml methods for a character that is no character of the
+   *         XML version, e.g. a C0 control character with XML 1.0
    */
   private void _escapeAttr (@NonNull final StringBuilder aSB, @NonNull final String s)
   {
@@ -961,7 +1076,11 @@ final class MarkupWriter
           aUriAttrs.contains (sAttrLC))
         _escapeAttr (aAttrs, _escapeUri (sValue));
       else
-        m_aCharset.mapAndEscape (aAttrs, sValue, this::_escapeAttr);
+        // Fast path: without character map and normalisation nothing but the escaping applies
+        if (m_bDirectEscape)
+          _escapeAttr (aAttrs, sValue);
+        else
+          m_aCharset.mapAndEscape (aAttrs, sValue, this::_escapeAttr);
       aAttrs.append ('"');
     }
     if (bFixContentType)
@@ -972,6 +1091,104 @@ final class MarkupWriter
     }
     m_aSB.append ('<').append (sQName).append (aDecls).append (aAttrs);
     return sQName;
+  }
+
+  /**
+   * The plain path of a start tag: for a serialization that takes it (see {@link #isPlain()}: the
+   * xml method without character map, Unicode normalisation, cdata-section-elements,
+   * suppress-indentation and indentation, decided once) the start tag of an element below the top
+   * level is written straight into the buffer, up to (not including) the closing '&gt;': the name
+   * as the element has it, the namespace declarations of the element as the general path binds
+   * them, and the attributes in their order, read by index and escaped in place. No temporary
+   * buffer, no copy of the attribute list, none of the html and xhtml tests. This gives the same
+   * characters as {@link #_writeStartTag(IXdmNode, boolean)} as long as neither the element name nor
+   * an attribute name needs a declaration or a prefix of the serializer's choice; if one does, what
+   * was written and bound is taken back and <code>false</code> returned, so that the general path
+   * writes the start tag. On an error the written part is taken back too, as the general path
+   * writes nothing of a start tag before it is complete.
+   *
+   * @param aElement
+   *        The element, not at the top level.
+   * @return <code>true</code> if the start tag was written, <code>false</code> if nothing was
+   *         written and nothing bound.
+   */
+  private boolean _writePlainStartTag (@NonNull final IXdmNode aElement)
+  {
+    final XdmQName aName = aElement.getName ();
+    final int nStart = m_aSB.length ();
+    final int nUndoMark = m_aUndo.size ();
+    try
+    {
+      m_aSB.append ('<');
+      if (aName.hasPrefix ())
+        m_aSB.append (aName.prefix ()).append (':');
+      m_aSB.append (aName.localName ());
+
+      // The own declarations as the general path binds them, written in place
+      boolean bUndeclaresDefault = false;
+      if (aElement.hasDeclaredNamespaces ())
+        for (final Map.Entry <String, String> aEntry : aElement.declaredNamespaces ().entrySet ())
+        {
+          final String sPrefix = aEntry.getKey ();
+          final String sUri = aEntry.getValue ();
+          if ("xml".equals (sPrefix))
+            continue;
+          if (sUri.isEmpty ())
+          {
+            if (sPrefix.isEmpty ())
+              bUndeclaresDefault = true;
+            else
+              if (m_aParams.isUndeclarePrefixes () && m_bXml11 && m_aScope.containsKey (sPrefix))
+                _bind (sPrefix, "", m_aSB);
+            continue;
+          }
+          if (!_isBound (sPrefix, sUri))
+            _bind (sPrefix, sUri, m_aSB);
+        }
+
+      // The name as written must be bound now, else the general path declares it
+      final boolean bNameBound;
+      if (aName.hasNamespace ())
+        bNameBound = _isBound (aName.prefix (), aName.namespaceUri ()) &&
+                     (!bUndeclaresDefault || !aName.hasPrefix () || _isBound ("", ""));
+      else
+        bNameBound = !aName.hasPrefix () && _isBound ("", "");
+      if (!bNameBound)
+      {
+        m_aSB.setLength (nStart);
+        _unwind (nUndoMark);
+        return false;
+      }
+
+      final int nAttrCount = aElement.getAttributeCount ();
+      for (int i = 0; i < nAttrCount; ++i)
+      {
+        final IXdmNode aAttr = aElement.getAttributeAtIndex (i);
+        final XdmQName aAttrName = aAttr.getName ();
+        m_aSB.append (' ');
+        if (aAttrName.hasNamespace ())
+        {
+          // An unprefixed or unbound attribute name gets a prefix of the general path's choice
+          if (!aAttrName.hasPrefix () || !_isBound (aAttrName.prefix (), aAttrName.namespaceUri ()))
+          {
+            m_aSB.setLength (nStart);
+            _unwind (nUndoMark);
+            return false;
+          }
+          m_aSB.append (aAttrName.prefix ()).append (':');
+        }
+        m_aSB.append (aAttrName.localName ()).append ("=\"");
+        _escapeAttr (m_aSB, aAttr.getValue ());
+        m_aSB.append ('"');
+      }
+    }
+    catch (final XPathException ex)
+    {
+      m_aSB.setLength (nStart);
+      throw ex;
+    }
+    m_nPlainStartTagCount++;
+    return true;
   }
 
   /**
@@ -1025,7 +1242,8 @@ final class MarkupWriter
    * {@link #_isAlwaysReferenced(int)}. The character map is not applied.
    *
    * @throws XPathException
-   *         SERE0006 for a C0 control character with XML 1.0
+   *         SERE0006 with the xml and xhtml methods for a character that is no character of the
+   *         XML version, e.g. a C0 control character with XML 1.0
    */
   private void _writeCData (@NonNull final String sText)
   {
@@ -1041,7 +1259,7 @@ final class MarkupWriter
         bAsIs = true;
       else
       {
-        _checkXml10Char (cp);
+        _checkXmlChar (cp);
         bAsIs = cp != 0xD && !_isAlwaysReferenced (cp) && m_aCharset.canEncode (cp);
       }
       if (!bAsIs)
@@ -1076,7 +1294,8 @@ final class MarkupWriter
   {
     if (sText.isEmpty ())
       return;
-    if (aParent != null && !m_bHtml && m_aParams.isCdataSectionElement (_plainName (aParent.getName ())))
+    // Fast path: without cdata-section-elements no name is looked up (and no unprefixed copy made)
+    if (aParent != null && m_bHasCdataElements && !m_bHtml && m_aParams.isCdataSectionElement (_plainName (aParent.getName ())))
     {
       _writeCData (sText);
       return;
@@ -1090,7 +1309,11 @@ final class MarkupWriter
       m_aCharset.mapAndEscape (m_aSB, sText, this::_escapeRaw);
       return;
     }
-    m_aCharset.mapAndEscape (m_aSB, sText, this::_escapeText);
+    // Fast path: without character map and normalisation nothing but the escaping applies
+    if (m_bDirectEscape)
+      _escapeText (m_aSB, sText);
+    else
+      m_aCharset.mapAndEscape (m_aSB, sText, this::_escapeText);
   }
 
   /**
@@ -1098,24 +1321,31 @@ final class MarkupWriter
    * neither XML nor HTML recognises character references: written as it is.
    *
    * @throws XPathException
-   *         SERE0008 for a character the encoding cannot represent, unless the check is switched
-   *         off (see {@link #setCheckCommentEncoding(boolean)})
+   *         SERE0006 with the xml and xhtml methods for a character the XML version does not allow
+   *         literally (see {@link #_isLiteralXmlChar(int, boolean)}): with XML 1.0 a C0 control
+   *         character, with XML 1.1 also a C1 control character other than NEL (Serialization 3.1
+   *         section 5.1.1); SERE0008 for a character the encoding cannot represent, unless the
+   *         check is switched off (see {@link #setCheckCommentEncoding(boolean)})
    */
   private void _appendUnreferenced (@NonNull final String s, @NonNull final String sContext)
   {
-    if (m_bCheckCommentEncoding)
-      for (int i = 0; i < s.length ();)
-      {
-        final int cp = s.codePointAt (i);
-        i += Character.charCount (cp);
-        // Fast path: ASCII is encodable in every output encoding (OutputCharset.canEncode)
-        if (cp >= 0x80 && !m_aCharset.canEncode (cp))
-          throw XPathException.of ("SERE0008",
-                                   "The character U+" +
-                                               Integer.toHexString (cp) +
-                                               " cannot be represented in the output encoding inside " +
-                                               sContext);
-      }
+    for (int i = 0; i < s.length ();)
+    {
+      final int cp = s.codePointAt (i);
+      i += Character.charCount (cp);
+      // Fast path: printable ASCII is allowed literally by both XML versions
+      // and can be encoded by every output encoding (OutputCharset.canEncode)
+      if (cp >= 0x20 && cp < 0x7F)
+        continue;
+      if (!m_bHtml && !_isLiteralXmlChar (cp, m_bXml11))
+        throw _createSere0006 (cp, " inside " + sContext);
+      if (m_bCheckCommentEncoding && cp >= 0x80 && !m_aCharset.canEncode (cp))
+        throw XPathException.of ("SERE0008",
+                                 "The character U+" +
+                                             Integer.toHexString (cp) +
+                                             " cannot be represented in the output encoding inside " +
+                                             sContext);
+    }
     m_aSB.append (s);
   }
 
@@ -1164,7 +1394,8 @@ final class MarkupWriter
 
   private boolean _isSuppressed (@NonNull final IXdmNode aElement)
   {
-    return m_aParams.isSuppressIndentation (_plainName (aElement.getName ()));
+    // Fast path: without suppress-indentation no name is looked up (and no unprefixed copy made)
+    return m_bHasSuppressIndentation && m_aParams.isSuppressIndentation (_plainName (aElement.getName ()));
   }
 
   /**
@@ -1178,21 +1409,21 @@ final class MarkupWriter
    * @param aElement
    *        The element.
    * @param sQName
-   *        The qualified name its start tag uses.
+   *        The qualified name its start tag uses. May be <code>null</code> with the xml method,
+   *        which never writes it here.
    * @param sMeta
    *        The generated Content-Type <code>meta</code> element, may be <code>null</code>.
    */
   private void _finishEmptyElement (@NonNull final IXdmNode aElement,
-                                    @NonNull final String sQName,
+                                    @Nullable final String sQName,
                                     @Nullable final String sMeta)
   {
-    final String sLocalLC = aElement.getName ().localName ().toLowerCase (Locale.ROOT);
     if (sMeta != null)
       m_aSB.append ('>').append (sMeta).append ("</").append (sQName).append ('>');
     else
       if (m_bHtml && _isHtmlElement (aElement))
       {
-        if (VOID_ELEMENTS.contains (sLocalLC))
+        if (VOID_ELEMENTS.contains (aElement.getName ().localName ().toLowerCase (Locale.ROOT)))
           m_aSB.append ('>');
         else
           m_aSB.append ("></").append (sQName).append ('>');
@@ -1200,7 +1431,7 @@ final class MarkupWriter
       else
         if (m_bXhtml && (_isHtmlElement (aElement) || (m_bHtml5 && !aElement.getName ().hasNamespace ())))
         {
-          if (VOID_ELEMENTS.contains (sLocalLC))
+          if (VOID_ELEMENTS.contains (aElement.getName ().localName ().toLowerCase (Locale.ROOT)))
             m_aSB.append (" />");
           else
             m_aSB.append ("></").append (sQName).append ('>');
@@ -1235,8 +1466,14 @@ final class MarkupWriter
     if (m_bIndent && !m_bSuppress && nDepth > 0 && bParentMayIndent && !_isInline (aElement) && !_isInline (aPrev))
       _newline (nDepth);
     final int nMark = m_aUndo.size ();
-    final String sQName = _writeStartTag (aElement, bTop);
-    final String sMeta = _headNeedsMeta (aElement) ? _getContentTypeMeta () : null;
+    final String sQName;
+    // Fast path: the plain path writes the start tag in place; the end tag
+    // of a prefixed element is then written from the element's name
+    if (m_bPlain && !bTop && _writePlainStartTag (aElement))
+      sQName = aElement.getName ().hasPrefix () ? null : aElement.getName ().localName ();
+    else
+      sQName = _writeStartTag (aElement, bTop);
+    final String sMeta = m_bPlain ? null : _headNeedsMeta (aElement) ? _getContentTypeMeta () : null;
     if (!bForceOpen && aElement.getChildCount () == 0)
     {
       _finishEmptyElement (aElement, sQName, sMeta);
@@ -1279,7 +1516,16 @@ final class MarkupWriter
     {
       if (aFrame.m_bIndentClose)
         _newline (aFrame.m_nDepth);
-      m_aSB.append ("</").append (aFrame.m_sQName).append ('>');
+      m_aSB.append ("</");
+      if (aFrame.m_sQName != null)
+        m_aSB.append (aFrame.m_sQName);
+      else
+      {
+        // A prefixed element of the plain path: the name as the element has it
+        final XdmQName aName = aFrame.m_aElement.getName ();
+        m_aSB.append (aName.prefix ()).append (':').append (aName.localName ());
+      }
+      m_aSB.append ('>');
     }
     _unwind (aFrame.m_nUndoMark);
     if (aFrame.m_bSetsSuppress)

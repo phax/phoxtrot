@@ -53,6 +53,23 @@ final class JsonWriter
   private record Task (XdmSequence value, int depth)
   {}
 
+  /**
+   * The maximum number of members of an object whose names are checked for duplicates by comparing
+   * each with those before it; larger objects use a hash set.
+   */
+  static final int MAX_LINEAR_DUPLICATE_CHECK = 8;
+
+  /*
+   * The ASCII characters a JSON string holds as they are: the printable ones except the quotation
+   * mark, the reverse solidus and the solidus.
+   */
+  private static final boolean [] AS_IS = new boolean [0x80];
+  static
+  {
+    for (char c = 0x20; c < 0x7F; c++)
+      AS_IS[c] = c != '"' && c != '\\' && c != '/';
+  }
+
   private final SerializationParams m_aParams;
   private final OutputCharset m_aCharset;
   private final StringBuilder m_aSB;
@@ -64,6 +81,110 @@ final class JsonWriter
     m_aParams = aParams;
     m_aCharset = aCharset;
     m_aSB = aSB;
+  }
+
+  /**
+   * Append one character of a JSON string that is not written as part of a run: the quotation mark,
+   * the reverse solidus, the solidus and the control characters with their escapes, the other
+   * control characters #x0 to #x1F and #x7F to #x9F as a <code>u</code> escape with four upper-case
+   * hexadecimal digits, a character the encoding cannot represent as the <code>u</code> escapes (lower
+   * case) of its UTF-16 code units, every other character as it is.
+   *
+   * @param aTarget
+   *        Target.
+   * @param cp
+   *        The code point.
+   * @param aCharset
+   *        Output repertoire; may be <code>null</code> for one that represents every character.
+   */
+  private static void _appendCharacter (@NonNull final StringBuilder aTarget,
+                                        final int cp,
+                                        @Nullable final OutputCharset aCharset)
+  {
+    switch (cp)
+    {
+      case '"':
+        aTarget.append ("\\\"");
+        break;
+      case '\\':
+        aTarget.append ("\\\\");
+        break;
+      case '/':
+        aTarget.append ("\\/");
+        break;
+      case '\b':
+        aTarget.append ("\\b");
+        break;
+      case '\f':
+        aTarget.append ("\\f");
+        break;
+      case '\n':
+        aTarget.append ("\\n");
+        break;
+      case '\r':
+        aTarget.append ("\\r");
+        break;
+      case '\t':
+        aTarget.append ("\\t");
+        break;
+      default:
+        if (cp < 0x20 || (cp >= 0x7F && cp <= 0x9F))
+        {
+          // F&O 3.1 §17.5.4 (xml-to-json): upper-case hexadecimal
+          StringHex.appendHexStringLeadingZero (aTarget.append ("\\u"), cp, 4, true);
+        }
+        else
+          if (aCharset != null && !aCharset.canEncode (cp))
+          {
+            for (final char c : Character.toChars (cp))
+              StringHex.appendHexStringLeadingZero (aTarget.append ("\\u"), c, 4, false);
+          }
+          else
+            aTarget.appendCodePoint (cp);
+    }
+  }
+
+  /**
+   * Append the characters of a JSON string, escaped (see
+   * {@link #_appendCharacter(StringBuilder, int, OutputCharset)}). Runs of characters that need no
+   * escape are appended in one piece.
+   *
+   * @param aTarget
+   *        Target.
+   * @param sRun
+   *        The characters, character map and normalisation already applied.
+   * @param aCharset
+   *        Output repertoire; may be <code>null</code> for one that represents every character.
+   */
+  private static void _appendEscaped (@NonNull final StringBuilder aTarget,
+                                      @NonNull final String sRun,
+                                      @Nullable final OutputCharset aCharset)
+  {
+    // From U+00A0 on nothing is escaped if the encoding can represent every character
+    final boolean bEncodesAll = aCharset == null || aCharset.canEncodeAll ();
+    final int nLen = sRun.length ();
+    // The start of the run of characters written as they are, not yet appended
+    int nRunStart = 0;
+    for (int i = 0; i < nLen;)
+    {
+      final char c = sRun.charAt (i);
+      // Fast path: a character without escaping extends the run, which is
+      // appended in one go (a surrogate as one of the pair or on its own,
+      // as the code point would be written)
+      if (c < 0x80 ? AS_IS[c] : (bEncodesAll && c >= 0xA0))
+      {
+        i++;
+        continue;
+      }
+      if (nRunStart < i)
+        aTarget.append (sRun, nRunStart, i);
+      final int cp = sRun.codePointAt (i);
+      i += Character.charCount (cp);
+      nRunStart = i;
+      _appendCharacter (aTarget, cp, aCharset);
+    }
+    if (nRunStart < nLen)
+      aTarget.append (sRun, nRunStart, nLen);
   }
 
   /**
@@ -85,61 +206,16 @@ final class JsonWriter
                             final boolean bApplyCharMap)
   {
     aSB.append ('"');
-    final OutputCharset.IEscaper aEscaper = (aTarget, sRun) -> {
-      for (int i = 0; i < sRun.length ();)
-      {
-        final int cp = sRun.codePointAt (i);
-        i += Character.charCount (cp);
-        switch (cp)
-        {
-          case '"':
-            aTarget.append ("\\\"");
-            break;
-          case '\\':
-            aTarget.append ("\\\\");
-            break;
-          case '/':
-            aTarget.append ("\\/");
-            break;
-          case '\b':
-            aTarget.append ("\\b");
-            break;
-          case '\f':
-            aTarget.append ("\\f");
-            break;
-          case '\n':
-            aTarget.append ("\\n");
-            break;
-          case '\r':
-            aTarget.append ("\\r");
-            break;
-          case '\t':
-            aTarget.append ("\\t");
-            break;
-          default:
-            if (cp < 0x20 || (cp >= 0x7F && cp <= 0x9F))
-            {
-              // F&O 3.1 §17.5.4 (xml-to-json): upper-case hexadecimal
-              StringHex.appendHexStringLeadingZero (aTarget.append ("\\u"), cp, 4, true);
-            }
-            else
-              if (aCharset != null && !aCharset.canEncode (cp))
-              {
-                for (final char c : Character.toChars (cp))
-                  StringHex.appendHexStringLeadingZero (aTarget.append ("\\u"), c, 4, false);
-              }
-              else
-                aTarget.appendCodePoint (cp);
-        }
-      }
-    };
     if (aCharset == null)
-      aEscaper.escape (aSB, s);
+      _appendEscaped (aSB, s, null);
     else
-      if (bApplyCharMap)
-        aCharset.mapAndEscape (aSB, s, aEscaper);
+      if (bApplyCharMap && aCharset.hasCharacterMap ())
+        aCharset.mapAndEscape (aSB, s, (aTarget, sRun) -> _appendEscaped (aTarget, sRun, aCharset));
       else
-        aEscaper.escape (aSB, aCharset.normalize (s));
+      {
+        // Without a character map, mapAndEscape would only normalise
+        _appendEscaped (aSB, aCharset.normalize (s), aCharset);
+      }
     aSB.append ('"');
   }
 
@@ -215,6 +291,35 @@ final class JsonWriter
   }
 
   /**
+   * Check the member names of an object for duplicates (Serialization 3.1 section 9, SERE0022, without
+   * allow-duplicate-names). The first name, in the order of the members, that equals a name before
+   * it is reported.
+   *
+   * @param aNames
+   *        The member names in the order they are written.
+   * @throws XPathException
+   *         SERE0022 for a duplicate name
+   */
+  private static void _checkDuplicateNames (@NonNull final String [] aNames)
+  {
+    final int nCount = aNames.length;
+    // Fast path: a small object compares each name with those before it
+    // instead of building a hash set
+    if (nCount <= MAX_LINEAR_DUPLICATE_CHECK)
+    {
+      for (int i = 1; i < nCount; ++i)
+        for (int j = 0; j < i; ++j)
+          if (aNames[i].equals (aNames[j]))
+            throw XPathException.of ("SERE0022", "The map has two keys with the string value '" + aNames[i] + "'");
+      return;
+    }
+    final ICommonsSet <String> aSeen = new CommonsHashSet <> (nCount);
+    for (final String sName : aNames)
+      if (!aSeen.add (sName))
+        throw XPathException.of ("SERE0022", "The map has two keys with the string value '" + sName + "'");
+  }
+
+  /**
    * Write a value.
    *
    * @param aValue
@@ -251,13 +356,15 @@ final class JsonWriter
           continue;
         }
         m_aSB.append ('{');
-        // Push in reverse order
-        final ICommonsSet <String> aNames = new CommonsHashSet <> ();
         final var aEntries = aMap.getAllEntries ();
-        for (final XdmMap.Entry aEntry : aEntries)
-          if (!aNames.add (aEntry.key ().getLexical ()) && !m_aParams.isAllowDuplicateNames ())
-            throw XPathException.of ("SERE0022",
-                                     "The map has two keys with the string value '" + aEntry.key ().getLexical () + "'");
+        // The member names, each computed once
+        final String [] aNames = new String [aEntries.size ()];
+        for (int i = 0; i < aNames.length; ++i)
+          aNames[i] = aEntries.get (i).key ().getLexical ();
+        // Fast path: with allow-duplicate-names nothing is checked
+        if (!m_aParams.isAllowDuplicateNames ())
+          _checkDuplicateNames (aNames);
+        // Push in reverse order
         aStack.push (_getNewline (nDepth) + "}");
         for (int i = aEntries.size () - 1; i >= 0; --i)
         {
@@ -267,7 +374,7 @@ final class JsonWriter
           if (i > 0)
             aKey.append (',');
           aKey.append (_getNewline (nDepth + 1));
-          appendString (aKey, aEntry.key ().getLexical (), m_aCharset, true);
+          appendString (aKey, aNames[i], m_aCharset, true);
           aKey.append (m_aParams.isIndent () ? ": " : ":");
           aStack.push (aKey.toString ());
         }
