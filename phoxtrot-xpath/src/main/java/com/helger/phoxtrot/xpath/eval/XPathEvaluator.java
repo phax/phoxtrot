@@ -67,6 +67,7 @@ import com.helger.phoxtrot.xpath.context.VariableSlot;
 import com.helger.phoxtrot.xpath.fn.FnAccessor;
 import com.helger.phoxtrot.xpath.fn.FnBoolean;
 import com.helger.phoxtrot.xpath.fn.FnContext;
+import com.helger.phoxtrot.xpath.fn.FnNumeric;
 import com.helger.phoxtrot.xpath.fn.FnSequence;
 import com.helger.phoxtrot.xpath.fn.FunctionCallSite;
 import com.helger.phoxtrot.xpath.fn.FunctionLibrary;
@@ -2720,6 +2721,47 @@ public final class XPathEvaluator
     }
 
     /**
+     * The call of the built-in <code>fn:sum</code>, <code>fn:avg</code>, <code>fn:min</code> or
+     * <code>fn:max</code> of arity 1 with its evaluated argument: an argument of untyped nodes and
+     * xs:untypedAtomic values is aggregated from the strings by
+     * {@link FnNumeric#getUntypedAggregate(IXPathFunction, XdmSequence, DynamicContext)} (within
+     * {@link DynamicContext#enterCall()} as the call), any other argument, or a string that is no
+     * double, takes the function conversion rules and the implementation, with the same errors.
+     */
+    @NonNull
+    private static XdmSequence _evalAggregate (@NonNull final FunctionDef aDef,
+                                               @NonNull final XdmSequence aValue,
+                                               @NonNull final DynamicContext aCtx)
+    {
+      if (!FnNumeric.isUntypedAggregateInput (aValue))
+        return XPathOperators.invokeBuiltIn (aDef,
+                                             aCtx,
+                                             List.of (XPathOperators.convertArgument (aValue,
+                                                                                      aDef.getParamTypes ().get (0),
+                                                                                      aCtx,
+                                                                                      aDef.getName (),
+                                                                                      0)));
+      aCtx.enterCall ();
+      try
+      {
+        // Optimisation: the doubles of untyped values are read from their strings, without an
+        // xs:untypedAtomic and an xs:double per item (sum(key('k', $c)/price))
+        final XdmSequence aFast = FnNumeric.getUntypedAggregate (aDef.getImpl (), aValue, aCtx);
+        if (aFast != null)
+          return aFast;
+        // A string that is no double: the implementation raises the error; converting such an
+        // argument cannot fail, so the call is entered before the conversion here
+        return aDef.getImpl ()
+                   .call (aCtx,
+                          List.of (XPathOperators.convertArgument (aValue, aDef.getParamTypes ().get (0), aCtx, aDef.getName (), 0)));
+      }
+      finally
+      {
+        aCtx.leaveCall ();
+      }
+    }
+
+    /**
      * The call without the memo. The function is resolved by name and arity in the function
      * library of the static context, through the resolution cache of the call site (see
      * {@link FunctionCallSite}). With an argument placeholder the result is a partially applied
@@ -2751,6 +2793,8 @@ public final class XPathEvaluator
 
       final List <SeqType> aParamTypes = aDef.getParamTypes ();
       final FunctionCallSite.ConvertedLiterals aLiterals = _getConvertedLiterals (m_aCall, aDef, aCtx);
+      if (aArgExprs.length == 1 && FnNumeric.isUntypedAggregate (aDef.getImpl ()) && (aLiterals == null || aLiterals.get (0) == null))
+        return _evalAggregate (aDef, aArgExprs[0].evaluate (aCtx), aCtx);
       final XdmSequence [] aArgs = new XdmSequence [aArgExprs.length];
       for (int i = 0; i < aArgs.length; ++i)
       {
