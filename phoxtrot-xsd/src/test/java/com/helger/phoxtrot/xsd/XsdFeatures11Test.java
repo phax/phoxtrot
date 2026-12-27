@@ -43,7 +43,6 @@ public final class XsdFeatures11Test
 {
   private static final int VER_10 = XsdTestSupport.VER_10;
   private static final int VER_11 = XsdTestSupport.VER_11;
-  private static final int SKIP_BUG = XsdTestSupport.SKIP_BUG;
 
   private static final Case [] CASES = { new Case ("assert-typed-attributes",
             VER_11,
@@ -223,12 +222,12 @@ public final class XsdFeatures11Test
             new DocCheck ("<r>ab</r>", true),
             new DocCheck ("<r>abc</r>", false)),
         new Case ("cta-type-and-inline",
-            VER_11 + SKIP_BUG,
+            VER_11,
             "<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\">\n" +
                 "\t\t  <xs:element name=\"r\" type=\"xs:string\"><xs:alternative test=\"true()\" type=\"xs:string\"><xs:simpleType><xs:restriction base=\"xs:string\"/></xs:simpleType></xs:alternative></xs:element></xs:schema>",
             false),
         new Case ("cta-no-type",
-            VER_11 + SKIP_BUG,
+            VER_11,
             "<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\">\n" +
                 "\t\t  <xs:element name=\"r\" type=\"xs:string\"><xs:alternative test=\"true()\"/></xs:element></xs:schema>",
             false),

@@ -325,6 +325,17 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   assertions is open (`enterAssertedElement`/`leaveComplexElement` around `_validateComplexContent` and, for a nilled element, around
   its attribute assessment and assertions in `_assessNilledComplex`): a new reader may
   only read them for the subtree of an open asserted element.
+- XSD schema compilation: a chameleon document (included without a target namespace) is rewritten per adopting
+  namespace before compiling (`XsdDocumentCollector.adoptNamespace`: `targetNamespace`, a fresh prefix for the QName
+  attributes of `CHAMELEON_QNAME_ATTRS`, one copy per namespace), so the compiler has no chameleon special cases.
+  xs:redefine is applied right after the original component is built (`XsdCompiler._applyRedefinitionsOf`; the build
+  orders include what the redefinitions depend on), so later components and value checks see the redefined one.
+  Facet values (enumeration, bounds) are values of the base type with all its facets
+  (`XsdSimpleTypeParser._checkFacetLiterals`, through `restrictSimple`, which simple content restrictions use too);
+  value constraints of elements whose type is no simple type, and the inline simple types of simple content
+  restrictions, are checked once every type is complete (`XsdCompiler._checkElementValues`). The XSD 1.1 restriction
+  by what the content models match (3.4.6.4) is not ported yet: it needs the content model automaton of go-xslt
+  (`modelauto.go`, `modelsubset.go`); the cases are skipped as open bugs.
 - XSD simple types carry a `ValidationCache` (primitive, effective whiteSpace, `acceptsEveryString`, `idLike`,
   `primitiveLexical`, the bounding facets cast once as `XsdFacetValidator.BoundValues`), filled by
   `XsdCompiler._createValidationCaches` at the end of `compile` and never written afterwards; a type without one

@@ -82,7 +82,7 @@ public final class XsdSchemaPropertyTest
                                               "<xs:element name=\"order\"><xs:complexType>" +
                                               "<xs:openContent mode=\"interleave\"><xs:any namespace=\"##other\" processContents=\"skip\"/></xs:openContent>" +
                                               "<xs:sequence><xs:element name=\"line\" type=\"xs:int\" maxOccurs=\"3\"/>" +
-                                              "<xs:element name=\"id\" minOccurs=\"0\" type=\"xs:string\">" +
+                                              "<xs:element name=\"id\" minOccurs=\"0\" type=\"xs:anySimpleType\">" +
                                               "<xs:alternative test=\"@kind = 'n'\" type=\"xs:int\"/></xs:element>" +
                                               "</xs:sequence><xs:attribute name=\"max\" type=\"xs:int\"/>" +
                                               "<xs:assert test=\"every $l in line satisfies $l le (@max, 100)[1]\"/>" +

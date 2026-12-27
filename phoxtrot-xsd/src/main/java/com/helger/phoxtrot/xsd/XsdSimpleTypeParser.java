@@ -226,21 +226,156 @@ final class XsdSimpleTypeParser
   }
 
   /**
-   * Whether the enumeration value is valid against the base type
-   * (go-xslt <code>st.base.validate(e) != nil</code>).
+   * go-xslt <code>holdsList</code>: whether a type is a list or a union with a
+   * list among its members, at any depth (Datatypes 2.5.1.2: no item type for
+   * a list). Iterative; a member seen before is not looked at again.
+   *
+   * @param aType
+   *        The type to check.
+   * @return <code>true</code> if a list is reached.
    */
-  private static boolean _isValidAgainst (@NonNull final XsdSimpleType aType,
-                                          @NonNull final String sValue,
-                                          @NonNull final EXsdVersion eVersion)
+  private static boolean _holdsList (@NonNull final XsdSimpleType aType)
   {
-    try
+    final Set <XsdSimpleType> aSeen = Collections.newSetFromMap (new IdentityHashMap <> ());
+    final ICommonsList <XsdSimpleType> aTodo = new CommonsArrayList <> (aType);
+    while (aTodo.isNotEmpty ())
     {
-      XsdSimpleTypeValidator.validate (aType, sValue, eVersion);
-      return true;
+      final XsdSimpleType aCur = aTodo.removeLast ();
+      if (!aSeen.add (aCur))
+        continue;
+      if (aCur.m_eVariety == EXsdVariety.LIST)
+        return true;
+      if (aCur.m_eVariety == EXsdVariety.UNION && aCur.m_aMembers != null)
+        aTodo.addAll (aCur.m_aMembers);
     }
-    catch (final XsdInvalidException ex)
+    return false;
+  }
+
+  /**
+   * go-xslt <code>checkLengthFacets</code>: "length and minLength or
+   * maxLength" (Datatypes 4.3.1.4, the same in 1.0 and 1.1) - beside a length,
+   * a minLength may not be greater nor a maxLength less, whichever of them is
+   * inherited; a length may not differ from the length of a base (length
+   * valid restriction); and minLength may not exceed maxLength (4.3.2.4). The
+   * other half of the rule, that a minLength or maxLength beside a length has
+   * to come from a type without the length, is enforced within one
+   * restriction only: the conformance suite holds a maxLength added to an
+   * inherited length of the same value valid (errF001, W3C bug 4681).
+   *
+   * @param aType
+   *        The restriction just parsed.
+   * @throws XsdInvalidException
+   *         on a violation
+   */
+  private static void _checkLengthFacets (@NonNull final XsdSimpleType aType)
+  {
+    final XsdFacetSet f = aType.m_aFacets;
+    if (!f.m_bHasLength && !f.m_bHasMinLength && !f.m_bHasMaxLength)
+      return;
+    // The nearest length, minLength and maxLength, own or inherited
+    int nLength = -1;
+    int nMin = -1;
+    int nMax = -1;
+    XsdSimpleType b = aType;
+    for (int n = 0; b != null && n < MAX_CHAIN; n++)
     {
-      return false;
+      final XsdFacetSet bf = b.m_aFacets;
+      if (bf.m_bHasLength && nLength < 0)
+        nLength = bf.m_nLength;
+      if (bf.m_bHasMinLength && nMin < 0)
+        nMin = bf.m_nMinLength;
+      if (bf.m_bHasMaxLength && nMax < 0)
+        nMax = bf.m_nMaxLength;
+      if (b.m_bBaseBuiltin)
+        break;
+      b = b.m_aBase;
+    }
+    if (f.m_bHasLength)
+    {
+      b = aType.m_aBase;
+      for (int n = 0; b != null && n < MAX_CHAIN; n++)
+      {
+        if (b.m_aFacets.m_bHasLength && b.m_aFacets.m_nLength != nLength)
+          throw XsdCompiler.invalid ("length-valid-restriction",
+                                     "length " + nLength + " is not the length " + b.m_aFacets.m_nLength + " of the base type");
+        b = b.m_aBase;
+      }
+    }
+    if (nMin >= 0 && nMax >= 0 && nMin > nMax)
+      throw XsdCompiler.invalid ("minLength-less-than-equal-to-maxLength",
+                                 "minLength " + nMin + " is greater than maxLength " + nMax);
+    if (nLength < 0)
+      return;
+    if (nMin > nLength)
+      throw XsdCompiler.invalid ("length-minLength-maxLength", "minLength " + nMin + " is greater than length " + nLength);
+    if (nMax >= 0 && nMax < nLength)
+      throw XsdCompiler.invalid ("length-minLength-maxLength", "maxLength " + nMax + " is less than length " + nLength);
+  }
+
+  /**
+   * go-xslt <code>checkFacetLiterals</code>: the values written in the
+   * enumeration and bounding facets of a restriction are read as values of
+   * the base type (Datatypes 4.3.5.2, 4.3.7.2), so each has to be a valid
+   * value of the base with all its facets. A bound outside a bound of the
+   * base is left to the bound comparison of {@link #_checkFacetConsistency}.
+   *
+   * @param aType
+   *        The restriction just parsed, linked to its base.
+   * @param aRestriction
+   *        The xs:restriction element, whose facet elements give the namespace
+   *        context of QName values.
+   * @param eVersion
+   *        The XSD version.
+   * @throws XsdInvalidException
+   *         for a value that is not one of the base type
+   */
+  private static void _checkFacetLiterals (@NonNull final XsdSimpleType aType,
+                                           @NonNull final IXdmNode aRestriction,
+                                           @NonNull final EXsdVersion eVersion)
+  {
+    if (aType.m_aBase == null)
+      return;
+    for (final IXdmNode aFacet : XsdNodes.children (aRestriction))
+    {
+      if (!XsdNodes.isXSElement (aFacet))
+        continue;
+      final String sFacet = XsdNodes.localName (aFacet);
+      final boolean bEnum;
+      switch (sFacet)
+      {
+        case "enumeration":
+          bEnum = true;
+          break;
+        case "minInclusive":
+        case "maxInclusive":
+        case "minExclusive":
+        case "maxExclusive":
+          bEnum = false;
+          break;
+        default:
+          continue;
+      }
+      final String sAttr = XsdNodes.attr (aFacet, "value");
+      final String sValue = sAttr == null ? "" : sAttr;
+      try
+      {
+        XsdSimpleTypeValidator.validateIn (aType.m_aBase, sValue, aFacet, eVersion);
+      }
+      catch (final XsdInvalidException ex)
+      {
+        final String sCode = ex.getError ().code ();
+        final boolean bBoundError = "cvc-minInclusive-valid".equals (sCode) ||
+                                    "cvc-maxInclusive-valid".equals (sCode) ||
+                                    "cvc-minExclusive-valid".equals (sCode) ||
+                                    "cvc-maxExclusive-valid".equals (sCode);
+        if (bEnum || !bBoundError)
+          throw XsdCompiler.invalid (sFacet + "-valid-restriction",
+                                     sFacet +
+                                                                   " value " +
+                                                                   XsdLexHelper.quote (sValue) +
+                                                                   " is not a value of the base type: " +
+                                                                   ex.getError ().message ());
+      }
     }
   }
 
@@ -291,13 +426,7 @@ final class XsdSimpleTypeParser
     // Enumeration literals of a list or union restriction must be valid against
     // the base (Datatypes 1.1 and 1.0 4.3.5.5: each value is in the value
     // space of the base); the atomic case is checked in validateFacetValues
-    if ((aType.m_eVariety == EXsdVariety.LIST || aType.m_eVariety == EXsdVariety.UNION) &&
-        f.m_bHasEnum &&
-        aType.m_aBase != null)
-      for (final String sEnum : f.m_aEnumeration)
-        if (!_isValidAgainst (aType.m_aBase, sEnum, eVersion))
-          throw XsdCompiler.invalid ("enumeration-valid-restriction",
-                                     "enumeration value " + XsdLexHelper.quote (sEnum) + " is not valid against the base type");
+    _checkLengthFacets (aType);
     if (f.m_bHasTotalDigits && nBaseTotal >= 0 && f.m_nTotalDigits > nBaseTotal)
       throw XsdCompiler.invalid ("", "totalDigits exceeds the base totalDigits");
     if (f.m_bHasFractionDigits && nBaseFrac >= 0 && f.m_nFractionDigits > nBaseFrac)
@@ -427,7 +556,10 @@ final class XsdSimpleTypeParser
       if (aCmp != null)
       {
         final int c = aCmp.intValue ();
-        if (c > 0 || (c == 0 && (bDLoExcl || bBHiExcl)))
+        // An exclusive bound equal to an inclusive base bound is an error since
+        // 1.1 only: Datatypes 1.0 4.3.9.4 has "greater", 1.1 "greater than or
+        // equal to"
+        if (c > 0 || (c == 0 && ((bDLoExcl && eVersion != EXsdVersion.V10) || bBHiExcl)))
           throw XsdCompiler.invalid ("",
                                      "lower bound " +
                                          XsdLexHelper.quote (sDLo) +
@@ -454,7 +586,7 @@ final class XsdSimpleTypeParser
       if (bDHasLo && aBounds[1] != null)
       {
         final Integer aCmp = XsdValueCompare.compareLexical (sDLo, aBounds[1], EAtomicType.INTEGER);
-        if (aCmp != null && (aCmp.intValue () > 0 || (aCmp.intValue () == 0 && bDLoExcl)))
+        if (aCmp != null && (aCmp.intValue () > 0 || (aCmp.intValue () == 0 && bDLoExcl && eVersion != EXsdVersion.V10)))
           throw XsdCompiler.invalid ("",
                                      "lower bound " +
                                          XsdLexHelper.quote (sDLo) +
@@ -545,13 +677,17 @@ final class XsdSimpleTypeParser
     {
       if (s.m_aFacets.m_bHasEnum)
       {
-        // Each enumeration value must name a declared notation (by local name)
-        for (final String sValue : s.m_aFacets.m_aEnumeration)
+        // Each enumeration value must name a declared notation, by expanded
+        // name
+        final ICommonsList <String> aEnums = s.m_aFacets.m_aEnumeration;
+        for (int i = 0; i < aEnums.size (); i++)
         {
-          final String sLocal = sValue.substring (sValue.lastIndexOf (':') + 1).strip ();
-          if (!m_aC.m_aNotationLocals.contains (sLocal))
+          final String sQName = i < s.m_aFacets.m_aEnumQName.size () ? s.m_aFacets.m_aEnumQName.get (i) : "";
+          if (!m_aC.m_aNotations.contains (sQName))
             throw XsdCompiler.invalid ("enumeration-valid-notation",
-                                       "enumeration value " + XsdLexHelper.quote (sValue) + " does not name a declared notation");
+                                       "enumeration value " +
+                                                                     XsdLexHelper.quote (aEnums.get (i)) +
+                                                                     " does not name a declared notation");
         }
         return;
       }
@@ -677,6 +813,30 @@ final class XsdSimpleTypeParser
       parseSimpleTypeInto (aBase, aInline);
       linkBase (aType, aBase);
     }
+    restrictSimple (aType, aRestriction);
+  }
+
+  /**
+   * go-xslt <code>restrictSimple</code>: make a type that is already linked to
+   * its base the restriction of it by the facets of an xs:restriction - of a
+   * simple type or of simple content. A restriction of a non-built-in list or
+   * union takes over the variety and the item type or member list of its
+   * base (a union is then closed, see {@link #_closeUnion}); otherwise the
+   * type is atomic. Then the facets are parsed, the enumeration values are
+   * normalised with the white space of the base, the facets are checked for
+   * consistency with the base chain and their values against the base, the
+   * xs:NOTATION rule is applied, and the facet values are validated.
+   *
+   * @param aType
+   *        The type to fill, linked to its base.
+   * @param aRestriction
+   *        The xs:restriction element with the facets.
+   * @throws XsdInvalidException
+   *         for invalid facets
+   */
+  void restrictSimple (@NonNull final XsdSimpleType aType, @NonNull final IXdmNode aRestriction)
+  {
+    aType.m_eVariety = EXsdVariety.ATOMIC;
     if (!aType.m_bBaseBuiltin && aType.m_aBase != null)
       switch (aType.m_aBase.m_eVariety)
       {
@@ -695,7 +855,19 @@ final class XsdSimpleTypeParser
           break;
       }
     parseFacets (aType, aRestriction);
+    if (aType.m_eVariety != EXsdVariety.UNION && aType.m_aFacets.m_bHasEnum)
+    {
+      // The values are those of the base type, white space normalised as it
+      // says (Datatypes 4.3.5.2): "a  b" of an xs:token is "a b"
+      String sWS = XsdWhiteSpace.primitiveWhiteSpace (aType.resolvePrim (), aType.m_eVariety);
+      if (aType.m_aBase != null)
+        sWS = aType.m_aBase.effectiveWhiteSpace ();
+      final ICommonsList <String> aEnums = aType.m_aFacets.m_aEnumeration;
+      for (int i = 0; i < aEnums.size (); i++)
+        aEnums.set (i, XsdWhiteSpace.apply (sWS, aEnums.get (i)));
+    }
     _checkFacetConsistency (aType, m_aC.m_eVersion);
+    _checkFacetLiterals (aType, aRestriction, m_aC.m_eVersion);
     checkNotationUsable (aType);
     XsdFacetValidator.validateFacetValues (aType, m_aC.m_eVersion);
   }
@@ -730,7 +902,7 @@ final class XsdSimpleTypeParser
           throw _circular ();
         checkNotationUsable (aItem);
         checkSimpleFinal (aItem, XsdDerivation.LIST);
-        if (aItem.m_eVariety == EXsdVariety.LIST)
+        if (_holdsList (aItem))
           throw XsdCompiler.invalid ("cos-list-of-atomic", "a list's item type must be atomic or a union (not a list)");
         // Nor is an ur-type a legal item type (1.1)
         if (m_aC.isXsd11 () && aItem.isURType ())
@@ -744,7 +916,7 @@ final class XsdSimpleTypeParser
       throw XsdCompiler.invalid ("", "list without an item type");
     final XsdSimpleType aItem = new XsdSimpleType ();
     parseSimpleTypeInto (aItem, aInline);
-    if (aItem.m_eVariety == EXsdVariety.LIST)
+    if (_holdsList (aItem))
       throw XsdCompiler.invalid ("cos-list-of-atomic", "a list's item type must be atomic or a union (not a list)");
     if (m_aC.isXsd11 () && aItem.isURType ())
       throw XsdCompiler.invalid ("cos-list-of-atomic", "an ur-type is not a valid list item type");
@@ -995,9 +1167,13 @@ final class XsdSimpleTypeParser
           break;
         }
         case "whiteSpace":
-          aFacets.m_sWhiteSpace = sVal;
+          // xs:NMTOKEN: the white space around the value does not count
+          aFacets.m_sWhiteSpace = XsdWhiteSpace.collapse (sVal);
           break;
         case "explicitTimezone":
+          // The XSD 1.1 facet; 1.0 has no such facet
+          if (!m_aC.isXsd11 ())
+            throw XsdCompiler.invalid ("", "unknown facet xs:explicitTimezone");
           aFacets.m_sExplicitTZ = XsdWhiteSpace.collapse (sVal);
           break;
         case "assertion":

@@ -91,14 +91,25 @@ final class XsdCompiler
   private record StDep (@NonNull XsdName name, boolean hard)
   {}
 
+  /**
+   * The xs:simpleType written in a restriction of the simple content of a
+   * base type.
+   */
+  @Immutable
+  record InlinedSimple (@NonNull XsdSimpleType st, @Nullable IXsdType base)
+  {}
+
+  /** An element declaration with a default or fixed value. */
+  @Immutable
+  private record ValuedElement (@NonNull XsdElementDecl decl, @NonNull IXdmNode node)
+  {}
+
   final EXsdVersion m_eVersion;
   final boolean m_bKeepDocs;
   final XsdFileAccess m_aFileAccess;
   XsdSchema m_aSchema;
 
   String m_sTNS = "";
-  /** The adopted namespace when the current document is a chameleon include, empty otherwise. */
-  String m_sChameleonNS = "";
   boolean m_bElementQualified;
   boolean m_bAttributeQualified;
   String m_sFinalDefault = "";
@@ -117,8 +128,8 @@ final class XsdCompiler
   final ICommonsMap <XsdName, IXsdType> m_aRedefineType = new CommonsHashMap <> ();
   final ICommonsMap <XsdName, XsdModelGroup> m_aRedefineGroup = new CommonsHashMap <> ();
   final ICommonsMap <XsdName, XsdAttributeGroup> m_aRedefineAttrGroup = new CommonsHashMap <> ();
-  /** The local names of every declared xs:notation. */
-  final ICommonsSet <String> m_aNotationLocals = new CommonsHashSet <> ();
+  /** The names of every declared xs:notation, in Clark form. */
+  final ICommonsSet <String> m_aNotations = new CommonsHashSet <> ();
   /** Each schema document's targetNamespace by resolved path. */
   final ICommonsMap <String, String> m_aTnsByPath = new CommonsHashMap <> ();
   /** Per redefined document path, the "kind name" identities redefined into it. */
@@ -129,6 +140,12 @@ final class XsdCompiler
   final ICommonsMap <String, ICommonsList <String>> m_aRedefineEdges = new CommonsHashMap <> ();
   /** Every complex type as it is parsed, named and anonymous. */
   final ICommonsList <XsdComplexType> m_aAllCTs = new CommonsArrayList <> ();
+  /** The inline simple types of simple content restrictions, see {@link #_checkInlinedSimpleTypes()}. */
+  final ICommonsList <InlinedSimple> m_aInlinedSimpleTypes = new CommonsArrayList <> ();
+  /** The element declarations whose value constraint is checked at the end, see {@link #_checkElementValues()}. */
+  private final ICommonsList <ValuedElement> m_aValuedElements = new CommonsArrayList <> ();
+  /** The element declarations, global and local, with type alternatives. */
+  final ICommonsList <XsdElementDecl> m_aAlternated = new CommonsArrayList <> ();
 
   final XsdDocumentCollector m_aCollector;
   final XsdSimpleTypeParser m_aSimpleTypes;
@@ -213,14 +230,16 @@ final class XsdCompiler
       m_aSchema.m_aElements.put (aName, aDecl);
     }
     fillElementCommon (aDecl, aNode);
-    checkValueConstraint (aDecl.m_aType, aNode);
+    checkElementValue (aDecl, aNode);
     final String sSG = XsdNodes.attr (aNode, "substitutionGroup");
     if (sSG != null)
     {
       aDecl.m_aSubstGroups = new CommonsArrayList <> ();
       if (isXsd10 ())
       {
-        // 1.0: the attribute is a single QName
+        // 1.0: the attribute is a single QName, no list
+        if (!XsdLexHelper.validQNameLexical (sSG.strip ()))
+          throw invalid ("", "invalid QName in substitutionGroup " + XsdLexHelper.quote (sSG));
         aDecl.m_aSubstGroups.add (XsdNodes.resolveQName (aNode, sSG));
       }
       else
@@ -228,11 +247,18 @@ final class XsdCompiler
         // 1.1: xs:QNameList - the element joins every named group
         for (final String sToken : XsdLexHelper.xmlFields (sSG))
           aDecl.m_aSubstGroups.add (XsdNodes.resolveQName (aNode, sToken));
+        // A missing head is no error of a 1.0 schema (1.0 section 5.3, the
+        // missing components of the W3C suite's missing001), but it is in 1.1
+        for (final XsdName aHead : aDecl.m_aSubstGroups)
+          if (!m_aSchema.m_aElements.containsKey (aHead) || !reachableNS (aHead.space ()))
+            throw invalid ("src-resolve", "the substitution group head " + aHead + " of element " + aName + " is not declared");
       }
     }
     aDecl.m_bAbstract = XsdNodes.attrIs (aNode, "abstract", "true");
     aDecl.m_aConstraints = m_aIdentity.parseIdentityConstraints (aNode);
     aDecl.m_aAlternatives = m_aComponents.parseAlternatives (aNode);
+    if (aDecl.m_aAlternatives.isNotEmpty ())
+      m_aAlternated.add (aDecl);
   }
 
   /**
@@ -447,10 +473,7 @@ final class XsdCompiler
     if (sBase == null)
       return false;
     final XsdName aBaseName = XsdNodes.resolveQName (aDeriv, sBase);
-    if (aBaseName.equals (aName))
-      return true;
-    final XsdName aAlt = chamAlt (aBaseName);
-    return aAlt != null && aAlt.equals (aName);
+    return aBaseName.equals (aName);
   }
 
   /**
@@ -478,7 +501,10 @@ final class XsdCompiler
           final IXsdType aOrig = m_aSchema.m_aTypes.get (k);
           if (aOrig instanceof final XsdComplexType aCT)
           {
-            m_aRedefineType.put (k, aCT.getShallowCopy ());
+            final XsdComplexType aCopy = aCT.getShallowCopy ();
+            m_aRedefineType.put (k, aCopy);
+            // The type that is redefined has to be correct as well
+            m_aAllCTs.add (aCopy);
             bFound = true;
           }
           else
@@ -568,6 +594,34 @@ final class XsdCompiler
           break;
       }
     }
+  }
+
+  /**
+   * go-xslt <code>redefined</code>: apply the redefinitions of one component
+   * right after it was built, and take them out of the pending list, so that
+   * what is built after it and refers to it, and the values checked against
+   * it, see the redefined one (XSD 1.1 Part 1, 4.2.4).
+   *
+   * @param aRedefs
+   *        The pending redefinitions. Modified.
+   * @param sKind
+   *        The local name of the component kind (simpleType, complexType,
+   *        attributeGroup).
+   * @param aName
+   *        The name of the component just built.
+   */
+  private void _applyRedefinitionsOf (@NonNull final ICommonsList <Work> aRedefs,
+                                      @NonNull final String sKind,
+                                      @NonNull final XsdName aName)
+  {
+    final ICommonsList <Work> aOf = new CommonsArrayList <> ();
+    for (final Work w : aRedefs)
+      if (XsdNodes.isXS (w.node (), sKind) && new XsdName (w.sd ().m_sTNS, XsdNodes.declName (w.node ())).equals (aName))
+        aOf.add (w);
+    if (aOf.isEmpty ())
+      return;
+    aRedefs.removeAll (aOf);
+    _applyRedefinitions (aOf);
   }
 
   /** go-xslt <code>checkSubstGroupCycles</code>. */
@@ -675,6 +729,71 @@ final class XsdCompiler
    * go-xslt <code>checkIDAttributeUses</code>: ct-props-correct.5 (XSD 1.0
    * only) - no two attribute uses whose types are or derive from xs:ID.
    */
+  /**
+   * go-xslt <code>checkInlinedSimpleTypes</code>: the inline simple type of a
+   * simple content restriction must be derived from the content type it
+   * restricts (derivation-ok-restriction 5.1.1, 1.1 5.2.2.1), checked once
+   * every type is complete. Mixed content has no type to derive from.
+   */
+  private void _checkInlinedSimpleTypes ()
+  {
+    for (final InlinedSimple aIn : m_aInlinedSimpleTypes)
+    {
+      if (!(aIn.base () instanceof final XsdComplexType aCT) || aCT.m_eKind != EXsdContentKind.SIMPLE)
+        continue;
+      final XsdSimpleType aBST = XsdComponentParser.simpleContentType (aIn.base ());
+      if (aBST != null && !XsdSimpleType.isURType (aBST) && !XsdComponentChecks.typeRestrictsFrom (aIn.st (), aBST))
+        throw invalid ("derivation-ok-restriction.5.1.1", "the inline simple type is not derived from the base's content type");
+    }
+  }
+
+  /**
+   * go-xslt <code>checkElementValues</code>: the inline simple types of simple
+   * content restrictions, then the value constraints of the element
+   * declarations whose type is no simple type, once every type is complete.
+   * The content a value stands for has no elements, so a mixed content model
+   * must admit that (cos-valid-default 2.2.2).
+   */
+  private void _checkElementValues ()
+  {
+    _checkInlinedSimpleTypes ();
+    for (final ValuedElement aVE : m_aValuedElements)
+    {
+      checkValueConstraint (aVE.decl ().m_aType, aVE.node ());
+      if (aVE.decl ().m_aType instanceof final XsdComplexType aCT &&
+          aCT.m_eKind == EXsdContentKind.MIXED &&
+          !XsdComponentChecks.particleEmptiable (m_aSchema.effectiveParticle (aCT), 0))
+        throw invalid ("cos-valid-default.2.2.2",
+                       "element " + aVE.decl ().m_aName.local () + " has a value constraint, but its type requires child elements");
+    }
+  }
+
+  /**
+   * go-xslt <code>blockedMethod</code>: a derivation method on the way from a
+   * type to a base that the declaration or the complex base blocks.
+   *
+   * @param aType
+   *        The derived type.
+   * @param aBase
+   *        The declared type.
+   * @param aBlocked
+   *        The {disallowed substitutions} of the declaration.
+   * @return The blocked method, or <code>null</code> for none.
+   */
+  @Nullable
+  private static String _blockedMethod (@Nullable final IXsdType aType,
+                                        @Nullable final IXsdType aBase,
+                                        @NonNull final ICommonsSet <String> aBlocked)
+  {
+    final XsdComplexType aBC = aBase instanceof final XsdComplexType x ? x : null;
+    if (aType == aBase || (aBlocked.isEmpty () && (aBC == null || aBC.m_aBlock.isEmpty ())))
+      return null;
+    for (final String sMethod : XsdDerivation.derivationMethodsTo (aType, aBase))
+      if (aBlocked.contains (sMethod) || (aBC != null && aBC.m_aBlock.contains (sMethod)))
+        return sMethod;
+    return null;
+  }
+
   private void _checkIDAttributeUses ()
   {
     if (!isXsd10 ())
@@ -704,24 +823,45 @@ final class XsdCompiler
   private static ICommonsList <StDep> _simpleTypeDeps (@NonNull final IXdmNode aNode)
   {
     final ICommonsList <StDep> ret = new CommonsArrayList <> ();
-    for (final IXdmNode aChild : XsdNodes.children (aNode))
+    // Iterative over the anonymous simple types inside: they are built with
+    // the type, so what they are derived from has to be there first as well
+    final ICommonsList <IXdmNode> aTypes = new CommonsArrayList <> ();
+    final ICommonsList <Boolean> aTypesHard = new CommonsArrayList <> ();
+    aTypes.add (aNode);
+    aTypesHard.add (Boolean.FALSE);
+    while (aTypes.isNotEmpty ())
     {
-      String sRef = null;
-      boolean bHard = true;
-      if (XsdNodes.isXS (aChild, "restriction"))
-        sRef = XsdNodes.attr (aChild, "base");
-      else
-        if (XsdNodes.isXS (aChild, "list"))
-          sRef = XsdNodes.attr (aChild, "itemType");
+      final IXdmNode aType = aTypes.removeLast ();
+      final boolean bOuterHard = aTypesHard.removeLast ().booleanValue ();
+      for (final IXdmNode aChild : XsdNodes.children (aType))
+      {
+        String sRef = null;
+        boolean bHard = true;
+        if (XsdNodes.isXS (aChild, "restriction"))
+          sRef = XsdNodes.attr (aChild, "base");
         else
-          if (XsdNodes.isXS (aChild, "union"))
+          if (XsdNodes.isXS (aChild, "list"))
+            sRef = XsdNodes.attr (aChild, "itemType");
+          else
+            if (XsdNodes.isXS (aChild, "union"))
+            {
+              sRef = XsdNodes.attr (aChild, "memberTypes");
+              bHard = false;
+            }
+            else
+              continue;
+        // An edge inside an anonymous type of a hard edge is hard as well
+        final boolean bEdgeHard = bHard || bOuterHard;
+        if (sRef != null)
+          for (final String sQ : XsdLexHelper.xmlFields (sRef))
+            ret.add (new StDep (XsdNodes.resolveQName (aChild, sQ), bEdgeHard));
+        for (final IXdmNode aInline : XsdNodes.children (aChild))
+          if (XsdNodes.isXS (aInline, "simpleType"))
           {
-            sRef = XsdNodes.attr (aChild, "memberTypes");
-            bHard = false;
+            aTypes.add (aInline);
+            aTypesHard.add (Boolean.valueOf (bEdgeHard));
           }
-      if (sRef != null)
-        for (final String sQ : XsdLexHelper.xmlFields (sRef))
-          ret.add (new StDep (XsdNodes.resolveQName (aChild, sQ), bHard));
+      }
     }
     return ret;
   }
@@ -744,6 +884,8 @@ final class XsdCompiler
    *        The type to visit.
    * @param aByName
    *        The pending top-level simple type definitions by name.
+   * @param aRedefs
+   *        The pending type redefinitions.
    * @param aVisited
    *        Visit state per name: 1 while on the current path, 2 when done.
    *        Modified.
@@ -760,6 +902,7 @@ final class XsdCompiler
    */
   private void _visitSimpleType (@NonNull final XsdName aName,
                                  @NonNull final ICommonsMap <XsdName, Work> aByName,
+                                 @NonNull final ICommonsList <Work> aRedefs,
                                  @NonNull final ICommonsMap <XsdName, Integer> aVisited,
                                  @NonNull final ICommonsList <XsdName> aStack,
                                  @NonNull final ICommonsList <Boolean> aEdgeHard,
@@ -798,10 +941,18 @@ final class XsdCompiler
       final Work w = aByName.get (aName);
       if (w != null)
       {
-        for (final StDep aDep : _simpleTypeDeps (w.node ()))
+        final ICommonsList <StDep> aDeps = _simpleTypeDeps (w.node ());
+        // The redefinitions of the type are built right after it, so what
+        // they depend on (other than the type they redefine) comes first
+        for (final Work r : aRedefs)
+          if (XsdNodes.isXS (r.node (), "simpleType") && new XsdName (r.sd ().m_sTNS, XsdNodes.declName (r.node ())).equals (aName))
+            for (final StDep aDep : _simpleTypeDeps (r.node ()))
+              if (!aDep.name ().equals (aName))
+                aDeps.add (aDep);
+        for (final StDep aDep : aDeps)
         {
           aEdgeHard.add (Boolean.valueOf (aDep.hard ()));
-          _visitSimpleType (aDep.name (), aByName, aVisited, aStack, aEdgeHard, aOrder, aHardCycle);
+          _visitSimpleType (aDep.name (), aByName, aRedefs, aVisited, aStack, aEdgeHard, aOrder, aHardCycle);
           aEdgeHard.removeLast ();
         }
         aOrder.add (w);
@@ -827,6 +978,8 @@ final class XsdCompiler
    *        The group to visit.
    * @param aByName
    *        The pending top-level attribute group definitions by name.
+   * @param aRedefs
+   *        The pending group and attribute group redefinitions.
    * @param aVisited
    *        The names already visited. Modified.
    * @param aOrder
@@ -834,6 +987,7 @@ final class XsdCompiler
    */
   private void _visitAttrGroup (@NonNull final XsdName aName,
                                 @NonNull final ICommonsMap <XsdName, Work> aByName,
+                                @NonNull final ICommonsList <Work> aRedefs,
                                 @NonNull final ICommonsSet <XsdName> aVisited,
                                 @NonNull final ICommonsList <Work> aOrder)
   {
@@ -845,13 +999,20 @@ final class XsdCompiler
       final Work w = aByName.get (aName);
       if (w != null)
       {
-        for (final IXdmNode aChild : XsdNodes.children (w.node ()))
-          if (XsdNodes.isXS (aChild, "attributeGroup"))
-          {
-            final String sRef = XsdNodes.attr (aChild, "ref");
-            if (sRef != null)
-              _visitAttrGroup (XsdNodes.resolveQName (aChild, sRef), aByName, aVisited, aOrder);
-          }
+        // The redefinitions of the group are built right after it, so the
+        // groups they refer to come first too
+        final ICommonsList <IXdmNode> aDefs = new CommonsArrayList <> (w.node ());
+        for (final Work r : aRedefs)
+          if (XsdNodes.isXS (r.node (), "attributeGroup") && new XsdName (r.sd ().m_sTNS, XsdNodes.declName (r.node ())).equals (aName))
+            aDefs.add (r.node ());
+        for (final IXdmNode aDef : aDefs)
+          for (final IXdmNode aChild : XsdNodes.children (aDef))
+            if (XsdNodes.isXS (aChild, "attributeGroup"))
+            {
+              final String sRef = XsdNodes.attr (aChild, "ref");
+              if (sRef != null)
+                _visitAttrGroup (XsdNodes.resolveQName (aChild, sRef), aByName, aRedefs, aVisited, aOrder);
+            }
         aOrder.add (w);
       }
     }
@@ -903,6 +1064,8 @@ final class XsdCompiler
    *        The index of the definition in <code>aComplexW</code>.
    * @param aComplexW
    *        The pending top-level complex type definitions.
+   * @param aRedefs
+   *        The pending type redefinitions.
    * @param aIndex
    *        Their indices by name.
    * @param aEmitted
@@ -912,6 +1075,7 @@ final class XsdCompiler
    */
   private void _emitComplexType (final int nIndex,
                                  @NonNull final ICommonsList <Work> aComplexW,
+                                 @NonNull final ICommonsList <Work> aRedefs,
                                  @NonNull final ICommonsMap <XsdName, Integer> aIndex,
                                  final boolean [] aEmitted,
                                  @NonNull final ICommonsList <Work> aOrder)
@@ -922,14 +1086,28 @@ final class XsdCompiler
     enterNesting ();
     try
     {
-      final XsdName aBase = _complexTypeBase (aComplexW.get (nIndex).node ());
+      final Work w = aComplexW.get (nIndex);
+      final ICommonsList <XsdName> aBases = new CommonsArrayList <> ();
+      final XsdName aBase = _complexTypeBase (w.node ());
       if (aBase != null)
+        aBases.add (aBase);
+      // The redefinitions of the type are built right after it, so their
+      // bases come first too
+      final XsdName aName = new XsdName (w.sd ().m_sTNS, XsdNodes.declName (w.node ()));
+      for (final Work r : aRedefs)
+        if (XsdNodes.isXS (r.node (), "complexType") && new XsdName (r.sd ().m_sTNS, XsdNodes.declName (r.node ())).equals (aName))
+        {
+          final XsdName aRedefBase = _complexTypeBase (r.node ());
+          if (aRedefBase != null)
+            aBases.add (aRedefBase);
+        }
+      for (final XsdName aB : aBases)
       {
-        final Integer aJ = aIndex.get (aBase);
+        final Integer aJ = aIndex.get (aB);
         if (aJ != null && aJ.intValue () != nIndex)
-          _emitComplexType (aJ.intValue (), aComplexW, aIndex, aEmitted, aOrder);
+          _emitComplexType (aJ.intValue (), aComplexW, aRedefs, aIndex, aEmitted, aOrder);
       }
-      aOrder.add (aComplexW.get (nIndex));
+      aOrder.add (w);
     }
     finally
     {
@@ -1054,7 +1232,6 @@ final class XsdCompiler
   {
     m_aCurDoc = aSD;
     m_sTNS = aSD.m_sTNS;
-    m_sChameleonNS = aSD.m_bChameleon ? aSD.m_sTNS : "";
     m_bElementQualified = aSD.m_bElemQualified;
     m_bAttributeQualified = aSD.m_bAttrQualified;
     m_sFinalDefault = aSD.m_sFinalDefault;
@@ -1074,21 +1251,7 @@ final class XsdCompiler
         XsdConstants.NS_XML.equals (sNS) ||
         XsdConstants.NS_XSI.equals (sNS))
       return true;
-    if (!m_sChameleonNS.isEmpty () && sNS.equals (m_sChameleonNS))
-      return true;
     return m_aImports.contains (sNS);
-  }
-
-  /**
-   * go-xslt <code>chamAlt</code>: the adopted-namespace variant of an
-   * unqualified name inside a chameleon document, or <code>null</code>.
-   */
-  @Nullable
-  XsdName chamAlt (@NonNull final XsdName aName)
-  {
-    if (aName.space ().isEmpty () && !m_sChameleonNS.isEmpty ())
-      return new XsdName (m_sChameleonNS, aName.local ());
-    return null;
   }
 
   /**
@@ -1213,13 +1376,6 @@ final class XsdCompiler
         throw invalid ("src-resolve", "type " + n + " is in a namespace this schema does not import");
       return aType;
     }
-    final XsdName aAlt = chamAlt (n);
-    if (aAlt != null)
-    {
-      final IXsdType aAltType = m_aSchema.m_aTypes.get (aAlt);
-      if (aAltType != null)
-        return aAltType;
-    }
     throw invalid ("", "unresolved type " + n);
   }
 
@@ -1285,7 +1441,7 @@ final class XsdCompiler
         if (aCT.m_eKind == EXsdContentKind.SIMPLE)
           aST = aCT.m_aSimpleType;
         else
-          if (aCT.m_eKind == EXsdContentKind.ELEMENT_ONLY)
+          if (aCT.m_eKind == EXsdContentKind.ELEMENT_ONLY || aCT.m_eKind == EXsdContentKind.EMPTY)
           {
             // A value constraint supplies character content, which element-only
             // content has nowhere to put
@@ -1300,7 +1456,8 @@ final class XsdCompiler
       throw invalid ("a-props-correct.3", "an ID-typed declaration must not have a value constraint");
     try
     {
-      XsdSimpleTypeValidator.validate (aST, v, m_eVersion);
+      // With the namespaces of the declaration, for QName values
+      XsdSimpleTypeValidator.validateIn (aST, v, aNode, m_eVersion);
     }
     catch (final XsdInvalidException ex)
     {
@@ -1310,6 +1467,25 @@ final class XsdCompiler
                          " is not valid for the type: " +
                          ex.getError ().message ());
     }
+  }
+
+  /**
+   * go-xslt <code>checkElementValue</code>: check the value constraint of an
+   * element declaration - at once for a simple type, and once every type is
+   * complete for any other (see {@link #_checkElementValues()}), which may be
+   * declared further down.
+   *
+   * @param aDecl
+   *        The element declaration, with its type.
+   * @param aNode
+   *        The xs:element node.
+   */
+  void checkElementValue (@NonNull final XsdElementDecl aDecl, @NonNull final IXdmNode aNode)
+  {
+    if (aDecl.m_aType instanceof XsdSimpleType || (!XsdNodes.hasAttr (aNode, "default") && !XsdNodes.hasAttr (aNode, "fixed")))
+      checkValueConstraint (aDecl.m_aType, aNode);
+    else
+      m_aValuedElements.add (new ValuedElement (aDecl, aNode));
   }
 
   /**
@@ -1515,6 +1691,8 @@ final class XsdCompiler
     final ICommonsList <XsdSchemaDocument> aCollected = new CommonsArrayList <> ();
     final ICommonsSet <String> aVisited = new CommonsHashSet <> ();
     aVisited.add ("c:" + aPrimarySource.getContentKey ());
+    aVisited.add (XsdDocumentCollector.contentKey (XsdNodes.attrOrEmpty (aPrimary, "targetNamespace"),
+                                                   aPrimarySource.getContentKey ()));
     m_aCollector.collect (aPrimary, aBaseDir, "", aCollected, aVisited, "");
     // Every supplied document contributes components, not just the entry one;
     // documents already reached through the graph are skipped
@@ -1539,6 +1717,7 @@ final class XsdCompiler
       final IXdmNode aEl = XsdNodes.rootElement (aExtra);
       if (!isSchemaElement (aEl))
         continue;
+      aVisited.add (XsdDocumentCollector.contentKey (XsdNodes.attrOrEmpty (aEl, "targetNamespace"), sKey));
       m_aCollector.collect (aEl, aSource.getBaseDir (), "", aCollected, aVisited, "");
     }
     for (final XsdSchemaDocument aSD : aCollected)
@@ -1582,7 +1761,7 @@ final class XsdCompiler
             final XsdName k = new XsdName (aSD.m_sTNS, sName);
             if (!aNotationNames.add (k))
               throw invalid ("", "duplicate notation " + k);
-            m_aNotationLocals.add (k.local ());
+            m_aNotations.add (k.toString ());
             break;
           }
           case "simpleType":
@@ -1688,6 +1867,7 @@ final class XsdCompiler
     for (final Work w : aSimpleW)
       _visitSimpleType (new XsdName (w.sd ().m_sTNS, XsdNodes.declName (w.node ())),
                         aSimpleByName,
+                        aTypeRedefs,
                         aSimpleVisited,
                         new CommonsArrayList <> (),
                         new CommonsArrayList <> (),
@@ -1702,6 +1882,7 @@ final class XsdCompiler
       if (!(m_aSchema.m_aTypes.get (new XsdName (w.sd ().m_sTNS, sName)) instanceof final XsdSimpleType aST))
         throw invalid ("", "conflicting definitions for type " + sName);
       m_aSimpleTypes.parseSimpleTypeInto (aST, w.node ());
+      _applyRedefinitionsOf (aTypeRedefs, "simpleType", new XsdName (w.sd ().m_sTNS, sName));
     }
     for (final Work w : aAttrW)
     {
@@ -1724,12 +1905,18 @@ final class XsdCompiler
     final ICommonsList <Work> aAGOrder = new CommonsArrayList <> ();
     final ICommonsSet <XsdName> aAGVisited = new CommonsHashSet <> ();
     for (final Work w : aAGW)
-      _visitAttrGroup (new XsdName (w.sd ().m_sTNS, XsdNodes.declName (w.node ())), aAGByName, aAGVisited, aAGOrder);
+      _visitAttrGroup (new XsdName (w.sd ().m_sTNS, XsdNodes.declName (w.node ())),
+                       aAGByName,
+                       aGroupRedefs,
+                       aAGVisited,
+                       aAGOrder);
     for (final Work w : aAGOrder)
     {
       setDoc (w.sd ());
       final XsdAttributeGroup aAG = m_aComponents.parseAttrGroupBody (w.node ());
-      m_aAttrGroups.get (new XsdName (w.sd ().m_sTNS, XsdNodes.declName (w.node ()))).assignFrom (aAG);
+      final XsdName aAGName = new XsdName (w.sd ().m_sTNS, XsdNodes.declName (w.node ()));
+      m_aAttrGroups.get (aAGName).assignFrom (aAG);
+      _applyRedefinitionsOf (aGroupRedefs, "attributeGroup", aAGName);
     }
     // src-resolve for xs:schema/@defaultAttributes (1.1)
     for (final XsdSchemaDocument aSD : aCollected)
@@ -1759,7 +1946,7 @@ final class XsdCompiler
     final ICommonsList <Work> aCTOrder = new CommonsArrayList <> ();
     final boolean [] aEmitted = new boolean [aComplexW.size ()];
     for (int i = 0; i < aComplexW.size (); ++i)
-      _emitComplexType (i, aComplexW, aCTIndex, aEmitted, aCTOrder);
+      _emitComplexType (i, aComplexW, aTypeRedefs, aCTIndex, aEmitted, aCTOrder);
     for (final Work w : aCTOrder)
     {
       setDoc (w.sd ());
@@ -1767,18 +1954,21 @@ final class XsdCompiler
       if (!(m_aSchema.m_aTypes.get (new XsdName (w.sd ().m_sTNS, sName)) instanceof final XsdComplexType aCT))
         throw invalid ("", "conflicting definitions for type " + sName);
       m_aComponents.parseComplexTypeInto (aCT, w.node ());
+      _applyRedefinitionsOf (aTypeRedefs, "complexType", new XsdName (w.sd ().m_sTNS, sName));
     }
     for (final Work w : aElemW)
     {
       setDoc (w.sd ());
       _parseGlobalElement (w.node ());
     }
+    // Those of no type
     _applyRedefinitions (aTypeRedefs);
     _buildSubstitutionGroups ();
     _checkSubstGroupCycles ();
     _inheritSubstGroupTypes ();
     m_aChecks.fillAllWildcardSiblings ();
     _checkTypeCycles ();
+    _checkElementValues ();
     _checkIDAttributeUses ();
     m_aIdentity.checkKeyrefs ();
     m_aChecks.checkAllRestrictions ();
@@ -1788,21 +1978,23 @@ final class XsdCompiler
     // Unique Particle Attribution over every complex type, named and anonymous
     for (final XsdComplexType aCT : m_aAllCTs)
       XsdUpa.checkUPA (m_aSchema, m_aSchema.effectiveParticle (aCT));
-    // e-props-correct.5 (1.1): every type alternative's type must be validly
-    // derived from the declaration's own
-    if (isXsd11 ())
-      for (final XsdElementDecl aDecl : m_aSchema.m_aElements.values ())
-        for (final XsdTypeAlternative aAlt : aDecl.m_aAlternatives)
-        {
-          // xs:error is validly substitutable for every type
-          if (aAlt.m_aType == XsdSimpleType.ERROR)
-            continue;
-          if (aAlt.m_aType != null &&
-              aDecl.m_aType != null &&
-              !XsdDerivation.derivesFrom (aAlt.m_aType, aDecl.m_aType))
-            throw invalid ("e-props-correct.5",
-                           "a type alternative of " + aDecl.m_aName + " is not derived from its declared type");
-        }
+    // e-props-correct.7 (1.1): every type alternative's type, of a global or
+    // a local declaration, is xs:error or validly derived from the
+    // declaration's own, by no method the declaration blocks
+    for (final XsdElementDecl aDecl : m_aAlternated)
+      for (final XsdTypeAlternative aAlt : aDecl.m_aAlternatives)
+      {
+        // xs:error is validly substitutable for every type
+        if (aAlt.m_aType == XsdSimpleType.ERROR)
+          continue;
+        if (aAlt.m_aType != null && aDecl.m_aType != null && !XsdDerivation.derivesFrom (aAlt.m_aType, aDecl.m_aType))
+          throw invalid ("e-props-correct.7",
+                         "a type alternative of " + aDecl.m_aName + " is not derived from its declared type");
+        final String sMethod = _blockedMethod (aAlt.m_aType, aDecl.m_aType, aDecl.m_aBlocked);
+        if (sMethod != null)
+          throw invalid ("e-props-correct.7",
+                         "a type alternative of " + aDecl.m_aName + " is derived by " + sMethod + ", which is blocked");
+      }
     // The schema is complete: no component changes after this point
     _createValidationCaches ();
     return m_aSchema;

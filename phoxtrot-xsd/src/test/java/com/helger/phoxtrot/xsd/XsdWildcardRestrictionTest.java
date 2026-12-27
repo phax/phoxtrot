@@ -37,6 +37,11 @@ public final class XsdWildcardRestrictionTest
   private static final int VER_BOTH = XsdTestSupport.VER_BOTH;
   private static final int VER_10 = XsdTestSupport.VER_10;
   private static final int VER_11 = XsdTestSupport.VER_11;
+  /**
+   * Open bug: the 1.1 restriction by what the content models match (XSD 1.1
+   * Part 1, 3.4.6.4) needs the content model automaton, which is not ported
+   * yet.
+   */
   private static final int SKIP_BUG = XsdTestSupport.SKIP_BUG;
   private static final String EL_A = "<xs:element name=\"a\" type=\"xs:string\"/>";
   private static final String EL_B = "<xs:element name=\"b\" type=\"xs:string\"/>";

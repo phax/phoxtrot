@@ -410,9 +410,15 @@ public final class XsdRestrictionDerivationTest
                                                           EL_A +
                                                           EL_B +
                                                           "</xs:choice>"),
-                                                     seq ("<xs:element name=\"a\" maxOccurs=\"3\"/>"),
+                                                     seq ("<xs:element name=\"a\" type=\"xs:string\" maxOccurs=\"3\"/>"),
                                                      "",
                                                      true),
+                                                  c ("no-type-is-anyType",
+                                                     VER_BOTH,
+                                                     seq (EL_A),
+                                                     seq ("<xs:element name=\"a\"/>"),
+                                                     "",
+                                                     false),
                                                   c ("bare-element-in-restriction",
                                                      VER_BOTH,
                                                      seq (EL_A),

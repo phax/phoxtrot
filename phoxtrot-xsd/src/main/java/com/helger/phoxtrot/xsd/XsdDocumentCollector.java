@@ -26,8 +26,10 @@ import com.helger.annotation.concurrent.NotThreadSafe;
 import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.CommonsHashSet;
 import com.helger.collection.commons.ICommonsList;
+import com.helger.collection.commons.ICommonsOrderedMap;
 import com.helger.collection.commons.ICommonsSet;
 import com.helger.phoxtrot.xdm.IXdmNode;
+import com.helger.phoxtrot.xdm.XdmQName;
 import com.helger.phoxtrot.xpath.context.EXsdVersion;
 import com.helger.phoxtrot.xpath.value.EAtomicType;
 
@@ -44,6 +46,17 @@ import com.helger.phoxtrot.xpath.value.EAtomicType;
 @NotThreadSafe
 final class XsdDocumentCollector
 {
+  /** The attributes whose names chameleon pre-processing puts into the adopted namespace. */
+  private static final ICommonsSet <String> CHAMELEON_QNAME_ATTRS = new CommonsHashSet <> ("ref",
+                                                                                          "base",
+                                                                                          "type",
+                                                                                          "refer",
+                                                                                          "itemType",
+                                                                                          "memberTypes",
+                                                                                          "substitutionGroup",
+                                                                                          "notQName",
+                                                                                          "defaultAttributes");
+
   private final XsdCompiler m_aC;
 
   /** The state of one {@link #stripVersioning} run: the first vc error. */
@@ -341,7 +354,7 @@ final class XsdDocumentCollector
   {
     final String sSignature = XsdOverride.signature (aOverride);
     final String sPath = aPath.toString ();
-    if (!aVisited.add ("ov:" + sPath + "\u0000" + sSignature))
+    if (!aVisited.add ("ov:" + sPath + "\u0000" + aSD.m_sTNS + "\u0000" + sSignature))
       return;
     final byte [] aData = m_aC.m_aFileAccess.readFile (aPath);
     if (aData == null)
@@ -358,12 +371,18 @@ final class XsdDocumentCollector
     m_aC.m_aTnsByPath.putIfAbsent (sPath, sSubTns);
     _directiveTnsOK (aOverride, aSD.m_sTNS, sSubTns);
     final String sContent = new String (aData, StandardCharsets.ISO_8859_1);
-    if (!aVisited.add ("ovc:" + sSignature + "\u0000" + sContent))
+    // A document without a target namespace is overridden once per namespace
+    final String sOvKey = "ovc:" + sSignature + "\u0000" + sContent;
+    if (!aVisited.add (sSubTns.isEmpty () ? aSD.m_sTNS + "\u0000" + sOvKey : sOvKey))
       return;
     // Mark the original content as consumed by the override: a supplementary
     // document handed to the compiler that is also an override target
     // contributes only its transformed self, never its plain components
     aVisited.add ("overridden:" + sContent);
+    // Chameleon pre-processing before the override: its children are not of
+    // the overridden document
+    if (!aSD.m_sTNS.isEmpty ())
+      adoptNamespace (aSub, aSD.m_sTNS);
     final IXdmNode aTransformed = XsdOverride.apply (aSub, aOverride);
     final int nMark = aOut.size ();
     m_aC.enterNesting ();
@@ -379,6 +398,79 @@ final class XsdDocumentCollector
     // reach the namespaces the overriding document imports (W3C bug 17574)
     if (aOut.size () > nMark)
       aOut.get (nMark).m_aImports.addAll (aSD.m_aImports);
+  }
+
+  /**
+   * The mark in the visited set that the components of a schema document text
+   * were collected with a target namespace.
+   *
+   * @param sTns
+   *        The target namespace the components get.
+   * @param sContent
+   *        The document text.
+   * @return The key.
+   */
+  @NonNull
+  static String contentKey (@NonNull final String sTns, @NonNull final String sContent)
+  {
+    return "c:" + sTns + "\u0000" + sContent;
+  }
+
+  /**
+   * go-xslt <code>adoptNamespace</code>: make a schema document without a
+   * target namespace one with the target namespace of the document that
+   * includes, redefines or overrides it - chameleon pre-processing (XSD 1.1
+   * Part 1, F.1; 1.0 4.2.1 clause 3.2). References to components without a
+   * namespace name one in the adopted namespace from here on, for every kind of
+   * reference; values of type QName, such as those of an enumeration, are left
+   * alone.
+   *
+   * @param aElement
+   *        The xs:schema element. Changed in place.
+   * @param sNamespaceUri
+   *        The adopted namespace.
+   */
+  static void adoptNamespace (@NonNull final IXdmNode aElement, @NonNull final String sNamespaceUri)
+  {
+    if (XsdNodes.hasAttr (aElement, "targetNamespace"))
+      return;
+    // A prefix not in use, bound to the adopted namespace
+    final ICommonsOrderedMap <String, String> aScope = XsdNodes.inScopeNamespaces (aElement);
+    String sPrefix = "p";
+    for (int n = 0; aScope.containsKey (sPrefix); n++)
+      sPrefix = "p" + n;
+    aElement.addAttribute (IXdmNode.createAttribute (new XdmQName ("targetNamespace"), sNamespaceUri));
+    aElement.declareNamespace (sPrefix, sNamespaceUri);
+    final ICommonsList <IXdmNode> aStack = new CommonsArrayList <> ();
+    aStack.add (aElement);
+    while (aStack.isNotEmpty ())
+    {
+      final IXdmNode aCur = aStack.removeLast ();
+      if (!XsdNodes.isXSElement (aCur) || "annotation".equals (XsdNodes.localName (aCur)))
+        continue;
+      for (final IXdmNode aAttr : XsdNodes.attributes (aCur))
+      {
+        if (!XsdNodes.namespaceUri (aAttr).isEmpty () || !CHAMELEON_QNAME_ATTRS.contains (XsdNodes.localName (aAttr)))
+          continue;
+        // An unprefixed name means no namespace only without a default namespace
+        final String sDefault = XsdNodes.lookupPrefix (aCur, "");
+        if (sDefault != null && !sDefault.isEmpty ())
+          continue;
+        final StringBuilder aSB = new StringBuilder ();
+        for (final String sToken : XsdLexHelper.xmlFields (aAttr.getValue ()))
+        {
+          if (aSB.length () > 0)
+            aSB.append (' ');
+          if (XsdLexHelper.isNCName (sToken))
+            aSB.append (sPrefix).append (':');
+          aSB.append (sToken);
+        }
+        aAttr.setValue (aSB.toString ());
+      }
+      for (final IXdmNode aChild : XsdNodes.children (aCur))
+        if (aChild.isElement ())
+          aStack.add (aChild);
+    }
   }
 
   /**
@@ -451,6 +543,8 @@ final class XsdDocumentCollector
                          @NonNull final ICommonsSet <String> aVisited,
                          @NonNull final String sAdoptNs)
   {
+    if (!sAdoptNs.isEmpty ())
+      adoptNamespace (aElement, sAdoptNs);
     if (!stripVersioning (aElement, m_aC.m_eVersion))
     {
       // The document element itself is vc-excluded: the document contributes
@@ -467,13 +561,6 @@ final class XsdDocumentCollector
         throw XsdCompiler.invalid ("", "targetNamespace must not be the empty string");
       aSD.m_sTNS = sTns;
     }
-    else
-      if (!sAdoptNs.isEmpty ())
-      {
-        // Chameleon: a no-namespace include adopts the including namespace
-        aSD.m_sTNS = sAdoptNs;
-        aSD.m_bChameleon = true;
-      }
     for (final IXdmNode aChild : XsdNodes.children (aElement))
       if (XsdNodes.isXS (aChild, "import"))
         aSD.m_aImports.add (XsdNodes.attrOrEmpty (aChild, "namespace"));
@@ -544,8 +631,14 @@ final class XsdDocumentCollector
                             .addAll (_redefChildNames (aChild));
         _checkRedefineCycle (sSelfPath, sPath);
       }
+      // The namespace the components of the reached document get here: a
+      // document without one of its own is another schema document for each
+      // namespace it is included into (1.1 section 4.2.3 clause 2.3), and for
+      // an import, which leaves it as it is
+      final boolean bAdopts = !"import".equals (sKind);
       final String sCachedTns = m_aC.m_aTnsByPath.get (sPath);
-      if (sCachedTns != null)
+      if (sCachedTns != null &&
+          (!sCachedTns.isEmpty () || aVisited.contains (sPath + "\u0000" + (bAdopts ? aSD.m_sTNS : ""))))
       {
         // Already collected via another route: the namespace rules still
         // apply, and a redefine of it is circular or conflicting
@@ -554,8 +647,11 @@ final class XsdDocumentCollector
         _directiveTnsOK (aChild, aSD.m_sTNS, sCachedTns);
         continue;
       }
-      if (!aVisited.add (sPath))
+      if (!aVisited.add (sPath) && sCachedTns == null)
+      {
+        // It could not be read
         continue;
+      }
       final byte [] aData = m_aC.m_aFileAccess.readFile (aPath);
       if (aData == null)
       {
@@ -573,7 +669,10 @@ final class XsdDocumentCollector
       // Dedupe by content too: a cyclic import resolving back to an already
       // collected document must not be collected twice. A redefine resolving
       // back here is an error when both arcs redefine the same component
-      final String sContentKey = "c:" + new String (aData, StandardCharsets.ISO_8859_1);
+      final String sAdopted = bAdopts && sSubTns.isEmpty () ? aSD.m_sTNS : sSubTns;
+      aVisited.add (sPath + "\u0000" + sAdopted);
+      final String sContent = new String (aData, StandardCharsets.ISO_8859_1);
+      final String sContentKey = contentKey (sAdopted, sContent);
       if (aVisited.contains (sContentKey))
       {
         if ("redefine".equals (sKind))
@@ -586,10 +685,11 @@ final class XsdDocumentCollector
         }
         continue;
       }
+      aVisited.add ("c:" + sContent);
       aVisited.add (sContentKey);
       // An include/redefine of a no-namespace schema adopts this document's
       // target namespace (chameleon); an import keeps its own
-      final String sSubAdopt = "import".equals (sKind) ? "" : aSD.m_sTNS;
+      final String sSubAdopt = bAdopts ? aSD.m_sTNS : "";
       m_aC.enterNesting ();
       try
       {

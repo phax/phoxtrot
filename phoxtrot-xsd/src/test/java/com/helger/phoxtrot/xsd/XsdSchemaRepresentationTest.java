@@ -37,7 +37,6 @@ public final class XsdSchemaRepresentationTest
   private static final int VER_BOTH = XsdTestSupport.VER_BOTH;
   private static final int VER_10 = XsdTestSupport.VER_10;
   private static final int VER_11 = XsdTestSupport.VER_11;
-  private static final int SKIP_BUG = XsdTestSupport.SKIP_BUG;
 
   private static final Case [] CASES = {
     new Case ("xsd-namespace-attribute", VER_BOTH, "<xs:element name=\"e\" xs:type=\"xs:string\"/>", false),
@@ -79,7 +78,7 @@ public final class XsdSchemaRepresentationTest
     new Case ("sc-extension-of-element-only", VER_BOTH, "<xs:complexType name=\"b\"><xs:sequence><xs:element name=\"a\"/></xs:sequence></xs:complexType><xs:complexType name=\"c\"><xs:simpleContent><xs:extension base=\"b\"/></xs:simpleContent></xs:complexType>", false),
     new Case ("sc-facet-after-attribute", VER_BOTH, "<xs:complexType name=\"b\"><xs:simpleContent><xs:extension base=\"xs:int\"/></xs:simpleContent></xs:complexType><xs:complexType name=\"c\"><xs:simpleContent><xs:restriction base=\"b\"><xs:attribute name=\"a\"/><xs:maxInclusive value=\"3\"/></xs:restriction></xs:simpleContent></xs:complexType>", false),
     new Case ("sc-simpletype-after-attribute", VER_BOTH, "<xs:complexType name=\"b\"><xs:simpleContent><xs:extension base=\"xs:int\"/></xs:simpleContent></xs:complexType><xs:complexType name=\"c\"><xs:simpleContent><xs:restriction base=\"b\"><xs:attribute name=\"a\"/><xs:simpleType><xs:restriction base=\"xs:int\"/></xs:simpleType></xs:restriction></xs:simpleContent></xs:complexType>", false),
-    new Case ("sc-inline-type-not-derived", VER_BOTH + SKIP_BUG, "<xs:complexType name=\"b\"><xs:simpleContent><xs:extension base=\"xs:decimal\"/></xs:simpleContent></xs:complexType><xs:complexType name=\"c\"><xs:simpleContent><xs:restriction base=\"b\"><xs:simpleType><xs:restriction base=\"xs:string\"/></xs:simpleType></xs:restriction></xs:simpleContent></xs:complexType>", false),
+    new Case ("sc-inline-type-not-derived", VER_BOTH, "<xs:complexType name=\"b\"><xs:simpleContent><xs:extension base=\"xs:decimal\"/></xs:simpleContent></xs:complexType><xs:complexType name=\"c\"><xs:simpleContent><xs:restriction base=\"b\"><xs:simpleType><xs:restriction base=\"xs:string\"/></xs:simpleType></xs:restriction></xs:simpleContent></xs:complexType>", false),
     new Case ("sc-inline-type-derived", VER_BOTH, "<xs:complexType name=\"b\"><xs:simpleContent><xs:extension base=\"xs:decimal\"/></xs:simpleContent></xs:complexType><xs:complexType name=\"c\"><xs:simpleContent><xs:restriction base=\"b\"><xs:simpleType><xs:restriction base=\"xs:integer\"/></xs:simpleType></xs:restriction></xs:simpleContent></xs:complexType>", true),
     new Case ("sc-extension-of-final-simple", VER_11, "<xs:simpleType name=\"s\" final=\"extension\"><xs:restriction base=\"xs:string\"/></xs:simpleType><xs:complexType name=\"c\"><xs:simpleContent><xs:extension base=\"s\"/></xs:simpleContent></xs:complexType>", false),
     new Case ("cc-empty", VER_BOTH, "<xs:complexType name=\"c\"><xs:complexContent/></xs:complexType>", false),
@@ -134,24 +133,26 @@ public final class XsdSchemaRepresentationTest
     new Case ("element-id-default-1.1", VER_11, "<xs:element name=\"g\" type=\"xs:ID\" default=\"a\"/>", true),
     new Case ("local-tns-1.0", VER_10, TNS + "<xs:complexType name=\"c\"><xs:sequence><xs:element name=\"a\" targetNamespace=\"urn:t\"/></xs:sequence></xs:complexType></xs:schema>", false),
     new Case ("local-tns-outside-restriction-1.1", VER_11, TNS + "<xs:complexType name=\"c\"><xs:sequence><xs:element name=\"a\" targetNamespace=\"urn:x\"/></xs:sequence></xs:complexType></xs:schema>", false),
-    new Case ("local-tns-with-form-1.1", VER_11 + SKIP_BUG, TNS + "<xs:complexType name=\"c\"><xs:sequence><xs:element name=\"a\" targetNamespace=\"urn:t\" form=\"qualified\"/></xs:sequence></xs:complexType></xs:schema>", false),
+    new Case ("local-tns-with-form-1.1", VER_11, TNS + "<xs:complexType name=\"c\"><xs:sequence><xs:element name=\"a\" targetNamespace=\"urn:t\" form=\"qualified\"/></xs:sequence></xs:complexType></xs:schema>", false),
     new Case ("local-tns-same-1.1", VER_11, TNS + "<xs:complexType name=\"c\"><xs:sequence><xs:element name=\"a\" targetNamespace=\"urn:t\"/></xs:sequence></xs:complexType></xs:schema>", true),
     new Case ("local-tns-in-restriction-1.1", VER_11, TNS + "<xs:complexType name=\"b\"><xs:sequence><xs:any namespace=\"##any\" processContents=\"lax\"/></xs:sequence></xs:complexType>\n" +
                "		  <xs:complexType name=\"c\"><xs:complexContent><xs:restriction base=\"t:b\"><xs:sequence><xs:element name=\"a\" targetNamespace=\"urn:x\"/></xs:sequence></xs:restriction></xs:complexContent></xs:complexType></xs:schema>", true),
-    new Case ("local-attr-tns-with-form-1.1", VER_11 + SKIP_BUG, TNS + "<xs:complexType name=\"c\"><xs:attribute name=\"a\" targetNamespace=\"urn:t\" form=\"qualified\"/></xs:complexType></xs:schema>", false),
+    new Case ("local-attr-tns-with-form-1.1", VER_11, TNS + "<xs:complexType name=\"c\"><xs:attribute name=\"a\" targetNamespace=\"urn:t\" form=\"qualified\"/></xs:complexType></xs:schema>", false),
     new Case ("wildcard-any-in-list", VER_BOTH, "<xs:complexType name=\"c\"><xs:sequence><xs:any namespace=\"##any urn:a\"/></xs:sequence></xs:complexType>", false),
     new Case ("wildcard-other-in-list", VER_BOTH, "<xs:complexType name=\"c\"><xs:sequence><xs:any namespace=\"urn:a ##other\"/></xs:sequence></xs:complexType>", false),
     new Case ("wildcard-list-ok", VER_BOTH, "<xs:complexType name=\"c\"><xs:sequence><xs:any namespace=\"urn:a ##local ##targetNamespace\"/></xs:sequence></xs:complexType>", true),
     new Case ("wildcard-bad-keyword", VER_BOTH, "<xs:complexType name=\"c\"><xs:sequence><xs:any namespace=\"##foo\"/></xs:sequence></xs:complexType>", false),
     new Case ("wildcard-ns-and-notns-1.1", VER_11, "<xs:complexType name=\"c\"><xs:sequence><xs:any namespace=\"urn:a\" notNamespace=\"urn:b\"/></xs:sequence></xs:complexType>", false),
-    new Case ("wildcard-notns-1.0", VER_10 + SKIP_BUG, "<xs:complexType name=\"c\"><xs:sequence><xs:any notNamespace=\"urn:b\"/></xs:sequence></xs:complexType>", false),
+    // No attribute of 1.0, but the W3C suite (s3_10_*) wants it obeyed there
+    new Case ("wildcard-notns-1.0", VER_10, "<xs:complexType name=\"c\"><xs:sequence><xs:any notNamespace=\"urn:b\"/></xs:sequence></xs:complexType>", true),
     new Case ("wildcard-notns-keywords-1.1", VER_11, "<xs:complexType name=\"c\"><xs:sequence><xs:any notNamespace=\"##local ##targetNamespace urn:b\"/></xs:sequence></xs:complexType>", true),
     new Case ("wildcard-notns-any-1.1", VER_11, "<xs:complexType name=\"c\"><xs:sequence><xs:any notNamespace=\"##any\"/></xs:sequence></xs:complexType>", false),
     new Case ("wildcard-notqname-defined-1.1", VER_11, "<xs:complexType name=\"c\"><xs:sequence><xs:any notQName=\"##defined ##definedSibling\"/></xs:sequence></xs:complexType>", true),
     new Case ("anyattribute-notqname-sibling-1.1", VER_11, "<xs:complexType name=\"c\"><xs:anyAttribute notQName=\"##definedSibling\"/></xs:complexType>", false),
     new Case ("anyattribute-notqname-defined-1.1", VER_11, "<xs:complexType name=\"c\"><xs:anyAttribute notQName=\"##defined\"/></xs:complexType>", true),
     new Case ("wildcard-notqname-bad-1.1", VER_11, "<xs:complexType name=\"c\"><xs:sequence><xs:any notQName=\"1x\"/></xs:sequence></xs:complexType>", false),
-    new Case ("wildcard-notqname-1.0", VER_10 + SKIP_BUG, "<xs:complexType name=\"c\"><xs:sequence><xs:any notQName=\"a\"/></xs:sequence></xs:complexType>", false),
+    // No attribute of 1.0, but the W3C suite (s3_10_*) wants it obeyed there
+    new Case ("wildcard-notqname-1.0", VER_10, "<xs:complexType name=\"c\"><xs:sequence><xs:any notQName=\"a\"/></xs:sequence></xs:complexType>", true),
     new Case ("anyattribute-twice", VER_BOTH, "<xs:complexType name=\"c\"><xs:anyAttribute/><xs:anyAttribute/></xs:complexType>", false),
     new Case ("anyattribute-before-attribute", VER_BOTH, "<xs:complexType name=\"c\"><xs:anyAttribute/><xs:attribute name=\"a\"/></xs:complexType>", false),
     new Case ("attr-default-and-fixed", VER_BOTH, "<xs:attribute name=\"a\" default=\"x\" fixed=\"x\"/>", false),
@@ -205,8 +206,10 @@ public final class XsdSchemaRepresentationTest
     new Case ("subst-head-final-restriction-ok", VER_BOTH, "<xs:complexType name=\"b\"/><xs:complexType name=\"d\"><xs:complexContent><xs:extension base=\"b\"><xs:sequence><xs:element name=\"z\"/></xs:sequence></xs:extension></xs:complexContent></xs:complexType>\n" +
                "		  <xs:element name=\"h\" type=\"b\" final=\"restriction\"/><xs:element name=\"m\" substitutionGroup=\"h\" type=\"d\"/>", true),
     new Case ("subst-cycle", VER_BOTH, "<xs:element name=\"a\" substitutionGroup=\"b\"/><xs:element name=\"b\" substitutionGroup=\"a\"/>", false),
-    new Case ("subst-unresolved-head", VER_BOTH + SKIP_BUG, "<xs:element name=\"a\" substitutionGroup=\"nope\"/>", false),
-    new Case ("subst-multiple-heads-1.0", VER_10 + SKIP_BUG, "<xs:element name=\"h1\"/><xs:element name=\"h2\"/><xs:element name=\"m\" substitutionGroup=\"h1 h2\"/>", false),
+    // A missing component (§5.3; the suite's missing001)
+    new Case ("subst-unresolved-head-1.0", VER_10, "<xs:element name=\"a\" substitutionGroup=\"nope\"/>", true),
+    new Case ("subst-unresolved-head-1.1", VER_11, "<xs:element name=\"a\" substitutionGroup=\"nope\"/>", false),
+    new Case ("subst-multiple-heads-1.0", VER_10, "<xs:element name=\"h1\"/><xs:element name=\"h2\"/><xs:element name=\"m\" substitutionGroup=\"h1 h2\"/>", false),
     new Case ("subst-multiple-heads-1.1", VER_11, "<xs:element name=\"h1\"/><xs:element name=\"h2\"/><xs:element name=\"m\" substitutionGroup=\"h1 h2\"/>", true),
     new Case ("identity-duplicate-name", VER_BOTH, "<xs:element name=\"e\"><xs:complexType><xs:sequence><xs:element name=\"a\" maxOccurs=\"unbounded\"/></xs:sequence></xs:complexType>\n" +
                "		  <xs:key name=\"k\"><xs:selector xpath=\"a\"/><xs:field xpath=\".\"/></xs:key><xs:unique name=\"k\"><xs:selector xpath=\"a\"/><xs:field xpath=\".\"/></xs:unique></xs:element>", false),

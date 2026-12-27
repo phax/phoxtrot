@@ -47,7 +47,8 @@ public final class XsdValueEqualityPropertyTest
 {
   /** The types of {@link #_forms(String, int)} */
   private static final String [] TYPES = { "boolean", "double", "float", "dateTime", "duration", "hexBinary", "base64Binary" };
-  private static final String [] NON_BINARY_TYPES = { "boolean", "double", "float", "dateTime", "duration" };
+  /** The types with an enumeration facet (Datatypes 1.1 3.3.2.3: xs:boolean has none), without the binary ones. */
+  private static final String [] NON_BINARY_TYPES = { "double", "float", "dateTime", "duration" };
   private static final String [] BINARY_TYPES = { "hexBinary", "base64Binary" };
 
   private static final String [] [] BOOLEAN_FORMS = { { "true", "1", " true " }, { "false", "0", "\t0\n" } };

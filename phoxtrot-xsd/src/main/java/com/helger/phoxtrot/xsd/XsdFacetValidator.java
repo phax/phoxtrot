@@ -384,7 +384,8 @@ final class XsdFacetValidator
     if (aC == null)
       return;
     final int c = aC.intValue ();
-    if (c > 0 || (c == 0 && (bLoExcl || bHiExcl)))
+    // minExclusive may equal maxExclusive (Datatypes 4.3.8.4)
+    if (c > 0 || (c == 0 && bLoExcl != bHiExcl))
       throw XsdCompiler.invalid ("",
                                  "lower bound " +
                                     XsdLexHelper.quote (sLo) +
@@ -585,8 +586,8 @@ final class XsdFacetValidator
           throw XsdCompiler.invalid ("", "bound/digit facets are not applicable to a list type");
         break;
       case UNION:
-        if (bHasLen || bHasBound || bHasDigits)
-          throw XsdCompiler.invalid ("", "length/bound/digit facets are not applicable to a union type");
+        if (bHasLen || bHasBound || bHasDigits || !f.m_sWhiteSpace.isEmpty ())
+          throw XsdCompiler.invalid ("", "length/bound/digit/whiteSpace facets are not applicable to a union type");
         break;
       default:
       {
@@ -594,6 +595,10 @@ final class XsdFacetValidator
         final EAtomicType ePrim = aType.resolvePrim ();
         if (bHasLen && !_lengthFacetAllowed (ePrim))
           throw XsdCompiler.invalid ("", "length facets are not applicable to " + ePrim.getQualifiedName ());
+        // Datatypes 1.0 3.2.2.3, 1.1 3.3.2.3: xs:boolean has only pattern (and
+        // assertions)
+        if (f.m_bHasEnum && ePrim == EAtomicType.BOOLEAN)
+          throw XsdCompiler.invalid ("", "the enumeration facet is not applicable to " + ePrim.getQualifiedName ());
         if (bHasBound && !_boundsApplicable (ePrim))
           throw XsdCompiler.invalid ("", "bound facets are not applicable to " + ePrim.getQualifiedName ());
         if (bHasDigits && !_digitsApplicable (ePrim))
