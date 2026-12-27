@@ -143,7 +143,11 @@ final class XsdTypeDefinition implements IXdmTypeDefinition
   /**
    * {@inheritDoc}
    * <p>
-   * The content kind of a complex type is mapped one to one.
+   * The content kind of a complex type is mapped one to one, except that an
+   * element-only kind whose model is written empty (no particle, an xs:sequence
+   * without children, see {@link XsdComponentChecks#isEmptyContentType}) and that
+   * has no open content is the empty content type (XSD 1.1 Part 1 section
+   * 3.4.2.3.3), whose typed value is the empty sequence (XDM 3.1 section 6.2.2).
    */
   @NonNull
   public EXdmContentType getContentType ()
@@ -153,7 +157,9 @@ final class XsdTypeDefinition implements IXdmTypeDefinition
       {
         case EMPTY -> EXdmContentType.EMPTY;
         case SIMPLE -> EXdmContentType.SIMPLE;
-        case ELEMENT_ONLY -> EXdmContentType.ELEMENT_ONLY;
+        case ELEMENT_ONLY -> m_aBridge.getSchema ().effectiveOpenContent (aCT) == null &&
+                             XsdComponentChecks.isEmptyContentType (aCT) ? EXdmContentType.EMPTY
+                                                                         : EXdmContentType.ELEMENT_ONLY;
         case MIXED -> EXdmContentType.MIXED;
       };
     return EXdmContentType.SIMPLE;
