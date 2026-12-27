@@ -17,6 +17,7 @@
 package com.helger.phoxtrot.xslt.ext.transform;
 
 import java.io.StringReader;
+import java.util.Map;
 
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
@@ -744,34 +745,50 @@ public final class XsltTransformHandler implements ITransformHandler
     }
     else
       aParams = new SerializationParams ().setMethod (sEffectiveMethod);
+    final SerializationParams aDefaults = new OutputDefinition (null).createSerializationParams (sEffectiveMethod);
     for (final XdmAtomic aKey : aOverrides.getAllKeys ())
     {
       if (!aKey.isStringLike ())
         continue;
+      // F&O 3.1 section 16.3.2: an empty sequence overrides the xsl:output value by the default of
+      // xsl:output
+      final boolean bReset = aOverrides.get (aKey).isEmpty ();
+      final SerializationParams aSrc = bReset ? aDefaults : aGiven;
+      if (bReset)
+        switch (aKey.getString ())
+        {
+          case "cdata-section-elements" -> aParams.removeAllCdataSectionElements ();
+          case "suppress-indentation" -> aParams.removeAllSuppressIndentation ();
+          case "use-character-maps" -> aParams.setCharacterMap (Map.of ());
+          default ->
+          {
+            // handled by the switch below
+          }
+        }
       switch (aKey.getString ())
       {
-        case "allow-duplicate-names" -> aParams.setAllowDuplicateNames (aGiven.isAllowDuplicateNames ());
-        case "byte-order-mark" -> aParams.setByteOrderMark (aGiven.isByteOrderMark ());
-        case "cdata-section-elements" -> aGiven.getAllCdataSectionElements ().forEach (aParams::addCdataSectionElement);
-        case "doctype-public" -> aParams.setDoctypePublic (aGiven.getDoctypePublic ());
-        case "doctype-system" -> aParams.setDoctypeSystem (aGiven.getDoctypeSystem ());
-        case "encoding" -> aParams.setEncoding (aGiven.getEncoding ());
-        case "escape-uri-attributes" -> aParams.setEscapeUriAttributes (aGiven.isEscapeUriAttributes ());
-        case "html-version" -> aParams.setHtmlVersion (aGiven.getHtmlVersion ());
-        case "include-content-type" -> aParams.setIncludeContentType (aGiven.isIncludeContentType ());
-        case "indent" -> aParams.setIndent (aGiven.isIndent ());
-        case "item-separator" -> aParams.setItemSeparator (aGiven.getItemSeparator ());
-        case "json-node-output-method" -> aParams.setJsonNodeOutputMethod (aGiven.getJsonNodeOutputMethod ());
-        case "media-type" -> aParams.setMediaType (aGiven.getMediaType ());
-        case "normalization-form" -> aParams.setNormalizationForm (aGiven.getNormalizationForm ());
-        case "omit-xml-declaration" -> aParams.setOmitXmlDeclaration (aGiven.isOmitXmlDeclaration ());
-        case "standalone" -> aParams.setStandalone (aGiven.getStandalone ());
-        case "suppress-indentation" -> aGiven.getAllSuppressIndentation ().forEach (aParams::addSuppressIndentation);
-        case "undeclare-prefixes" -> aParams.setUndeclarePrefixes (aGiven.isUndeclarePrefixes ());
-        case "use-character-maps" -> aGiven.getCharacterMap ()
+        case "allow-duplicate-names" -> aParams.setAllowDuplicateNames (aSrc.isAllowDuplicateNames ());
+        case "byte-order-mark" -> aParams.setByteOrderMark (aSrc.isByteOrderMark ());
+        case "cdata-section-elements" -> aSrc.getAllCdataSectionElements ().forEach (aParams::addCdataSectionElement);
+        case "doctype-public" -> aParams.setDoctypePublic (aSrc.getDoctypePublic ());
+        case "doctype-system" -> aParams.setDoctypeSystem (aSrc.getDoctypeSystem ());
+        case "encoding" -> aParams.setEncoding (aSrc.getEncoding ());
+        case "escape-uri-attributes" -> aParams.setEscapeUriAttributes (aSrc.isEscapeUriAttributes ());
+        case "html-version" -> aParams.setHtmlVersion (aSrc.getHtmlVersion ());
+        case "include-content-type" -> aParams.setIncludeContentType (aSrc.isIncludeContentType ());
+        case "indent" -> aParams.setIndent (aSrc.isIndent ());
+        case "item-separator" -> aParams.setItemSeparator (aSrc.getItemSeparator ());
+        case "json-node-output-method" -> aParams.setJsonNodeOutputMethod (aSrc.getJsonNodeOutputMethod ());
+        case "media-type" -> aParams.setMediaType (aSrc.getMediaType ());
+        case "normalization-form" -> aParams.setNormalizationForm (aSrc.getNormalizationForm ());
+        case "omit-xml-declaration" -> aParams.setOmitXmlDeclaration (aSrc.isOmitXmlDeclaration ());
+        case "standalone" -> aParams.setStandalone (aSrc.getStandalone ());
+        case "suppress-indentation" -> aSrc.getAllSuppressIndentation ().forEach (aParams::addSuppressIndentation);
+        case "undeclare-prefixes" -> aParams.setUndeclarePrefixes (aSrc.isUndeclarePrefixes ());
+        case "use-character-maps" -> aSrc.getCharacterMap ()
                                            .forEach ( (aCP, sRepl) -> aParams.addCharacterMapping (aCP.intValue (),
                                                                                                    sRepl));
-        case "version" -> aParams.setVersion (aGiven.getVersion ());
+        case "version" -> aParams.setVersion (aSrc.getVersion ());
         default ->
         {
           // method is handled above; unknown parameters are ignored
@@ -845,7 +862,11 @@ public final class XsltTransformHandler implements ITransformHandler
    * without one, and only if it is not empty. Each secondary result is
    * stored under its href resolved against the base output URI (the href
    * as given if that fails). Each value is shaped by delivery-format and
-   * then passed through post-process.
+   * then passed through post-process. A result whose xsl:output or
+   * xsl:result-document says build-tree="no" has no tree and is delivered raw
+   * by default; serialization-params apply to the principal result only, an
+   * empty sequence resets a parameter to the default of xsl:output, and
+   * nothing is serialized unless delivery-format is serialized.
    *
    * @param aCtx
    *        Dynamic context of the call.
@@ -876,7 +897,24 @@ public final class XsltTransformHandler implements ITransformHandler
     final Host aHost = _getHost (aCtx);
     final XsltExecutable aExec = _compile (aOpts, aHost);
     final XsltTransformRequest aRequest = _createRequest (aOpts, aHost, aCtx);
-    aRequest.setRawDelivery ("raw".equals (sFormat));
+    // Only the principal result is serialized with serialization-params (F&O 3.1 section 16.3.2)
+    final XdmMap aSerParams = "serialized".equals (sFormat) ? aOpts.getMap ("serialization-params") : null;
+    if ("raw".equals (sFormat))
+      aRequest.setRawDelivery (true);
+    else
+      if (aSerParams == null || !aSerParams.containsKey (XdmAtomic.string ("method")))
+      {
+        // Nothing is serialized that nobody asked for: a document, or a tree serialized again with
+        // serialization-params (whose errors and method count, not those of xsl:output)
+        if (!"serialized".equals (sFormat) || aSerParams != null)
+          aRequest.setPrincipalTreeOnly (true);
+      }
+      else
+      {
+        // serialization-params name the method: the raw result is serialized with it, without a
+        // tree that the declared method would build (a map serialized as JSON)
+        aRequest.setRawDelivery (true);
+      }
     final XsltTransformResult aResult;
     if (aHost.engine () != null)
     {
@@ -895,7 +933,6 @@ public final class XsltTransformHandler implements ITransformHandler
     else
       aResult = aExec.transform (aRequest);
 
-    final XdmMap aSerParams = aOpts.getMap ("serialization-params");
     final IXdmFunction aPostProcess = aOpts.getItem ("post-process") instanceof final IXdmFunction aFunc ? aFunc : null;
     final String sBaseOutputUri = aRequest.getBaseOutputUri ();
     final XdmMap.Builder aOut = new XdmMap.Builder ();
@@ -926,7 +963,7 @@ public final class XsltTransformHandler implements ITransformHandler
                                            aSecondary.serialized (),
                                            null,
                                            aExec,
-                                           aSerParams,
+                                           null,
                                            aCtx);
       aOut.put (XdmAtomic.string (sKey), _postProcess (aPostProcess, sKey, aValue, aCtx));
     }
