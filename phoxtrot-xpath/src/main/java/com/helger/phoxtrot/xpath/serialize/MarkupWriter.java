@@ -73,6 +73,7 @@ final class MarkupWriter
                                                             "source",
                                                             "track",
                                                             "wbr",
+                                                            "keygen",
                                                             "basefont",
                                                             "frame",
                                                             "isindex");
@@ -88,6 +89,28 @@ final class MarkupWriter
                                                             "nowrap",
                                                             "readonly",
                                                             "selected");
+  // The boolean attributes HTML5 adds, by the elements it gives them to (an empty set: every
+  // element); elsewhere the short form would change the value (Serialization 3.1 section 7.1)
+  private static final Map <String, Set <String>> HTML5_BOOLEAN_ATTRS = Map.ofEntries (Map.entry ("hidden", Set.of ()),
+                                                                                       Map.entry ("itemscope", Set.of ()),
+                                                                                       Map.entry ("async", Set.of ("script")),
+                                                                                       Map.entry ("autofocus",
+                                                                                                  Set.of ("button",
+                                                                                                          "input",
+                                                                                                          "keygen",
+                                                                                                          "select",
+                                                                                                          "textarea")),
+                                                                                       Map.entry ("autoplay", Set.of ("audio", "video")),
+                                                                                       Map.entry ("controls", Set.of ("audio", "video")),
+                                                                                       Map.entry ("default", Set.of ("track")),
+                                                                                       Map.entry ("formnovalidate", Set.of ("button", "input")),
+                                                                                       Map.entry ("loop", Set.of ("audio", "video")),
+                                                                                       Map.entry ("muted", Set.of ("audio", "video")),
+                                                                                       Map.entry ("novalidate", Set.of ("form")),
+                                                                                       Map.entry ("open", Set.of ("details", "dialog")),
+                                                                                       Map.entry ("required", Set.of ("input", "select", "textarea")),
+                                                                                       Map.entry ("reversed", Set.of ("ol")),
+                                                                                       Map.entry ("typemustmatch", Set.of ("object")));
   private static final Set <String> INLINE_ELEMENTS = Set.of ("a",
                                                               "abbr",
                                                               "acronym",
@@ -268,6 +291,8 @@ final class MarkupWriter
   private final ICommonsList <String []> m_aUndo = new CommonsArrayList <> ();
   private boolean m_bSuppress = false;
   private boolean m_bDoctypeDone = false;
+  // A top-level text with more than white space came before the first element
+  private boolean m_bTextBeforeFirstElement = false;
   // false only for the nodes of the adaptive method, which writes comments and PIs unchecked
   private boolean m_bCheckCommentEncoding = true;
   // The elements opened by openElement, innermost first
@@ -762,6 +787,21 @@ final class MarkupWriter
   }
 
   /**
+   * @param sAttrLC
+   *        The local name of an attribute without namespace, in lower case.
+   * @param sElementLC
+   *        The local name of its HTML element, in lower case.
+   * @return <code>true</code> for a boolean attribute of HTML 4 or one HTML5 gives that element.
+   */
+  private static boolean _isBooleanAttribute (@NonNull final String sAttrLC, @NonNull final String sElementLC)
+  {
+    if (BOOLEAN_ATTRS.contains (sAttrLC))
+      return true;
+    final Set <String> aElements = HTML5_BOOLEAN_ATTRS.get (sAttrLC);
+    return aElements != null && (aElements.isEmpty () || aElements.contains (sElementLC));
+  }
+
+  /**
    * @return <code>true</code> if the string consists of XML whitespace (space, tab, line feed,
    *         carriage return) only, also for the empty string.
    */
@@ -858,6 +898,7 @@ final class MarkupWriter
    */
   private void _bind (@NonNull final String sPrefix, @NonNull final String sUri, @NonNull final StringBuilder aDecls)
   {
+    _checkName (sPrefix);
     m_aUndo.add (new String [] { sPrefix, m_aScope.get (sPrefix) });
     m_aScope.put (sPrefix, sUri);
     aDecls.append (sPrefix.isEmpty () ? " xmlns" : " xmlns:" + sPrefix).append ("=\"");
@@ -972,6 +1013,35 @@ final class MarkupWriter
   }
 
   /**
+   * Check that a name (or prefix) can be written in the output encoding: names allow no character
+   * references (Serialization 3.1 section 5.1.3).
+   *
+   * @param sName
+   *        The name as written.
+   * @throws XPathException
+   *         SERE0008 for a character the encoding cannot represent, unless the check is switched
+   *         off (see {@link #setCheckCommentEncoding(boolean)})
+   */
+  private void _checkName (@NonNull final String sName)
+  {
+    // Fast path: an encoding that represents every character (UTF-8, UTF-16) needs no look at the name
+    if (m_aCharset.canEncodeAll () || !m_bCheckCommentEncoding)
+      return;
+    for (int i = 0; i < sName.length ();)
+    {
+      final int cp = sName.codePointAt (i);
+      i += Character.charCount (cp);
+      if (cp >= 0x80 && !m_aCharset.canEncode (cp))
+        throw XPathException.of ("SERE0008",
+                                 "The character U+" +
+                                             Integer.toHexString (cp) +
+                                             " of the name '" +
+                                             sName +
+                                             "' cannot be represented in the output encoding");
+    }
+  }
+
+  /**
    * Write a start tag up to (not including) the closing '&gt;'.
    *
    * @return The qualified name used.
@@ -1034,6 +1104,7 @@ final class MarkupWriter
           _bind ("", "", aDecls);
       }
 
+    _checkName (sQName);
     final boolean bHtmlElement = _isHtmlElement (aElement);
     final boolean bFixContentType = (m_bHtml || m_bXhtml) &&
                                     m_aParams.isIncludeContentType () &&
@@ -1051,12 +1122,13 @@ final class MarkupWriter
       String sAttrQName = aAttrName.localName ();
       if (aAttrName.hasNamespace ())
         sAttrQName = _getPrefix (aAttrName, true, aDecls) + ":" + aAttrName.localName ();
+      _checkName (sAttrQName);
       final String sValue = aAttr.getValue ();
       final String sAttrLC = bHtmlRules ? aAttrName.localName ().toLowerCase (Locale.ROOT) : null;
       if (m_bHtml &&
           bHtmlElement &&
           !aAttrName.hasNamespace () &&
-          BOOLEAN_ATTRS.contains (sAttrLC) &&
+          _isBooleanAttribute (sAttrLC, sLocalLC) &&
           sValue.equalsIgnoreCase (aAttrName.localName ()))
       {
         aAttrs.append (' ').append (sAttrQName);
@@ -1119,6 +1191,7 @@ final class MarkupWriter
       if (aName.hasPrefix ())
         m_aSB.append (aName.prefix ()).append (':');
       m_aSB.append (aName.localName ());
+      _checkName (aName.localName ());
 
       // The own declarations as the general path binds them, written in place
       boolean bUndeclaresDefault = false;
@@ -1173,6 +1246,7 @@ final class MarkupWriter
           }
           m_aSB.append (aAttrName.prefix ()).append (':');
         }
+        _checkName (aAttrName.localName ());
         m_aSB.append (aAttrName.localName ()).append ("=\"");
         _escapeAttr (m_aSB, aAttr.getValue ());
         m_aSB.append ('"');
@@ -1291,7 +1365,11 @@ final class MarkupWriter
     if (sText.isEmpty ())
       return;
     // Fast path: without cdata-section-elements no name is looked up (and no unprefixed copy made)
-    if (aParent != null && m_bHasCdataElements && !m_bHtml && m_aParams.isCdataSectionElement (_plainName (aParent.getName ())))
+    // With the html method only in XML islands (Serialization 3.1 section 7.4.4)
+    if (aParent != null &&
+        m_bHasCdataElements &&
+        (!m_bHtml || !_isHtmlElement (aParent)) &&
+        m_aParams.isCdataSectionElement (_plainName (aParent.getName ())))
     {
       _writeCData (sText);
       return;
@@ -1643,7 +1721,9 @@ final class MarkupWriter
         m_aSB.append ('>');
       }
       else
-        if (m_bHtml5 && "html".equalsIgnoreCase (sLocal) && !aFirstElement.getName ().hasNamespace ())
+        // Serialization 3.1 section 7.4.6: only for an HTML element html with
+        // nothing but white space before it
+        if (m_bHtml5 && "html".equalsIgnoreCase (sLocal) && _isHtmlElement (aFirstElement) && !m_bTextBeforeFirstElement)
           m_aSB.append ("<!DOCTYPE ").append (sLocal).append ('>');
       return;
     }
@@ -1661,8 +1741,19 @@ final class MarkupWriter
       if (m_bXhtml &&
           m_bHtml5 &&
           "html".equalsIgnoreCase (sLocal) &&
-          NS_XHTML.equals (aFirstElement.getName ().namespaceUri ()))
+          NS_XHTML.equals (aFirstElement.getName ().namespaceUri ()) &&
+          !m_bTextBeforeFirstElement)
         m_aSB.append ("<!DOCTYPE ").append (sLocal).append ('>');
+  }
+
+  /**
+   * Note a top-level text before the first element: one with more than white space prevents the
+   * document type declaration of HTML5 (Serialization 3.1 sections 6.1.7 and 7.4.6).
+   */
+  private void _noteTopLevelText (@NonNull final String sText)
+  {
+    if (!m_bDoctypeDone && !_isWhitespace (sText))
+      m_bTextBeforeFirstElement = true;
   }
 
   /**
@@ -1705,7 +1796,10 @@ final class MarkupWriter
     {
       _flushIfFull ();
       if (aItem instanceof final String sText)
+      {
+        _noteTopLevelText (sText);
         _writeText (sText, null);
+      }
       else
       {
         final IXdmNode aNode = (IXdmNode) aItem;
@@ -1715,7 +1809,11 @@ final class MarkupWriter
           _writeElement (aNode, aPrev instanceof final IXdmNode aPrevNode ? aPrevNode : null);
         }
         else
+        {
+          if (aNode.getKind () == ENodeKind.TEXT)
+            _noteTopLevelText (aNode.getValue ());
           _writeLeaf (aNode, null);
+        }
       }
       aPrev = aItem;
     }
@@ -1792,6 +1890,10 @@ final class MarkupWriter
         _writeElement (aNode, null, aParent.m_nDepth + 1, aParent.m_bMayIndentChildren, false);
     }
     else
+    {
+      if (aParent == null && aNode.getKind () == ENodeKind.TEXT)
+        _noteTopLevelText (aNode.getValue ());
       _writeLeaf (aNode, aParent == null ? null : aParent.m_aElement);
+    }
   }
 }

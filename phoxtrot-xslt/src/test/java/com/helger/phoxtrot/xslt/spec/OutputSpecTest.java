@@ -180,6 +180,29 @@ public final class OutputSpecTest
   }
 
   /**
+   * Serialization 3.1 sections 5 and 5.1.3: SEPM0004 for text (also only an item separator) beside
+   * the element with standalone or doctype-system, SERE0008 for a name outside the encoding, SEPM0016
+   * for a doctype-public with a quote. Ported from go-xslt (TestOutputSpecMarkup and
+   * TestOutputSpecEncoding, v0.5.2), Apache 2.0.
+   */
+  @Test
+  public void outputSpecDocumentEntity ()
+  {
+    specRunAll (err ("text beside the element with standalone", _outSheet ("method=\"xml\" standalone=\"yes\"", "<e/>x"), null, "SEPM0004"),
+                err ("separator beside the element with doctype-system",
+                     _outSheet ("method=\"xml\" omit-xml-declaration=\"yes\" doctype-system=\"s\" item-separator=\"|\"", "<xsl:comment/><e/>"),
+                     null,
+                     "SEPM0004"),
+                ok ("comment beside the element with doctype-system",
+                    _outSheet ("method=\"xml\" omit-xml-declaration=\"yes\" doctype-system=\"s\"", "<xsl:comment/><e/>"),
+                    null,
+                    "<!----><!DOCTYPE e SYSTEM \"s\"><e/>"),
+                err ("element name outside the encoding", _outSheet ("method=\"xml\" encoding=\"US-ASCII\"", "<é/>"), null, "SERE0008"),
+                err ("attribute name outside the encoding", _outSheet ("method=\"xml\" encoding=\"US-ASCII\"", "<e é=\"1\"/>"), null, "SERE0008"),
+                err ("doctype-public with a quote", _outSheet ("method=\"xml\" doctype-public=\"a&quot;b\" doctype-system=\"s\"", "<e/>"), null, "SEPM0016"));
+  }
+
+  /**
    * XSLT 3.0 §26 xsl:output/@parameter-document and
    * xsl:result-document/@parameter-document (Serialization 3.1 §3.1).
    */
@@ -192,6 +215,7 @@ public final class OutputSpecTest
           <output:method value="text"/>
           <output:item-separator value="|"/>
         </output:serialization-parameters>""");
+    specWrite (aDir, "bad.xml", "<output:serialization-parameters");
     specWrite (aDir, "wrong.xml", """
         <output:parameters xmlns:output="http://www.w3.org/2010/xslt-xquery-serialization">
           <output:method value="text"/>
@@ -215,6 +239,16 @@ public final class OutputSpecTest
                     "1|2"),
                 err ("parameter document with another document element",
                      _outSheet ("parameter-document=\"wrong.xml\"", "<xsl:sequence select=\"1, 2\"/>"),
+                     null,
+                     "SEPM0017"),
+                // XSLT 3.0 section 26.1: a document that cannot be found is ignored, an ill-formed one
+                // is an error (ported from go-xslt TestOutputSpecMarkup, v0.5.2, Apache 2.0)
+                ok ("missing parameter document",
+                    _outSheet ("method=\"text\" parameter-document=\"none.xml\" item-separator=\";\"", "<xsl:sequence select=\"1, 2\"/>"),
+                    null,
+                    "1;2"),
+                err ("ill-formed parameter document",
+                     _outSheet ("parameter-document=\"bad.xml\"", "<xsl:sequence select=\"1, 2\"/>"),
                      null,
                      "SEPM0017"));
   }
