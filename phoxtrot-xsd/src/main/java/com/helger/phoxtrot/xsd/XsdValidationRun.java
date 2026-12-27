@@ -192,6 +192,13 @@ final class XsdValidationRun
    * of deriving it again per node.
    */
   private ICommonsMap <XsdBridge.TypeKey, XdmSchemaType> m_aAssertSchemaTypes;
+  /*
+   * The schema normalised values of the elements with simple content whose
+   * value constraint supplied it (cvc-elt 5.1), for $value and the assertion
+   * tree. Recorded only while an element with assertions is open, emptied with
+   * m_aAssertTypes, created on first use.
+   */
+  private ICommonsMap <IXdmNode, String> m_aSuppliedText;
 
   /**
    * Create a run without an instance document, so no unparsed entity is
@@ -544,8 +551,50 @@ final class XsdValidationRun
       m_nOpenAssertedElements--;
     // Fast path: nothing to empty while an asserted element is open, or when
     // nothing was recorded since the last emptying
-    if (m_nOpenAssertedElements == 0 && m_aAssertTypes != null && m_aAssertTypes.isNotEmpty ())
-      m_aAssertTypes.clear ();
+    if (m_nOpenAssertedElements == 0)
+    {
+      if (m_aAssertTypes != null && m_aAssertTypes.isNotEmpty ())
+        m_aAssertTypes.clear ();
+      if (m_aSuppliedText != null && m_aSuppliedText.isNotEmpty ())
+        m_aSuppliedText.clear ();
+    }
+  }
+
+  /**
+   * go-xslt <code>noteSuppliedText</code>: records that the value constraint of
+   * a declaration supplied the simple content of an element, for the
+   * assertions of the elements open around it and its own (XSD 1.1 3.13.4.1:
+   * <code>$value</code> is the [schema actual value], and the assertion tree
+   * holds the value as a text node, XDM 6.2.4).
+   *
+   * @param aDecl
+   *        The declaration of the element; may be <code>null</code>.
+   * @param aElement
+   *        The element, whose simple content was just validated.
+   */
+  void noteSuppliedText (@Nullable final XsdElementDecl aDecl, @NonNull final IXdmNode aElement)
+  {
+    // Fast path: nothing is recorded while no element with assertions is open,
+    // and few declarations have a value constraint
+    if (m_nOpenAssertedElements == 0 || aDecl == null || !(aDecl.m_bHasFixed || aDecl.m_bHasDefault))
+      return;
+    if (XsdInstanceValidator.hasValueConstraintContent (aElement))
+      return;
+    if (m_aSuppliedText == null)
+      m_aSuppliedText = new CommonsHashMap <> ();
+    m_aSuppliedText.put (aElement, XsdInstanceValidator.constraintText (this, aDecl, aElement));
+  }
+
+  /**
+   * @param aElement
+   *        The element.
+   * @return The value recorded by {@link #noteSuppliedText} for the element,
+   *         or <code>null</code> if its value constraint supplied none.
+   */
+  @Nullable
+  String getSuppliedText (@NonNull final IXdmNode aElement)
+  {
+    return m_aSuppliedText == null ? null : m_aSuppliedText.get (aElement);
   }
 
   /**

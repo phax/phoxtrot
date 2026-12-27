@@ -285,6 +285,13 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   identity constraints of its declaration; only content and value checks are waived.
   go-xslt's own XSD conformance cases are copied to `phoxtrot-xsd/src/test/resources/go-xslt-local` and run by
   `XsdGoXsltLocalCasesTest` (every case must pass).
+- XSD value constraints and white space (both versions): white space is character content, so an element with only
+  white space takes no default or fixed value, empty content and a nilled element admit none, and a fixed mixed
+  value is compared as written (`hasValueConstraintContent`, `_elementHasAnyText`). Which {content type} is empty
+  follows the XML mapping (`XsdComponentChecks.isEmptyContentType`, by how the model is written: a reference to an
+  empty group, `XsdParticle.m_bGroupRef`, is element-only). The value a constraint supplies goes into `$value` and
+  as a text node into the assertion tree (`XsdValidationRun.noteSuppliedText`, recorded and emptied like the
+  assertion types); with xsi:type it must be a valid default for that type (cvc-elt.5.1.1, `_isValidDefaultFor`).
 - XSD attributes: only `xsi:type`, `xsi:nil`, `xsi:schemaLocation` and `xsi:noNamespaceSchemaLocation` need neither
   an attribute use nor a wildcard (`XsdAttributeValidator.isExemptAttribute`, also for simple-typed elements); every
   `xml:*` attribute needs a use or a wildcard, under 1.0 and 1.1.

@@ -83,10 +83,8 @@ final class XsdInstanceValidator
   /**
    * Whether a text consists of XML white space only (space, tab, CR, LF). The
    * element-only content of cvc-complex-type.2.3 admits only character
-   * children that are white space in the sense of XML, and the
-   * white-space-tolerant readings of empty content and of a nilled element
-   * (XSD 1.0) use the same set; other Unicode white space (U+00A0, U+3000,
-   * ...) is character data.
+   * children that are white space in the sense of XML; other Unicode white
+   * space (U+00A0, U+3000, ...) is character data.
    *
    * @return <code>true</code> if the string is empty or consists of XML white
    *         space only.
@@ -173,9 +171,10 @@ final class XsdInstanceValidator
   }
 
   /**
-   * go-xslt <code>elementHasAnyText</code>: whether the element has any text
-   * children, whitespace included (the 1.1 reading of cvc-elt.3.2.1's "no
-   * character children").
+   * Whether the element has character children: any text child, white space
+   * included (white space is character content for value constraints, empty
+   * content and nilled elements in both versions). Comments and processing
+   * instructions are no character children.
    */
   private static boolean _elementHasAnyText (@NonNull final IXdmNode aElement)
   {
@@ -184,29 +183,6 @@ final class XsdInstanceValidator
     {
       final IXdmNode aChild = aElement.getChildAtIndex (i);
       if (aChild.isText () && !aChild.getValue ().isEmpty ())
-        return true;
-    }
-    return false;
-  }
-
-  /**
-   * Whether the element has content in the sense of the value constraint and
-   * nil rules: an element child, or a text child that is not whitespace only.
-   * Whitespace-only text alone counts as no content. Used for the emptiness
-   * of a nilled element (cvc-elt.3.2.1, together with
-   * {@link #_elementHasAnyText} under 1.1).
-   *
-   * @return <code>true</code> if there is such content.
-   */
-  private static boolean _elementHasContent (@NonNull final IXdmNode aElement)
-  {
-    final int nCount = aElement.getChildCount ();
-    for (int i = 0; i < nCount; i++)
-    {
-      final IXdmNode aChild = aElement.getChildAtIndex (i);
-      if (aChild.isElement ())
-        return true;
-      if (aChild.isText () && !_isBlank (aChild.getValue ()))
         return true;
     }
     return false;
@@ -442,6 +418,35 @@ final class XsdInstanceValidator
   static boolean hasValueConstraintContent (@NonNull final IXdmNode aElement)
   {
     return _hasChildElements (aElement) || _elementHasAnyText (aElement);
+  }
+
+  /**
+   * go-xslt <code>constraintText</code>: the {lexical form} of the value
+   * constraint of a declaration: the value written in the schema, normalised
+   * as the declared type says (for a union as the member that accepts it; for
+   * content that is not simple not at all).
+   *
+   * @param aRun
+   *        The validation run.
+   * @param aDecl
+   *        The declaration, with a default or fixed value.
+   * @param aElement
+   *        The element, to resolve prefixes.
+   * @return The normalised value.
+   */
+  @NonNull
+  static String constraintText (@NonNull final XsdValidationRun aRun,
+                                @NonNull final XsdElementDecl aDecl,
+                                @NonNull final IXdmNode aElement)
+  {
+    final String sValue = aDecl.m_bHasFixed ? aDecl.m_sFixed : aDecl.m_sDefault;
+    XsdSimpleType aST = XsdComponentParser.simpleContentType (aDecl.m_aType);
+    // A member of a union can be a union again
+    while (aST != null && aST != XsdSimpleType.ABSENT && aST.m_eVariety == EXsdVariety.UNION)
+      aST = XsdTypeDefinition.acceptingMember (aST, sValue, aElement, aRun.getSchema ().getVersion ());
+    if (aST == null || aST == XsdSimpleType.ABSENT)
+      return sValue;
+    return XsdWhiteSpace.apply (aST.effectiveWhiteSpace (), sValue);
   }
 
   /**
@@ -1162,7 +1167,6 @@ final class XsdInstanceValidator
       soft (aRun, ex, aElement);
     }
     final ICommonsList <IXdmNode> aKids = _childElements (aElement);
-    final boolean b11 = aRun.isXsd11 ();
     switch (aType.m_eKind)
     {
       case EMPTY:
@@ -1178,9 +1182,10 @@ final class XsdInstanceValidator
         }
         if (!aKids.isEmpty () || _hasNonWSText (aElement))
           throw XsdCompiler.invalid ("cvc-complex-type.2.1", "element must be empty");
-        // 1.1 cvc-complex-type 2.1 forbids every character information item in
-        // empty content - whitespace included
-        if (b11 && !elementText (aElement).isEmpty ())
+        // cvc-complex-type 2.1 (1.1: 1.1) forbids every character information
+        // item in empty content, white space included, in both versions (no
+        // 1.0 case of the W3C suite asks for tolerance)
+        if (_elementHasAnyText (aElement))
           throw XsdCompiler.invalid ("cvc-complex-type.2.1", "empty content admits no character data at all");
         break;
       case SIMPLE:
@@ -1190,6 +1195,7 @@ final class XsdInstanceValidator
         {
           final String sText = _effectiveSimpleText (aRun, aDecl, aElement, aType.m_aSimpleType);
           XsdSimpleTypeValidator.validateIn (aType.m_aSimpleType, sText, aElement, aRun.getSchema ().getVersion ());
+          aRun.noteSuppliedText (aDecl, aElement);
           aRun.annotateAssertType (aElement, aType.m_aSimpleType);
           aRun.noteIDValues (aType.m_aSimpleType, sText, _idBindingParent (aElement), aElement);
         }
@@ -1197,12 +1203,14 @@ final class XsdInstanceValidator
       case ELEMENT_ONLY:
         if (_hasNonWSText (aElement))
           throw XsdCompiler.invalid ("cvc-complex-type.2.3", "element-only content must not contain character data");
-        // An empty particle is the empty {content type} per the mapping rules
-        // - and 1.1's cvc-complex-type 2.1 forbids even whitespace there
-        if (b11 &&
-            !elementText (aElement).isEmpty () &&
+        // A model such as <xs:sequence/> is the empty {content type} per the
+        // mapping rules (how it is written, not what it matches), so white
+        // space is not allowed there either, in both versions. With element
+        // children the model itself says no.
+        if (aKids.isEmpty () &&
+            _elementHasAnyText (aElement) &&
             aRun.getSchema ().effectiveOpenContent (aType) == null &&
-            XsdComponentChecks.isEmptyParticle (aRun.getSchema ().effectiveParticle (aType)))
+            XsdComponentChecks.isEmptyContentType (aType))
           throw XsdCompiler.invalid ("cvc-complex-type.2.1", "empty content admits no character data at all");
         if (_validateChildrenOrMismatch (aRun, aType, aElement, aKids, aScopes))
           return;
@@ -1329,6 +1337,7 @@ final class XsdInstanceValidator
         throw XsdCompiler.invalid ("cvc-type.3.1.2", "simple-typed element must not have child elements");
       final String sText = _effectiveSimpleText (aRun, aDecl, aElement, aST);
       XsdSimpleTypeValidator.validateIn (aST, sText, aElement, aRun.getSchema ().getVersion ());
+      aRun.noteSuppliedText (aDecl, aElement);
       aRun.annotateAssertType (aElement, aST);
       aRun.noteIDValues (aST, sText, _idBindingParent (aElement), aElement);
       return;
@@ -1439,8 +1448,10 @@ final class XsdInstanceValidator
    * descendants.</li>
    * <li>An element that is not nilled is validated against the governing
    * type, one level deeper in the run's depth count.</li>
-   * <li>Fixed value: a mixed-content element with a fixed value must have no
-   * element children (cvc-elt.5.2.2.1); an element without element children
+   * <li>Value constraints: an element with a fixed value must have no element
+   * children (cvc-elt.5.2.2.1); the value constraint that supplies the content
+   * of an element with xsi:type must be a valid default for that type
+   * (cvc-elt.5.1.1); an element without element children
    * but with character children (whitespace only included) must equal the
    * fixed value in the value space of its simple content type, or that of one
    * of <code>aExtraFixed</code> (cvc-elt.5.2.2.2). Absent content is not
@@ -1512,10 +1523,9 @@ final class XsdInstanceValidator
         throw XsdCompiler.invalid ("cvc-elt.3.1", "element " + aDecl.m_aName + " is not nillable");
       if (isNilled (aElement))
       {
-        // cvc-elt.3.2.1 demands no character children at all - under 1.1 even
-        // pure whitespace nils the nil; 1.0 keeps the whitespace-tolerant
-        // reading
-        if (_elementHasContent (aElement) || (aRun.isXsd11 () && _elementHasAnyText (aElement)))
+        // cvc-elt.3.2.1 (1.1: 3.2.3.1) demands no character children at all,
+        // white space included, in both versions
+        if (hasValueConstraintContent (aElement))
           throw XsdCompiler.invalid ("cvc-elt.3.2.1", "nilled element " + aDecl.m_aName + " must be empty");
         // cvc-elt.3.2.2: a nilled element must not carry a fixed value constraint
         if (aDecl.m_bHasFixed)
@@ -1575,16 +1585,35 @@ final class XsdInstanceValidator
     // content must have that exact value (compared in the type's value space).
     // When the content model holds several same-named declarations with
     // different fixed values, matching any of them is enough. cvc-elt.5.2.2.1:
-    // an element with a fixed value and mixed content must have no element
-    // children at all - the fixed value is the whole content.
+    // an element with a fixed value must have no element children at all,
+    // whatever its type (an element-only one can govern it through xsi:type or
+    // a type alternative) - the fixed value is the whole content.
     if (aDecl.m_bHasFixed && _hasChildElements (aElement))
-      if (aType instanceof final XsdComplexType aCT && aCT.m_eKind == EXsdContentKind.MIXED)
-        throw XsdCompiler.invalid ("cvc-elt.5.2.2.1",
-                                   "element " + aDecl.m_aName.local () + " has a fixed value and must have no element children");
-    if (aDecl.m_bHasFixed && !_hasChildElements (aElement) && _elementHasAnyText (aElement))
+      throw XsdCompiler.invalid ("cvc-elt.5.2.2.1",
+                                 "element " + aDecl.m_aName.local () + " has a fixed value and must have no element children");
+    // cvc-elt.5.1.1: where the value constraint supplies the content and
+    // xsi:type the type, the one must be a valid default for the other (a type
+    // alternative is no instance-specified type)
+    if (sXsiType != null &&
+        (aDecl.m_bHasFixed || aDecl.m_bHasDefault) &&
+        !bNilled &&
+        !hasValueConstraintContent (aElement) &&
+        !_isValidDefaultFor (aRun, aDecl, aType, aElement))
+      throw XsdCompiler.invalid ("cvc-elt.5.1.1",
+                                 "the value constraint of element " +
+                                                  aDecl.m_aName.local () +
+                                                  " is not a valid default for its xsi:type");
+    // The clause has a case for simple content (compared by value, white space
+    // normalised as the type says) and one for mixed content (the initial value
+    // must match as it is written); xsi:type can also bring in an element-only
+    // type, whose white space is not compared with anything
+    final XsdSimpleType aST = XsdComponentParser.simpleContentType (aType);
+    if (aDecl.m_bHasFixed &&
+        (aST != null || (aType instanceof final XsdComplexType aCT && aCT.m_eKind == EXsdContentKind.MIXED)) &&
+        !_hasChildElements (aElement) &&
+        _elementHasAnyText (aElement))
     {
       final String sContent = elementText (aElement);
-      final XsdSimpleType aST = XsdComponentParser.simpleContentType (aType);
       boolean bEqual = _fixedMatches (aST, sContent, aDecl.m_sFixed, aRun.getSchema ().getVersion ());
       if (aExtraFixed != null)
         for (final String sAlt : aExtraFixed)
@@ -1599,9 +1628,35 @@ final class XsdInstanceValidator
   }
 
   /**
+   * go-xslt <code>validDefaultFor</code>: whether the value constraint of a
+   * declaration is a valid default for the type the element names with
+   * xsi:type (Element Default Valid (Immediate): 1.0 3.3.6, 1.1 3.3.6.2), as far
+   * as validating the element against the type has not decided it: that the
+   * value is valid for simple content was checked there, and so was that the
+   * particle of a mixed type is emptiable, since the element matched it without
+   * children. Element-only and empty content are no valid default; an atomic
+   * value must be in the lexical space as it stands, without the normalisation
+   * the element's own content gets (" x " is no xs:token).
+   */
+  private static boolean _isValidDefaultFor (@NonNull final XsdValidationRun aRun,
+                                             @NonNull final XsdElementDecl aDecl,
+                                             @Nullable final IXsdType aType,
+                                             @NonNull final IXdmNode aElement)
+  {
+    if (aType instanceof final XsdComplexType aCT && aCT.m_eKind != EXsdContentKind.SIMPLE)
+      return aCT.m_eKind == EXsdContentKind.MIXED;
+    // For a list or union the answer of the validation is kept
+    final XsdSimpleType aST = XsdComponentParser.simpleContentType (aType);
+    if (aST == null || aST == XsdSimpleType.ABSENT || aST.m_eVariety != EXsdVariety.ATOMIC)
+      return true;
+    final String sValue = constraintText (aRun, aDecl, aElement);
+    return XsdWhiteSpace.apply (aST.effectiveWhiteSpace (), sValue).equals (sValue);
+  }
+
+  /**
    * Whether element content equals a fixed value: in the value space of the
-   * simple content type if there is one, otherwise by comparing the two
-   * strings after whitespace collapsing.
+   * simple content type if there is one, otherwise (mixed content, cvc-elt
+   * 5.2.2.2.1) as written, without normalisation.
    */
   private static boolean _fixedMatches (@Nullable final XsdSimpleType aType,
                                         @NonNull final String sContent,
@@ -1610,7 +1665,7 @@ final class XsdInstanceValidator
   {
     if (aType != null)
       return XsdSimpleTypeValidator.fixedEqual (aType, sContent, sFixed, eVersion);
-    return XsdLexHelper.lexEqualCollapsed (sContent, sFixed);
+    return sContent.equals (sFixed);
   }
 
   /**

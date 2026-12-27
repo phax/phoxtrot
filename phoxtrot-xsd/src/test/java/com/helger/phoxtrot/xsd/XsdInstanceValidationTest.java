@@ -321,8 +321,8 @@ public final class XsdInstanceValidationTest
 
   /**
    * Element-only content admits only XML white space (space, tab, CR, LF) as character children
-   * (cvc-complex-type.2.3); other Unicode white space is character data. The same set is used for the
-   * white-space-tolerant 1.0 readings of empty content (cvc-complex-type.2.1) and of a nilled element (cvc-elt.3.2.1).
+   * (cvc-complex-type.2.3); other Unicode white space is character data. Empty content (cvc-complex-type.2.1) and a
+   * nilled element (cvc-elt.3.2.1) admit no character children at all, XML white space included, in both versions.
    */
   @Test
   public void testOnlyXmlWhiteSpaceIsWhiteSpace ()
@@ -338,11 +338,8 @@ public final class XsdInstanceValidationTest
       // XML white space stays white space
       assertEquals (sVer, "", _firstErrorCode (aSchema, "<eBase> &#x9;&#xA;&#xD;<a>x</a> </eBase>"));
       assertEquals (sVer, "", _firstErrorCode (aSchema, "<eNilCT" + sXsi + " xsi:nil='true'/>"));
-      if (eVersion == EXsdVersion.V10)
-      {
-        assertEquals (sVer, "", _firstErrorCode (aSchema, "<eEmpty> &#x9;&#xA;&#xD;</eEmpty>"));
-        assertEquals (sVer, "", _firstErrorCode (aSchema, "<eNilCT" + sXsi + " xsi:nil='true'> &#x9;</eNilCT>"));
-      }
+      assertEquals (sVer, "cvc-complex-type.2.1", _firstErrorCode (aSchema, "<eEmpty> &#x9;&#xA;&#xD;</eEmpty>"));
+      assertEquals (sVer, "cvc-elt.3.2.1", _firstErrorCode (aSchema, "<eNilCT" + sXsi + " xsi:nil='true'> &#x9;</eNilCT>"));
       for (final String sSpace : aNonXmlSpaces)
       {
         // Unicode white space that is no XML white space is character data

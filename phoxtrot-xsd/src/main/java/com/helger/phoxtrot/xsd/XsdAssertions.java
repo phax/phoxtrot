@@ -181,7 +181,12 @@ final class XsdAssertions
   {
     final XsdSimpleType aType = aRun.getAssertType (aSrc);
     if (aType != null)
-      aCopy.setSchemaType (aRun.getAssertSchemaType (aType, aSrc.getStringValue (), aSrc));
+    {
+      // An element whose value constraint supplied the value: that value
+      // selects the union member
+      final String sSupplied = aSrc.isElement () ? aRun.getSuppliedText (aSrc) : null;
+      aCopy.setSchemaType (aRun.getAssertSchemaType (aType, sSupplied != null ? sSupplied : aSrc.getStringValue (), aSrc));
+    }
   }
 
   /**
@@ -262,6 +267,15 @@ final class XsdAssertions
     // being validated
     if (!bRoot)
       _annotate (aRun, ret, aSrc);
+    // "Where a fixed or default value for an element is defined in the schema,
+    // and the element takes this default value, a text node will be created
+    // to contain the value" (XDM 6.2.4, which 3.13.4.1 clause 1.3 refers to).
+    // That is said of simple content; for mixed content it is left open, and
+    // nothing is supplied. An element with a supplied value has no element or
+    // text children of its own.
+    final String sSupplied = aRun.getSuppliedText (aSrc);
+    if (sSupplied != null && !sSupplied.isEmpty ())
+      ret.appendChild (IXdmNode.createText (sSupplied));
     return ret;
   }
 
@@ -491,7 +505,14 @@ final class XsdAssertions
     // (clause 2.3.2)
     XdmSequence aValue = XdmSequence.EMPTY;
     if (!bNilled && aType.m_eKind == EXsdContentKind.SIMPLE && aType.m_aSimpleType != null)
-      aValue = _typedValueOf (aType.m_aSimpleType, XsdInstanceValidator.elementText (aElement), aRun.getSchema ().getVersion ());
+    {
+      // The [schema actual value] (clause 2.3.1): the value a value constraint
+      // supplied, if it did
+      final String sSupplied = aRun.getSuppliedText (aElement);
+      aValue = _typedValueOf (aType.m_aSimpleType,
+                              sSupplied != null ? sSupplied : XsdInstanceValidator.elementText (aElement),
+                              aRun.getSchema ().getVersion ());
+    }
     final IXdmNode aTree = _assertTree (aRun, aElement);
     for (final XsdAssertion aAssert : aAsserts)
     {

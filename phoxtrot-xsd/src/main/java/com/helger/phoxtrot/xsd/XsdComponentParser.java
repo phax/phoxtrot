@@ -1311,7 +1311,9 @@ final class XsdComponentParser
           }
           if (aGroup == null)
             throw XsdCompiler.invalid ("", "unresolved group ref " + sRef);
-          return new XsdParticle (nMin, nMax, aGroup);
+          final XsdParticle ret = new XsdParticle (nMin, nMax, aGroup);
+          ret.m_bGroupRef = true;
+          return ret;
         }
         case "element":
         {

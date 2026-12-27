@@ -317,6 +317,83 @@ final class XsdTestSupport
   }
 
   /**
+   * An instance and the rule it violates: "" when it is valid, otherwise a
+   * text the code of its first error contains (go-xslt <code>wsCase</code>).
+   *
+   * @param instance
+   *        The instance document.
+   * @param rule
+   *        The expected rule.
+   */
+  record CodeCase (@NonNull String instance, @NonNull String rule)
+  {}
+
+  /**
+   * Compile a schema under each selected version and check every instance
+   * (go-xslt <code>wsCheck</code>, <code>check11</code>): valid when the rule
+   * is empty, otherwise invalid with a first error whose code contains the
+   * rule. With <code>bBothPaths</code> the validity is also checked through
+   * the schema-aware validation of a parsed tree.
+   *
+   * @param sWhat
+   *        What is tested, for the failure message.
+   * @param sSchema
+   *        The schema document.
+   * @param nVer
+   *        The versions, as for {@link #versionsOf(int)}.
+   * @param bBothPaths
+   *        <code>true</code> to check {@link IXdmSchemaSet#validateDocument}
+   *        too.
+   * @param aCases
+   *        The cases.
+   */
+  static void assertCodeCases (@NonNull final String sWhat,
+                               @NonNull final String sSchema,
+                               final int nVer,
+                               final boolean bBothPaths,
+                               @NonNull final Iterable <CodeCase> aCases)
+  {
+    final ICommonsList <String> aWrong = new CommonsArrayList <> ();
+    for (final EXsdVersion eVersion : versionsOf (nVer))
+    {
+      final Compiled aCompiled = compile (sSchema, null, eVersion);
+      assertTrue (sWhat + "/" + eVersion.getID () + ": " + aCompiled.message (), aCompiled.verdict () == EVerdict.VALID);
+      final IXdmSchemaSet aSet = bBothPaths ? XsdSchemaProvider.createSchemaSet (aCompiled.schema ()) : null;
+      for (final CodeCase aCase : aCases)
+      {
+        final String sLabel = aCase.instance () + "/" + eVersion.getID ();
+        final boolean bWantValid = aCase.rule ().isEmpty ();
+        final XsdValidationResult aResult = aCompiled.schema ().validateText (aCase.instance ());
+        if (aResult.valid () != bWantValid)
+          aWrong.add (sLabel + ": valid=" + aResult.valid () + " " + aResult.errors () + ", want '" + aCase.rule () + "'");
+        else
+          if (!bWantValid && !aResult.errors ().getFirstOrNull ().code ().contains (aCase.rule ()))
+            aWrong.add (sLabel + ": rule '" + aResult.errors ().getFirstOrNull ().code () + "', want '" + aCase.rule () + "'");
+        if (aSet != null)
+        {
+          boolean bValid = true;
+          try
+          {
+            aSet.validateDocument (new XdmParser ().parse (aCase.instance ()));
+          }
+          catch (final XdmValidationException ex)
+          {
+            bValid = false;
+          }
+          catch (final XdmParseException ex)
+          {
+            aWrong.add (sLabel + ": not parsed: " + ex.getMessage ());
+            continue;
+          }
+          if (bValid != bWantValid)
+            aWrong.add (sLabel + ": validateDocument valid=" + bValid);
+        }
+      }
+    }
+    assertTrue (sWhat + ": " + aWrong, aWrong.isEmpty ());
+  }
+
+  /**
    * Compile a schema under each selected version and check the validity of
    * every instance twice: with {@link XsdSchema#validateText(String)} and with
    * the schema-aware validation of a parsed tree
