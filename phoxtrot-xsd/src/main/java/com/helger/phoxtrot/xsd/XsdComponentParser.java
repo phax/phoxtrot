@@ -452,6 +452,8 @@ final class XsdComponentParser
       aUse.m_sFixed = sFixed;
       aUse.m_bHasFixed = true;
     }
+    if (aUse.m_bHasDefault || aUse.m_bHasFixed)
+      aUse.m_aValueConstraintScope = XsdNodes.namespaceScopeOf (aNode);
     if (aUse.m_bProhibited && aUse.m_bHasFixed)
     {
       // XSD 1.1 makes prohibited + fixed a schema error; in 1.0 the fixed use
@@ -476,6 +478,7 @@ final class XsdComponentParser
           aUse.m_sDefault = aUse.m_aDecl.m_sDefault;
           aUse.m_bHasDefault = true;
         }
+      aUse.m_aValueConstraintScope = aUse.m_aDecl.m_aValueConstraintScope;
     }
     // au-props-correct.2: a reference may repeat the declaration's fixed value
     // but not change it, nor turn it into a default

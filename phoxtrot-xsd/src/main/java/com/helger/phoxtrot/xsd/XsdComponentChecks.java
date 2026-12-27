@@ -16,6 +16,8 @@
  */
 package com.helger.phoxtrot.xsd;
 
+import java.util.Map;
+
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
@@ -822,13 +824,22 @@ final class XsdComponentChecks
 
   /**
    * go-xslt <code>checkAttrGroupCycles</code>: named attribute groups may not reference one another
-   * cyclically (XSD 1.0 only).
+   * cyclically in XSD 1.0 (src-attribute_group.3). XSD 1.1 allows it (section 3.6.2.1): the groups
+   * of a cycle are completed by {@link #closeAttrGroups} with the graph returned here.
+   *
+   * @param aDocs
+   *        The schema documents.
+   * @param eVersion
+   *        The XSD version.
+   * @return In XSD 1.1, the groups each named attribute group refers to if some refer to each other
+   *         in a circle; otherwise <code>null</code>.
+   * @throws XsdInvalidException
+   *         for a cycle in XSD 1.0
    */
-  static void checkAttrGroupCycles (@NonNull final ICommonsList <XsdSchemaDocument> aDocs,
-                                    @NonNull final EXsdVersion eVersion)
+  @Nullable
+  static ICommonsMap <XsdName, ICommonsList <XsdName>> checkAttrGroupCycles (@NonNull final ICommonsList <XsdSchemaDocument> aDocs,
+                                                                             @NonNull final EXsdVersion eVersion)
   {
-    if (eVersion != EXsdVersion.V10)
-      return;
     final ICommonsOrderedMap <XsdName, ICommonsList <XsdName>> aGraph = new CommonsLinkedHashMap <> ();
     for (final XsdSchemaDocument aSD : aDocs)
       for (final IXdmNode aChild : XsdNodes.children (aSD.m_aElement))
@@ -875,7 +886,11 @@ final class XsdComponentChecks
         final XsdName aTarget = aEdges.get (nIndex);
         final Integer aState = aColour.get (aTarget);
         if (aState != null && aState.intValue () == 1)
-          throw XsdCompiler.invalid ("", "circular attributeGroup reference");
+        {
+          if (eVersion == EXsdVersion.V10)
+            throw XsdCompiler.invalid ("", "circular attributeGroup reference");
+          return aGraph;
+        }
         if (aState == null)
         {
           aColour.put (aTarget, Integer.valueOf (1));
@@ -884,6 +899,61 @@ final class XsdComponentChecks
         }
       }
     }
+    return null;
+  }
+
+  /**
+   * go-xslt <code>closeAttrGroups</code>: complete the attribute groups where some refer to each
+   * other in a circle, which XSD 1.1 allows (section 3.6.2.1: "all attribute groups in the cycle of
+   * references are included"). Each group gets the attribute uses and the intersected wildcards of
+   * every group it reaches by references, at any remove. The groups are read as built and all are
+   * replaced at the end, so the order does not matter. Iterative.
+   *
+   * @param aGraph
+   *        The groups each group refers to, from {@link #checkAttrGroupCycles}.
+   * @param aAttrGroups
+   *        The built attribute groups by name.
+   * @throws XsdInvalidException
+   *         if two distinct attribute uses of one name come together (ct-props-correct.4)
+   */
+  static void closeAttrGroups (@NonNull final ICommonsMap <XsdName, ICommonsList <XsdName>> aGraph,
+                               @NonNull final ICommonsMap <XsdName, XsdAttributeGroup> aAttrGroups)
+  {
+    final ICommonsMap <XsdName, XsdAttributeGroup> aClosed = new CommonsHashMap <> ();
+    for (final Map.Entry <XsdName, XsdAttributeGroup> aEntry : aAttrGroups.entrySet ())
+    {
+      final ICommonsList <XsdAttributeUse> aUses = new CommonsArrayList <> ();
+      final ICommonsMap <XsdName, XsdAttributeUse> aByName = new CommonsHashMap <> ();
+      XsdWildcard aWC = null;
+      final ICommonsSet <XsdName> aSeen = new CommonsHashSet <> ();
+      final ICommonsList <XsdName> aStack = new CommonsArrayList <> (aEntry.getKey ());
+      aSeen.add (aEntry.getKey ());
+      while (aStack.isNotEmpty ())
+      {
+        final XsdName aName = aStack.removeLast ();
+        final XsdAttributeGroup aAG = aAttrGroups.get (aName);
+        if (aAG == null)
+          continue;
+        for (final XsdAttributeUse aUse : aAG.m_aUses)
+        {
+          final XsdAttributeUse aPrev = aByName.putIfAbsent (aUse.m_aDecl.m_aName, aUse);
+          if (aPrev == null)
+            aUses.add (aUse);
+          else
+            if (aPrev != aUse)
+              throw XsdCompiler.invalid ("ct-props-correct.4", "duplicate attribute " + aUse.m_aDecl.m_aName);
+        }
+        aWC = XsdComponentParser.intersectWildcards (aWC, aAG.m_aWildcard, true);
+        final ICommonsList <XsdName> aRefs = aGraph.get (aName);
+        if (aRefs != null)
+          for (final XsdName aRef : aRefs)
+            if (aSeen.add (aRef))
+              aStack.add (aRef);
+      }
+      aClosed.put (aEntry.getKey (), new XsdAttributeGroup (aUses, aWC));
+    }
+    for (final Map.Entry <XsdName, XsdAttributeGroup> aEntry : aClosed.entrySet ())
+      aAttrGroups.get (aEntry.getKey ()).assignFrom (aEntry.getValue ());
   }
 
   /**

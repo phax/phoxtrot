@@ -124,20 +124,20 @@ public final class XsdSimpleTypeValidatorTest
   {
     final XsdSimpleType aDecimal = _type ("<xs:simpleType name=\"t\"><xs:restriction base=\"xs:decimal\"/></xs:simpleType>",
                                           EXsdVersion.V11);
-    assertTrue (XsdSimpleTypeValidator.fixedEqual (aDecimal, "2", " 2.0 ", EXsdVersion.V11));
-    assertFalse (XsdSimpleTypeValidator.fixedEqual (aDecimal, "2", "3", EXsdVersion.V11));
+    assertTrue (XsdSimpleTypeValidator.fixedEqual (aDecimal, "2", null, " 2.0 ", null, EXsdVersion.V11));
+    assertFalse (XsdSimpleTypeValidator.fixedEqual (aDecimal, "2", null, "3", null, EXsdVersion.V11));
     final XsdSimpleType aString = _type ("<xs:simpleType name=\"t\"><xs:restriction base=\"xs:string\"/></xs:simpleType>",
                                          EXsdVersion.V11);
-    assertTrue (XsdSimpleTypeValidator.fixedEqual (aString, "   1  2", "   1  2", EXsdVersion.V11));
-    assertFalse (XsdSimpleTypeValidator.fixedEqual (aString, "   1  2", " 1 2", EXsdVersion.V11));
+    assertTrue (XsdSimpleTypeValidator.fixedEqual (aString, "   1  2", null, "   1  2", null, EXsdVersion.V11));
+    assertFalse (XsdSimpleTypeValidator.fixedEqual (aString, "   1  2", null, " 1 2", null, EXsdVersion.V11));
     final XsdSimpleType aList = _type ("<xs:simpleType name=\"t\"><xs:list itemType=\"xs:int\"/></xs:simpleType>", EXsdVersion.V11);
-    assertTrue (XsdSimpleTypeValidator.fixedEqual (aList, "1 02", " 01   2 ", EXsdVersion.V11));
-    assertFalse (XsdSimpleTypeValidator.fixedEqual (aList, "1 2", "1 2 3", EXsdVersion.V11));
+    assertTrue (XsdSimpleTypeValidator.fixedEqual (aList, "1 02", null, " 01   2 ", null, EXsdVersion.V11));
+    assertFalse (XsdSimpleTypeValidator.fixedEqual (aList, "1 2", null, "1 2 3", null, EXsdVersion.V11));
     final XsdSimpleType aUnion = _type ("<xs:simpleType name=\"t\"><xs:union memberTypes=\"xs:int xs:boolean\"/></xs:simpleType>",
                                         EXsdVersion.V11);
-    assertTrue (XsdSimpleTypeValidator.fixedEqual (aUnion, "1", "01", EXsdVersion.V11));
+    assertTrue (XsdSimpleTypeValidator.fixedEqual (aUnion, "1", null, "01", null, EXsdVersion.V11));
     // 1 is an int, true a boolean: different members
-    assertFalse (XsdSimpleTypeValidator.fixedEqual (aUnion, "1", "true", EXsdVersion.V11));
+    assertFalse (XsdSimpleTypeValidator.fixedEqual (aUnion, "1", null, "true", null, EXsdVersion.V11));
     assertNotNull (XsdSimpleTypeValidator.firstMemberRaw (aUnion, "true", EXsdVersion.V11));
     assertNull (XsdSimpleTypeValidator.firstMemberRaw (aUnion, "x", EXsdVersion.V11));
   }
@@ -183,18 +183,18 @@ public final class XsdSimpleTypeValidatorTest
     assertTrue (_valid (aSelf, "12", EXsdVersion.V10));
     assertFalse (_valid (aSelf, "x", EXsdVersion.V10));
     assertNotNull (XsdSimpleTypeValidator.firstMemberRaw (aSelf, "12", EXsdVersion.V10));
-    assertTrue (XsdSimpleTypeValidator.fixedEqual (aSelf, "12", "012", EXsdVersion.V10));
+    assertTrue (XsdSimpleTypeValidator.fixedEqual (aSelf, "12", null, "012", null, EXsdVersion.V10));
     final XsdSimpleType aPair = _type ("<xs:simpleType name=\"t\"><xs:union memberTypes=\"u xs:int\"/></xs:simpleType>" +
                                        "<xs:simpleType name=\"u\"><xs:union memberTypes=\"t xs:boolean\"/></xs:simpleType>",
                                        EXsdVersion.V10);
     assertTrue (_valid (aPair, "true", EXsdVersion.V10));
     assertTrue (_valid (aPair, "7", EXsdVersion.V10));
     assertFalse (_valid (aPair, "x", EXsdVersion.V10));
-    assertTrue (XsdSimpleTypeValidator.fixedEqual (aPair, "7", "07", EXsdVersion.V10));
+    assertTrue (XsdSimpleTypeValidator.fixedEqual (aPair, "7", null, "07", null, EXsdVersion.V10));
     // The cycle collapses to the members that do not lead back, in member
     // order (boolean, int), so "1" is the boolean true like "true"
-    assertTrue (XsdSimpleTypeValidator.fixedEqual (aPair, "true", "1", EXsdVersion.V10));
-    assertFalse (XsdSimpleTypeValidator.fixedEqual (aPair, "true", "2", EXsdVersion.V10));
+    assertTrue (XsdSimpleTypeValidator.fixedEqual (aPair, "true", null, "1", null, EXsdVersion.V10));
+    assertFalse (XsdSimpleTypeValidator.fixedEqual (aPair, "true", null, "2", null, EXsdVersion.V10));
     // Many members that all lead back: linear, not exponential
     final StringBuilder aSB = new StringBuilder ("<xs:simpleType name=\"t\"><xs:union memberTypes=\"");
     for (int i = 0; i < 40; i++)

@@ -1528,24 +1528,31 @@ final class XsdInstanceValidator
     if (sXsiType != null)
     {
       final IXsdType aXsiType = resolveInstanceType (aRun, aElement, sXsiType);
-      // cvc-elt.4.3: an xsi:type must be validly derived from the element's
-      // declared type
-      if (aDecl.m_aType != null && !XsdDerivation.derivesFrom (aXsiType, aDecl.m_aType))
+      // The xsi:type overrides the selected type definition (1.1 cvc-elt.4):
+      // the type that the XSD 1.1 type alternatives select, else the declared
+      // type (1.0 cvc-elt.4.3)
+      IXsdType aSelected = aDecl.m_aType;
+      final IXsdType aAlternative = _selectAlternativeType (aRun, aDecl, aElement);
+      if (aAlternative != null)
+        aSelected = aAlternative;
+      // cvc-elt.4.3: an xsi:type must be validly derived from the selected
+      // type
+      if (aSelected != null && !XsdDerivation.derivesFrom (aXsiType, aSelected))
         throw XsdCompiler.invalid ("cvc-elt.4.3",
                                    "xsi:type is not derived from the declared type of " + aDecl.m_aName);
       // @block on the element forbids xsi:type substitution by a blocked
       // derivation method (restriction/extension). cvc-elt.4.3 tests the
-      // element's {disallowed substitutions} together with the declared
+      // element's {disallowed substitutions} together with the selected
       // type's {prohibited substitutions} - a complex type's @block bars
       // substitution by that method just as the element's own @block does.
       ICommonsSet <String> aBlocked = aDecl.m_aBlocked;
-      if (aDecl.m_aType instanceof final XsdComplexType aDeclCT && !aDeclCT.m_aBlock.isEmpty ())
+      if (aSelected instanceof final XsdComplexType aSelectedCT && !aSelectedCT.m_aBlock.isEmpty ())
       {
         aBlocked = new CommonsHashSet <> (aDecl.m_aBlocked);
-        aBlocked.addAll (aDeclCT.m_aBlock);
+        aBlocked.addAll (aSelectedCT.m_aBlock);
       }
-      if (!aBlocked.isEmpty () && aXsiType != aDecl.m_aType)
-        for (final String sMethod : XsdDerivation.derivationMethodsTo (aXsiType, aDecl.m_aType))
+      if (!aBlocked.isEmpty () && aXsiType != aSelected)
+        for (final String sMethod : XsdDerivation.derivationMethodsTo (aXsiType, aSelected))
           if (aBlocked.contains (sMethod))
             throw XsdCompiler.invalid ("cvc-elt.4.3",
                                        "xsi:type substitution by " + sMethod + " is blocked on " + aDecl.m_aName);
@@ -1564,6 +1571,12 @@ final class XsdInstanceValidator
       // does not matter
       if (!aDecl.m_bNillable)
         throw XsdCompiler.invalid ("cvc-elt.3.1", "element " + aDecl.m_aName + " is not nillable");
+      // cvc-elt.3.2: on a nillable element xsi:nil is false or true, an
+      // xs:boolean (white space collapsed); any other value satisfies none of
+      // the clauses
+      final String sNil = XsdWhiteSpace.collapse (XsdNodes.attrNS (aElement, XsdConstants.NS_XSI, "nil"));
+      if (!"true".equals (sNil) && !"1".equals (sNil) && !"false".equals (sNil) && !"0".equals (sNil))
+        throw XsdCompiler.invalid ("cvc-elt.3.2", "xsi:nil " + XsdLexHelper.quote (sNil) + " is not a valid xs:boolean");
       if (isNilled (aElement))
       {
         // cvc-elt.3.2.1 (1.1: 3.2.3.1) demands no character children at all,
@@ -1669,10 +1682,15 @@ final class XsdInstanceValidator
           _elementHasAnyText (aElement))
       {
         final String sContent = elementText (aElement);
-        boolean bEqual = _fixedMatches (aST, sContent, aDecl.m_sFixed, aRun.getSchema ().getVersion ());
+        boolean bEqual = _fixedMatches (aST,
+                                        sContent,
+                                        aElement,
+                                        aDecl.m_sFixed,
+                                        aDecl.m_aValueConstraintScope,
+                                        aRun.getSchema ().getVersion ());
         if (aExtraFixed != null)
           for (final String sAlt : aExtraFixed)
-            bEqual = bEqual || _fixedMatches (aST, sContent, sAlt, aRun.getSchema ().getVersion ());
+            bEqual = bEqual || _fixedMatches (aST, sContent, null, sAlt, null, aRun.getSchema ().getVersion ());
         if (!bEqual)
           throw XsdCompiler.invalid ("cvc-elt.5.2.2.2", "element " + aDecl.m_aName.local () + " must equal its fixed value");
       }
@@ -1727,11 +1745,13 @@ final class XsdInstanceValidator
    */
   private static boolean _fixedMatches (@Nullable final XsdSimpleType aType,
                                         @NonNull final String sContent,
+                                        @Nullable final IXdmNode aContentAt,
                                         @NonNull final String sFixed,
+                                        @Nullable final IXdmNode aFixedScope,
                                         @NonNull final EXsdVersion eVersion)
   {
     if (aType != null)
-      return XsdSimpleTypeValidator.fixedEqual (aType, sContent, sFixed, eVersion);
+      return XsdSimpleTypeValidator.fixedEqual (aType, sContent, aContentAt, sFixed, aFixedScope, eVersion);
     return sContent.equals (sFixed);
   }
 

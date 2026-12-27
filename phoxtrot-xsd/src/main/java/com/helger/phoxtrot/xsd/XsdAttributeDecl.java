@@ -21,6 +21,7 @@ import org.jspecify.annotations.NonNull;
 import com.helger.annotation.concurrent.NotThreadSafe;
 import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.ICommonsList;
+import com.helger.phoxtrot.xdm.IXdmNode;
 
 /**
  * A compiled attribute declaration - go-xslt <code>AttributeDecl</code>.
@@ -41,6 +42,12 @@ final class XsdAttributeDecl
   String m_sFixed = "";
   boolean m_bHasDefault;
   boolean m_bHasFixed;
+  /**
+   * The namespaces in scope at the declaration, for a value constraint of an
+   * xs:QName or xs:NOTATION type, whose value is an expanded name;
+   * <code>null</code> without a value constraint.
+   */
+  IXdmNode m_aValueConstraintScope;
 
   XsdAttributeDecl (@NonNull final XsdName aName)
   {

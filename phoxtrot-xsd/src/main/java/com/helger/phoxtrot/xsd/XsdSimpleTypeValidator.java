@@ -1190,18 +1190,27 @@ final class XsdSimpleTypeValidator
    *        The simple type.
    * @param sContent
    *        The instance value.
+   * @param aContentAt
+   *        The node whose namespaces an xs:QName or xs:NOTATION in the
+   *        instance value is read with; may be <code>null</code>.
    * @param sFixed
    *        The fixed value.
+   * @param aFixedScope
+   *        The namespaces in scope where the fixed value is written; may be
+   *        <code>null</code>. With both nodes a QName is compared as an
+   *        expanded name (its value), otherwise by its lexical.
    * @param eVersion
    *        The XSD version of the schema, for the lexical rules that differ.
    * @return <code>true</code> if equal.
    */
   static boolean fixedEqual (@NonNull final XsdSimpleType aType,
                              @NonNull final String sContent,
+                             @Nullable final IXdmNode aContentAt,
                              @NonNull final String sFixed,
+                             @Nullable final IXdmNode aFixedScope,
                              @NonNull final EXsdVersion eVersion)
   {
-    return _valuesEqualRecursive (aType, sContent, null, aType, sFixed, null, 0, eVersion);
+    return _valuesEqualRecursive (aType, sContent, aContentAt, aType, sFixed, aFixedScope, 0, eVersion);
   }
 
   /**
