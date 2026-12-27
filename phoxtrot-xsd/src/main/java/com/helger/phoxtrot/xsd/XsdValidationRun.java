@@ -86,6 +86,14 @@ final class XsdValidationRun
     /** The automaton of the model, built when the children of one must be followed. */
     XsdExplain.Nfa m_aNfa;
     boolean m_bNfaTried;
+    /**
+     * Whether the model has a wildcard particle as well as element particles,
+     * which may compete (see {@link XsdExplain#hasValidationPath}).
+     */
+    boolean m_bElementsAndWildcards;
+    /** The exact automaton of the model for the validation-path, built on first use. */
+    XsdExplain.Nfa m_aPathNfa;
+    boolean m_bPathNfaTried;
     final ICommonsMap <XsdName, ICommonsList <String>> m_aFixedsByName = new CommonsHashMap <> ();
     final ICommonsList <XsdWildcard> m_aSkipWc = new CommonsArrayList <> ();
     final ICommonsList <XsdWildcard> m_aLaxWc = new CommonsArrayList <> ();
@@ -962,7 +970,10 @@ final class XsdValidationRun
       }
       else
         if (aParticle.m_aTerm instanceof final XsdWildcard aWC)
+        {
           aModel.addWildcard (aWC);
+          aModel.m_bElementsAndWildcards = true;
+        }
         else
           if (aParticle.m_aTerm instanceof final XsdModelGroup aMG && aSeen.add (aMG))
             for (int i = aMG.m_aParticles.size () - 1; i >= 0; i--)
@@ -989,6 +1000,7 @@ final class XsdValidationRun
     if (ret.m_aDecls.isNotEmpty ())
       ret.m_aSplit = XsdDeclAttribution.splitNames (m_aSchema, ret.m_aParticle, ret.m_aDecls);
     _collectModel (ret);
+    ret.m_bElementsAndWildcards = ret.m_bElementsAndWildcards && ret.m_aDecls.isNotEmpty ();
     // Children admitted by the open-content wildcard are assessed per its
     // processContents, exactly like model wildcards
     if (ret.m_aOpenContent != null && ret.m_aOpenContent.m_aWildcard != null)

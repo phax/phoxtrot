@@ -829,6 +829,34 @@ final class XsdInstanceValidator
   }
 
   /**
+   * Whether children that the content model matches also have a
+   * validation-path in it (XSD 1.1 section 3.8.4.2,
+   * {@link XsdExplain#hasValidationPath}): an element particle takes a child
+   * before a wildcard that competes with it, so (any?, a) does not take
+   * &lt;a/&gt;&lt;a/&gt;. Only a model with element and wildcard particles can
+   * fail it; XSD 1.0 lets no wildcard compete with an element particle (Unique
+   * Particle Attribution). A model with open content, an xs:all (whose matcher
+   * prefers the element particles itself) and a model whose automaton cannot
+   * be built are left to the matcher.
+   */
+  private static boolean _hasValidationPath (@NonNull final XsdValidationRun aRun,
+                                             @NonNull final ChildModel aModel,
+                                             @NonNull final ICommonsList <IXdmNode> aKids)
+  {
+    if (!aRun.isXsd11 () ||
+        !aModel.m_bElementsAndWildcards ||
+        (aModel.m_aOpenContent != null && aModel.m_aOpenContent.m_aWildcard != null))
+      return true;
+    if (!aModel.m_bPathNfaTried)
+    {
+      aModel.m_aPathNfa = XsdExplain.buildValidationPathNfa (aModel.m_aParticle);
+      aModel.m_bPathNfaTried = true;
+    }
+    return aModel.m_aPathNfa == null ||
+           XsdExplain.hasValidationPath (aRun.getSchema (), aModel.m_aPathNfa, XsdContentMatcher.namesOf (aKids));
+  }
+
+  /**
    * go-xslt <code>validateChildren</code>: check the child element sequence
    * against the content model and validate each child against its governing
    * declaration.
@@ -846,7 +874,7 @@ final class XsdInstanceValidator
     final XsdMatchResult aMatch = XsdContentMatcher.contentMatchesOpen (aSchema, aParticle, aKids, aOC);
     if (!aMatch.decided ())
       throw new XsdUnsupportedException ("pathological content model - no verdict");
-    if (!aMatch.matched ())
+    if (!aMatch.matched () || !_hasValidationPath (aRun, aModel, aKids))
     {
       final XsdInvalidException aGeneric = _invalidAt ("cvc-complex-type.2.4",
                                                        "element " +
