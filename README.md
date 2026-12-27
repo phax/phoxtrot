@@ -11,15 +11,16 @@ A pure Java implementation of XPath 3.1 and XSLT 3.0, intended as an Apache 2.0 
 XML parsing is left to the JDK; everything on top of it, including an XML Schema 1.0 validator, is implemented here.
 
 Status: initially released.
-* The native XML Schema validator passes 99.99% of the applicable W3C xsdtests cases for XSD 1.0 (39,396 of 39,401) and XSD 1.1 (41,597 of 41,600);
+* The native XML Schema validator passes 99.99% of the applicable W3C xsdtests cases for XSD 1.0 (39,396 of 39,401) and XSD 1.1 (41,596 of 41,600);
   failing cases and the reasons: [xsd-native.md](phoxtrot-xsd-conformance/docs/accepted-failures/xsd-native.md).
-* The XPath 3.1 engine runs and passes **all** 22,401 applicable W3C QT3 test cases;
-  skipped cases and the reasons: [qt3.md](phoxtrot-xpath-conformance/docs/accepted-failures/qt3.md).
+* The XPath 3.1 engine passes 99.98% of the applicable W3C QT3 test cases (22,397 of 22,401; the 4 failing ones
+  expect the XPath 2.0 conversion of `xs:numeric` arguments in XPath 1.0 compatibility mode);
+  failing and skipped cases and the reasons: [qt3.md](phoxtrot-xpath-conformance/docs/accepted-failures/qt3.md).
 * The XSLT 3.0 engine passes 99.9% of the applicable W3C xslt30-test cases as a basic processor (8,642 of 8,647);
   failing cases and the reasons: [xslt30.md](phoxtrot-xslt-conformance/docs/accepted-failures/xslt30.md).
 
 Schema-awareness and streaming are available as opt-ins (streaming: the streamability analysis, streamed execution of guaranteed-streamable constructs and output written while it is built).
-XSLT 1.0 stylesheets run with backwards compatible behaviour (claimed by default; 8,754 of 8,762 cases with the claim), with the EXSLT - Common functions `exsl:node-set` and `exsl:object-type`.
+XSLT 1.0 stylesheets run with backwards compatible behaviour (claimed by default; 8,747 of 8,762 cases with the claim), with the EXSLT - Common functions `exsl:node-set` and `exsl:object-type`.
 A JAXP `TransformerFactory`, a W3C DOM bridge and a command line client (also as Docker image) are included.
 See [docs/PLAN.md](docs/PLAN.md) for the roadmap.
 
@@ -424,6 +425,58 @@ v0.6.2 - work in progress
   * XSD: faster union validation (no exception for a member whose primitive type refuses the value) and bounding facets
     cast once per type
   * XSD conformance: `particlesZ026` (XSD 1.1) passes now
+* Corrections of go-xslt 0.5.3 (suggestion S81):
+  * XPath 1.0 compatibility mode applies only to static function calls (not to dynamic calls, partial application,
+    inline function results or the arguments and results of stylesheet functions), as XPath 3.1 section 3.1.5.2 and
+    XSLT 3.0 section 10.3.2 say
+  * In XPath 1.0 compatibility mode `fn:number` is applied only to arguments whose parameter type is `xs:double`, as
+    XPath 3.1 section 3.1.5.2 says (incompatible change): XSLT 1.0 stylesheets that pass a non-numeric string to
+    `round`, `format-number` and other functions with `xs:numeric` parameters now get XPTY0004 (FORG0001 for untyped
+    values) instead of NaN; the W3C cases written for the XPath 2.0 rule (QT3 `numberformat15/38/41/42`, xslt30-test
+    `backwards-022`, `format-number-014/035/038/039/040/041`) are accepted failures
+  * A stylesheet function in an XSLT 1.0 region that returns the wrong type raises XTTE0780; a static variable of the
+    wrong type raises XTTE0570; `new-each-time="no"` gives identical results for equal map and array arguments
+  * `fn:transform`: `build-tree="no"` delivers raw by default, serialization parameters apply to the principal result
+    only, and an entry of `()` resets to the `xsl:output` default
+  * `json-node-output-method` accepts only xml, xhtml, html and text (SEPM0016); a date picture with anything other
+    than a width modifier after its last comma is FOFD1340; a reserved-namespace prefix in
+    `xsl:extension-element-prefixes` of a literal result element is XTSE0085; `xsl:merge-source/@for-each-source`
+    holding a map or function is FOTY0013; `document()` with a fragment identifier that is no XPointer is XTDE1160
+  * Documents with a leading colon in a name or a colon in a processing instruction target are refused
+    (`fn:parse-xml`: FODC0006); `XdmTreeBuilder.startElement`/`processingInstruction` declare `SAXException`
+  * Serialization: the html and xhtml methods escape all URI attributes of Serialization 3.1 Appendix D, a character map
+    whose replacement the encoding cannot represent is SERE0008, and attributes, maps and functions at the top of a
+    secondary result or inside an array at the top of any result are SENR0001
+  * Packages: a component that a used package keeps to itself no longer takes the place of a homonym in another
+    package, whatever the order of the `xsl:use-package` elements; overrides: an absent `as` counts as `item()*`
+    (XTSE3070), a streamable attribute set must be overridden by a streamable one, a template rule added to a final
+    mode through `default-mode` is XTSE3060, homonymous declarations are XTSE3055; `xsl:accept component="*"` with a
+    name that is not a wildcard is XTSE3032, naming a private component XTSE3040; package versions such as `1-alpha-2`
+    are accepted; `xsl:expose` in a stylesheet with a version above 3.0 is ignored (forwards-compatible processing)
+  * `xsl:strip-space`/`xsl:preserve-space` apply per package (XSLT 3.0 section 4.4) to `fn:doc`, `fn:doc-available`,
+    `fn:collection`, `document()` and `xsl:source-document`; the nodes of a collection are stripped too
+    (`collection-006`, `document-2401`, `document-2402` pass now)
+  * Strict and lax validation take a top-level declaration missing from the imported schemas from the host schema of
+    its namespace (`XsltCompileOptions.hostSchemas`, section 25.4.1.1; `catalog-005`, `catalog-005b` pass now)
+  * Streamability: two consuming operands of a literal result element give XTSE3430 in a streamable
+    `xsl:source-document`, array constructor members have navigation usage, and `xsl:call-template` to a template
+    with `xsl:context-item use="absent"` adds no context operand (`si-fork-951`, `si-fork-954`,
+    `sx-square-array-201` pass now)
+  * XSD: `xs:override` children are checked like top-level components; the governing declaration is found in content
+    models too large to unroll and with open content; `$value` of a list of unions and of a union with a list member;
+    type tables compare by equivalence; an element of simple type cannot be restricted to a complex type that extends
+    it; fixed values compare as values (also bounds in another lexical form); attribute wildcard unions, `##defined` and
+    name exclusions follow the wildcard algebra of the specification; an `xs:all` member shared by two particles of a
+    restriction counts for both; a redefined attribute group must restrict the original's wildcard; redefine circles of
+    three documents and more are found; a key field on an attribute matched by a wildcard compares the typed value; an
+    abstract element under a strict or lax wildcard is invalid; a defaultAttributes group the type also references is
+    no `ct-props-correct.4` error; error codes `src-ct.4`, `src-import.1`, `c-props-correct.1` (1.0) /
+    `sch-props-correct.2` (1.1)
+  * XSD conformance: `s3_4_2_4si03s` (XSD 1.1) is an accepted failure: XSD 1.1 allows the circle of attribute groups
+    it expects to be an error (Structures 1.1 section 3.6.2.1)
+  * `XsdSchemaView.getType` names every built-in type of the schema's version; a union type with facets is no pure
+    union type for `element(*, T)`/`attribute(*, T)` (new default method `IXdmTypeDefinition.hasUnionFacets`)
+  * Deep copies of literal result elements share their namespace declaration maps
   * The typed value of an element whose complex type has an empty model (`<xs:sequence/>`) is the empty sequence
     (it raised FOTY0012)
   * Serialization: `fn:serialize` raises SEPM0004 and SEPM0016 as XSLT does; an unsupported `normalization-form` is

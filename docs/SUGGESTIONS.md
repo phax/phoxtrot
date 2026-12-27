@@ -3406,3 +3406,55 @@ the backtracker with its own stack (phoxtrot runs on the large stack); a white s
 reports XTSE3080 for a top-level package (as the specification asks); comparisons with a literal (S77), action functions
 without captured context (`FunctionBoundary`), one-pass escaping (`MarkupWriter._escapeText`), shared names and date
 scanning (`XsdLexScan.getDateLexFast`), which are already there.
+
+## Suggestions from go-xslt 0.5.3 (2026-12-27)
+
+### S81 - Corrections of go-xslt 0.5.3
+
+Status: done (2026-12-27), in four branches merged into main (XPath/XSLT functions and serialization, packages, XSD
+component rules, the cases go-xslt passes that were accepted failures here); performance rows open.
+
+Found by reading `v0.5.2..v0.5.3` of go-xslt (91 commits, about 45 of them corrections), with go-xslt's XSD rule tables
+(`internal/xsd/*_rules_test.go`, 1,759 schemas and 2,961 checks) run through phoxtrot: 59 wrong before, 0 after
+(`XsdGoXsltRuleCasesTest` keeps the 69 cases phoxtrot got wrong); the 112 package cases of the check give go-xslt's
+results. The local XSD suite of go-xslt did not change in this range.
+
+Decided by the user: in XPath 1.0 compatibility mode `fn:number` is applied only for the parameter type `xs:double`, as
+XPath 3.1 section 3.1.5.2 says (XPath 2.0 said "a numeric type"); the W3C cases that expect the XPath 2.0 conversion of
+`xs:numeric` arguments (QT3 `numberformat15/38/41/42`, xslt30-test `backwards-022`, `format-number-014/035/038/039/040/041`)
+are accepted failures.
+
+Corrections (details in the commits and the release notes):
+
+| Area | go-xslt | phoxtrot before |
+| ---- | ------- | --------------- |
+| XPath 1.0 mode only for static calls; arguments and results of stylesheet functions never | `8fae05e`, `2e3b18f`, `a19bdde` | dynamic calls, partial application, inline function results and stylesheet function arguments were converted |
+| `new-each-time="no"` with map and array arguments | `c8a64dc` | no memo key for them |
+| `fn:transform` delivery format and serialization parameters | `1830491` | three deviations |
+| option errors, XTSE0085, FOTY0013, XTTE0570, XTDE1160 | `9faeaf6`, `fd08749`, `a14ee67`, `a6af485` | accepted or other codes |
+| namespace well-formedness of names and PI targets | `343440b` | `:a` and `p:q` targets accepted |
+| URI attributes of Serialization 3.1 Appendix D, SERE0008 for character maps, SENR0001 for secondary results | `2832d11`, `b5da738` | missing |
+| packages: private homonyms, overrides, `xsl:accept`, versions, `xsl:expose` in later versions | `29e12f9`, `1228baa`, `4c676d3` | homonyms depended on the package order; several checks missing |
+| XSD component rules (override children, governing declarations, `$value` of lists of unions, type tables, fixed values, wildcard algebra, `xs:all` restrictions, redefined attribute groups, typed key fields, built-in types of the model, unions with facets) | `a3d873a`, `159b995`, `82a2630`, `03ce827`, `91280ab`, `426d489`, `23a4616`, `bffbee2`, `6822efd`, `8b6c177`, `1862fee`, `077a5c7`, `da1cdac` | 59 rule cases wrong |
+| strip-space per package, streamability of literal result elements and array members, host schemas in validation | `e68138c` and others | `collection-006`, `document-2401/2402`, `si-fork-951/954`, `sx-square-array-201`, `catalog-005/005b` were accepted failures |
+
+Not taken from go-xslt (the specification decides otherwise): `()` as `""` or NaN in 1.0 mode (`()` matches `xs:string?`);
+XTDE0420/XTDE0450 at the top of a principal result (section 2.3.6.1 makes it SENR0001); `value` on `input` as a URI
+attribute (withdrawn, W3C cases `output-0724`, `attribute-0301`); the duplicate identity-constraint name as
+`c-props-correct.1` in XSD 1.1 (`sch-props-correct.2` there); `src-ct.1` for a mixed conflict (`src-ct.5` in 1.1); an
+unresolvable `xsi:type` under a lax wildcard as invalid (laxly assessed); `xs:precisionDecimal` as available for
+`vc:typeAvailable`; an error for a circle of attribute groups (`s3_4_2_4si03s` is an accepted failure here).
+Open: `xsl:evaluate` inside a used package still reads documents with the principal package's whitespace rules.
+
+Performance ideas (estimates from the code, nothing measured):
+
+| go-xslt | Idea | phoxtrot | Value |
+| ------- | ---- | -------- | ----- |
+| `1cdca1e` | constructed elements share one namespace declaration list | done here for deep copies whose source shares its map | done |
+| `8c36d0b` | one parsed document for many runs, also for XSD validation | `XsdSchema.validate` takes text or bytes only (error lines need a tree parsed with locations) | medium (new API) |
+| `457e11e` | Schematron validator workload: many rules in three modes, about eight namespaces, 200 runs of a small document | the `schematron` and `scope-*` cases and `SmallTransformWorkload` cover parts | medium as a benchmark case |
+| `8fae05e` | `translate` through a table | `FnString.translateChars` calls `indexOf` per character | low |
+
+Not to be ported: the rule index kept in the compiled stylesheet (`Mode.sortRules` already), testing 1.0 mode arguments
+as they are first (`SequenceTypeMatcher.convert` already), the key of a plain node from its string value (another
+form), variable and map reads without a call, pattern errors off the hot path and the own tokenizer (Go-specific).
