@@ -878,11 +878,28 @@ final class XsdInstanceValidator
     ICommonsMap <XsdName, Integer> aElemUsed = null; // allocated on first use (1.1 EDC only)
     ICommonsList <IXdmNode> aPinned = aKids; // lazily copied; wildcard-attributed children get probed out
     boolean bPinnedCopied = false;
+    // A name declared by several particles that differ: each child is
+    // governed by the declaration of the particle it matched. Nearly every
+    // model has none, and the lookup by name is the answer
+    XsdElementDecl [] aAttributed = null;
+    if (aModel.m_aSplit != null)
+    {
+      aAttributed = new XsdElementDecl [aKids.size ()];
+      XsdDeclAttribution.attributeDecls (aSchema, aModel, aKids, aAttributed);
+    }
     for (int i = 0; i < aKids.size (); i++)
     {
       final IXdmNode aKid = aKids.get (i);
       final XsdName aName = nameOf (aKid);
-      final XsdElementDecl aDecl = aModel.m_aDecls.get (aName);
+      XsdElementDecl aDecl = aModel.m_aDecls.get (aName);
+      ICommonsList <String> aExtraFixed = aModel.m_aFixedsByName.get (aName);
+      if (aAttributed != null && aAttributed[i] != null)
+      {
+        // The particle the child matched decides, and no other fixed value
+        // of its name is acceptable
+        aDecl = aAttributed[i];
+        aExtraFixed = null;
+      }
       if (aDecl != null)
       {
         // XSD 1.1 dynamic Element Declarations Consistent: once the like-named
@@ -919,7 +936,7 @@ final class XsdInstanceValidator
         RuntimeException aFailure = null;
         try
         {
-          validateElementAgainst (aRun, aDecl, aKid, aScopes, aModel.m_aFixedsByName.get (aName));
+          validateElementAgainst (aRun, aDecl, aKid, aScopes, aExtraFixed);
         }
         catch (final XsdInvalidException | XsdUnsupportedException | XsdErrorCollector.Stopped ex)
         {
@@ -1032,11 +1049,26 @@ final class XsdInstanceValidator
                                                   @NonNull final ICommonsMap <XsdName, KeyTable> aScopes)
   {
     final ChildModel aModel = aRun.childModelOf (aType);
-    boolean bAll = true;
-    for (final IXdmNode aKid : aKids)
+    // The children up to the defect are attributed to their particles
+    XsdElementDecl [] aAttributed = null;
+    if (aModel.m_aSplit != null)
     {
+      aAttributed = new XsdElementDecl [aKids.size ()];
+      XsdDeclAttribution.attributeDecls (aRun.getSchema (), aModel, aKids, aAttributed);
+    }
+    boolean bAll = true;
+    for (int i = 0; i < aKids.size (); i++)
+    {
+      final IXdmNode aKid = aKids.get (i);
       final XsdName aName = nameOf (aKid);
-      final XsdElementDecl aDecl = aModel.m_aDecls.get (aName);
+      XsdElementDecl aDecl = aModel.m_aDecls.get (aName);
+      ICommonsList <String> aExtraFixed = aModel.m_aFixedsByName.get (aName);
+      if (aAttributed != null && aModel.m_aSplit.contains (aName))
+      {
+        // Past the defect the declaration cannot be told
+        aDecl = aAttributed[i];
+        aExtraFixed = null;
+      }
       if (aDecl == null)
       {
         bAll = false;
@@ -1044,7 +1076,7 @@ final class XsdInstanceValidator
       }
       try
       {
-        validateElementAgainst (aRun, aDecl, aKid, aScopes, aModel.m_aFixedsByName.get (aName));
+        validateElementAgainst (aRun, aDecl, aKid, aScopes, aExtraFixed);
       }
       catch (final XsdInvalidException ex)
       {

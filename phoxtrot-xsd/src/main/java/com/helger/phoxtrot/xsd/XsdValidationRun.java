@@ -77,6 +77,15 @@ final class XsdValidationRun
     /** The type's effective assertions (1.1). */
     ICommonsList <XsdAssertion> m_aAsserts = new CommonsArrayList <> ();
     final ICommonsMap <XsdName, XsdElementDecl> m_aDecls = new CommonsLinkedHashMap <> ();
+    /**
+     * The names whose declaration in {@link #m_aDecls} need not be the one
+     * governing a child ({@link XsdDeclAttribution}); <code>null</code> for
+     * nearly every model, where the lookup by name is the answer.
+     */
+    ICommonsSet <XsdName> m_aSplit;
+    /** The automaton of the model, built when the children of one must be followed. */
+    XsdExplain.Nfa m_aNfa;
+    boolean m_bNfaTried;
     final ICommonsMap <XsdName, ICommonsList <String>> m_aFixedsByName = new CommonsHashMap <> ();
     final ICommonsList <XsdWildcard> m_aSkipWc = new CommonsArrayList <> ();
     final ICommonsList <XsdWildcard> m_aLaxWc = new CommonsArrayList <> ();
@@ -142,6 +151,13 @@ final class XsdValidationRun
   private final ICommonsList <String> m_aRefs = new CommonsArrayList <> ();
   private final ICommonsMap <IXdmNode, IXsdType> m_aTypeCache = new CommonsHashMap <> ();
   private final ICommonsSet <IXdmNode> m_aUnassessed = new CommonsHashSet <> ();
+  /*
+   * The parent asked for last by elementDeclOf, its child elements and the
+   * declarations attributed to them (null slots: by name).
+   */
+  private IXdmNode m_aPosParent;
+  private ICommonsList <IXdmNode> m_aPosKids;
+  private XsdElementDecl [] m_aPosDecls;
 
   private XsdErrorCollector m_aCollector;
   private boolean m_bElementScope;
@@ -836,6 +852,8 @@ final class XsdValidationRun
     final ChildModel ret = new ChildModel (m_aSchema.effectiveParticle (aType),
                                            m_aSchema.effectiveOpenContent (aType));
     XsdSchema.contentDecls (ret.m_aParticle, ret.m_aDecls);
+    if (ret.m_aDecls.isNotEmpty ())
+      ret.m_aSplit = XsdDeclAttribution.splitNames (m_aSchema, ret.m_aParticle, ret.m_aDecls);
     _collectModel (ret);
     // Children admitted by the open-content wildcard are assessed per its
     // processContents, exactly like model wildcards
@@ -903,6 +921,77 @@ final class XsdValidationRun
       m_aTypeCache.put (aEl, aType);
     }
     return m_aTypeCache.get (aElement);
+  }
+
+  /**
+   * go-xslt <code>matchedDecls</code>: the declaration attributed to a child
+   * of a parent by the particle it matched ({@link XsdDeclAttribution}). The
+   * last parent's attribution is kept for its other children.
+   *
+   * @return The declaration, or <code>null</code> if its particle cannot be
+   *         told.
+   */
+  @Nullable
+  private XsdElementDecl _matchedDecl (@NonNull final IXdmNode aParent,
+                                       @NonNull final ChildModel aModel,
+                                       @NonNull final IXdmNode aElement)
+  {
+    if (m_aPosParent != aParent)
+    {
+      final ICommonsList <IXdmNode> aKids = new CommonsArrayList <> ();
+      final int nCount = aParent.getChildCount ();
+      for (int i = 0; i < nCount; i++)
+      {
+        final IXdmNode aKid = aParent.getChildAtIndex (i);
+        if (aKid.isElement ())
+          aKids.add (aKid);
+      }
+      final XsdElementDecl [] aDecls = new XsdElementDecl [aKids.size ()];
+      XsdDeclAttribution.attributeDecls (m_aSchema, aModel, aKids, aDecls);
+      m_aPosParent = aParent;
+      m_aPosKids = aKids;
+      m_aPosDecls = aDecls;
+    }
+    for (int i = 0; i < m_aPosKids.size (); i++)
+      if (m_aPosKids.get (i) == aElement)
+        return m_aPosDecls[i];
+    return null;
+  }
+
+  /**
+   * go-xslt <code>elementDeclOf</code>: the declaration governing an element
+   * node, resolved before its parent's content has been validated (identity
+   * constraints are evaluated first). It is the declaration of its name in
+   * the content model of its parent's type ({@link #elementTypeOf}); where
+   * that model has several declarations of the name that are not
+   * interchangeable, the one of the particle the element matched, if that can
+   * be told. Otherwise, the global declaration of the name.
+   *
+   * @param aElement
+   *        The element.
+   * @return The declaration, or <code>null</code> if there is none.
+   */
+  @Nullable
+  XsdElementDecl elementDeclOf (@NonNull final IXdmNode aElement)
+  {
+    final XsdName aName = XsdInstanceValidator.nameOf (aElement);
+    final IXdmNode aParent = aElement.getParent ();
+    if (aParent != null && aParent.isElement () && elementTypeOf (aParent) instanceof final XsdComplexType aPT)
+    {
+      final ChildModel aModel = childModelOf (aPT);
+      final XsdElementDecl aDecl = aModel.m_aDecls.get (aName);
+      if (aDecl != null)
+      {
+        // Fast path: one declaration of the name, or several alike
+        if (aModel.m_aSplit == null || !aModel.m_aSplit.contains (aName))
+          return aDecl;
+        final XsdElementDecl aMatched = _matchedDecl (aParent, aModel, aElement);
+        return aMatched != null ? aMatched : aDecl;
+      }
+    }
+    // The document element, a substitution-group member, or a child admitted
+    // by a lax wildcard (whose own global declaration governs)
+    return m_aSchema.m_aElements.get (aName);
   }
 
   /**

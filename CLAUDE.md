@@ -267,6 +267,15 @@ for the architecture). Roadmap: `docs/PLAN.md`.
 - Schema-awareness has one schema processor, the native validator (`XdmSchemaSupport` loads `XsdSchemaProvider` by
   name if `phoxtrot-xsd` is on the class path; `JdkSchemaProvider` is only used explicitly). Xerces-J is no runtime
   dependency: only the DOM tests of `phoxtrot-xdm` and the xsdtests baseline of `phoxtrot-xsd-conformance` use it.
+- XSD, one name in several particles of a content model: they share their type, not {nillable}, the value constraint,
+  block or identity constraints, and a child is governed by the declaration of the particle it matched.
+  `ChildModel.m_aSplit` (`XsdDeclAttribution.splitNames`) holds the names for which that matters
+  (`isInterchangeable`: a new property of `XsdElementDecl` that changes how a child is validated goes in there),
+  `null` for nearly every model, where the lookup by name stays the answer. The children of such a name are followed
+  through the model's automaton (`XsdDeclAttribution.attributeDecls`, `XsdExplain.buildAttributionNfa`, large
+  bounds as loops) by `_validateChildren`, `_assessDeclaredChildren` and `XsdValidationRun.elementDeclOf` (the
+  declaration of a node before its parent's content is validated, for identity constraints). Test:
+  `XsdDeclAttributionTest` (against the model with the particles renamed apart).
 - XSD attributes: only `xsi:type`, `xsi:nil`, `xsi:schemaLocation` and `xsi:noNamespaceSchemaLocation` need neither
   an attribute use nor a wildcard (`XsdAttributeValidator.isExemptAttribute`, also for simple-typed elements); every
   `xml:*` attribute needs a use or a wildcard, under 1.0 and 1.1.
