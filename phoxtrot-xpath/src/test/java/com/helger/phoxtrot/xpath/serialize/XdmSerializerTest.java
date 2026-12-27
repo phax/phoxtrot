@@ -195,4 +195,44 @@ public final class XdmSerializerTest
     assertEquals ("<a><b/>&#233;</a>",
                   XdmSerializer.serialize (XdmSequence.of (aDoc), new SerializationParams ().setEncoding ("US-ASCII").setOmitXmlDeclaration (true)));
   }
+
+  /**
+   * Serialization 3.1 errors: SEPM0004 (section 5, more than an element with standalone or
+   * doctype-system), SEPM0016 (section 3, doctype-public of PubidChar characters), SESU0011 (an
+   * unsupported normalization form), SERE0008 (section 5.1.3, a name outside the encoding). Ported
+   * from go-xslt (TestSerializeAtomicsAsText and TestOutputSpecEncoding, v0.5.2), Apache 2.0.
+   */
+  @Test
+  public void testSerializationErrors ()
+  {
+    assertError ("SEPM0004", "serialize((parse-xml('<r/>')/r, 1), map{'omit-xml-declaration':false(), 'standalone':true()})");
+    assertError ("SEPM0004", "serialize((parse-xml('<r/>')/r, parse-xml('<r/>')/r), map{'doctype-system':'s'})");
+    assertError ("SEPM0004", "serialize((parse-xml('<r/>')/r, ' '), map{'doctype-system':'s'})");
+    assertError ("SEPM0016", "serialize(parse-xml('<r/>'), map{'doctype-public':'a\"b'})");
+    assertError ("SESU0011", "serialize(parse-xml('<r/>'), map{'normalization-form':'NFX'})");
+    assertError ("SERE0008", "serialize(parse-xml('<\u00e9/>'), map{'encoding':'us-ascii'})");
+    assertError ("SERE0008", "serialize(parse-xml('<r \u00e9=\"1\"/>'), map{'encoding':'us-ascii'})");
+    assertError ("SERE0008", "serialize(parse-xml('<\u00e9:r xmlns:\u00e9=\"u\"/>'), map{'encoding':'us-ascii'})");
+    assertEquals ("<r/>", evalString ("serialize(parse-xml('<r/>'), map{'doctype-public':'-//X//EN'})"));
+  }
+
+  /**
+   * The html output method (Serialization 3.1 section 7): boolean attributes of HTML5 minimised on
+   * their elements, keygen void, script in the XHTML namespace unescaped with HTML5, no document type
+   * declaration after text, cdata-section-elements only in XML islands. Ported from go-xslt
+   * (TestOutputSpecMarkup, v0.5.2), Apache 2.0.
+   */
+  @Test
+  public void testHtmlCorrections ()
+  {
+    assertEquals ("<input required hidden><x open=\"open\"></x>",
+                  evalString ("serialize((parse-xml('<input required=\"required\" hidden=\"hidden\"/>'), parse-xml('<x open=\"open\"/>')), map{'method':'html', 'html-version':5})"));
+    assertEquals ("<p><keygen></p>", evalString ("serialize(parse-xml('<p><keygen/></p>'), map{'method':'html', 'html-version':5})"));
+    assertEquals ("<script xmlns=\"http://www.w3.org/1999/xhtml\">a<b</script>",
+                  evalString ("serialize(parse-xml('<script xmlns=\"http://www.w3.org/1999/xhtml\">a&lt;b</script>'), map{'method':'html', 'html-version':5})"));
+    assertEquals ("x<html></html>", evalString ("serialize(('x', parse-xml('<html/>')), map{'method':'html', 'html-version':5, 'item-separator':''})"));
+    assertEquals ("<!DOCTYPE html><html></html>", evalString ("serialize(parse-xml('<html/>'), map{'method':'html', 'html-version':5})"));
+    assertEquals ("<p>&lt;<svg xmlns=\"u\"><![CDATA[<]]></svg></p>",
+                  evalString ("serialize(parse-xml('<p>&lt;<svg xmlns=\"u\">&lt;</svg></p>'), map{'method':'html', 'cdata-section-elements':(QName('', 'p'), QName('u', 'svg'))})"));
+  }
 }

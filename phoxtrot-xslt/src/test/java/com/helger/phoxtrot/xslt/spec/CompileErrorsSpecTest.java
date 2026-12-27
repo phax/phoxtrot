@@ -101,6 +101,27 @@ public final class CompileErrorsSpecTest
   }
 
   /**
+   * Static errors where an element must be empty or a parameter must be supplied (XSLT 3.0 sections
+   * 3.6, 6.7.2, 9.2 and 7.6.1). Ported from go-xslt (compile error rows of v0.5.2), Apache 2.0.
+   */
+  @Test
+  public void compileSpecEmptyAndMandatory ()
+  {
+    specRunAll (
+      // XTSE0260: an element that must be empty has content (also an XSLT element or a literal result element).
+      err ("copy-of with a child element", "<xsl:template match=\"/\"><xsl:copy-of select=\".\"><x/></xsl:copy-of></xsl:template>", null, "XTSE0260"),
+      err ("copy-of with text", "<xsl:template match=\"/\"><xsl:copy-of select=\".\">t</xsl:copy-of></xsl:template>", null, "XTSE0260"),
+      ok ("copy-of with a comment", "<xsl:template match=\"/\"><xsl:copy-of select=\"'a'\"><!--c--></xsl:copy-of></xsl:template>", null, "a"),
+      // XTSE0020: xsl:mode visibility is public, private or final.
+      err ("abstract mode", "<xsl:mode name=\"m\" visibility=\"abstract\"/><xsl:template match=\"/\">x</xsl:template>", null, "XTSE0020"),
+      // XTSE0010: a required parameter has neither select nor content.
+      err ("required param with content", "<xsl:template match=\"/\"><xsl:call-template name=\"t\"><xsl:with-param name=\"p\" select=\"1\"/></xsl:call-template></xsl:template>" +
+        "<xsl:template name=\"t\"><xsl:param name=\"p\" required=\"yes\">x</xsl:param></xsl:template>", null, "XTSE0010"),
+      // XTSE3520: an xsl:iterate parameter that is implicitly mandatory.
+      err ("implicitly mandatory iterate param", "<xsl:template match=\"/\"><xsl:iterate select=\"()\"><xsl:param name=\"p\" as=\"xs:integer\"/></xsl:iterate></xsl:template>", null, "XTSE3520"));
+  }
+
+  /**
    * Declarations that compile and take effect (positive counterparts).
    */
   @Test

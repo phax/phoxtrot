@@ -94,7 +94,8 @@ public final class XdmDurationValue
    * @return The value
    * @throws XPathException
    *         FORG0001 for an invalid lexical form, including a day-time part
-   *         in a yearMonthDuration and vice versa.
+   *         in a yearMonthDuration and vice versa; FODT0002 for a month count
+   *         that does not fit into a long.
    */
   @NonNull
   public static XdmDurationValue parse (@NonNull final EAtomicType eType, @NonNull final String sLexical)
@@ -202,8 +203,9 @@ public final class XdmDurationValue
     if (eType == EAtomicType.DAY_TIME_DURATION && bHasYM)
       throw _invalid (eType, sLexical);
     final BigInteger aTotalMonths = aYears.multiply (BigInteger.valueOf (12)).add (aMonths);
+    // F&O 3.1 section 19.2: a duration too large to be represented is FODT0002
     if (aTotalMonths.bitLength () > 63)
-      throw XPathException.invalidValue ("Duration '" + sLexical + "' is out of range");
+      throw new XPathException ("FODT0002", "Duration '" + sLexical + "' is out of range");
     long nMonths = aTotalMonths.longValue ();
     if (bNeg)
     {

@@ -32,8 +32,10 @@ import com.helger.phoxtrot.xpath.serialize.SerializationParams;
 /**
  * Serialization errors that depend on the result tree and that the serializer
  * does not detect itself (a port of go-xslt's checkSerializationErrors):
- * SEPM0004, SESU0013 for the html method, SEPM0016 for doctype-public,
- * SERE0014 and SERE0015.
+ * SESU0013 for the html method, SERE0014 and SERE0015. SEPM0004 and the
+ * doctype-public check (SEPM0016) are done by the serializer
+ * ({@link com.helger.phoxtrot.xpath.serialize.XdmSerializer}), so that
+ * fn:serialize has them too.
  *
  * @author Philip Helger
  */
@@ -133,11 +135,6 @@ public final class SerializationChecks
    * <ul>
    * <li>html method with a version that is not a decimal number of at least
    * 1.0: SESU0013;</li>
-   * <li>xml or xhtml method with a doctype-public that contains a character
-   * outside the XML <code>PubidChar</code> production: SEPM0016;</li>
-   * <li>xml or xhtml method with standalone other than <code>omit</code> or
-   * with doctype-system, and more than one element child or a text child of
-   * the tree root: SEPM0004 (Serialization 3.1 section 5);</li>
    * <li>html method: the content checks of
    * {@link #checkHtmlContent(SerializationParams, IXdmNode, boolean)} on the
    * whole tree.</li>
@@ -155,7 +152,6 @@ public final class SerializationChecks
   public static void check (@NonNull final SerializationParams aParams, @Nullable final IXdmNode aTree)
   {
     final String sMethod = aParams.getMethod ();
-    final boolean bXml = SerializationParams.METHOD_XML.equals (sMethod) || SerializationParams.METHOD_XHTML.equals (sMethod);
     final boolean bHtml = SerializationParams.METHOD_HTML.equals (sMethod);
     if (bHtml && aParams.getVersion () != null)
     {
@@ -171,33 +167,8 @@ public final class SerializationChecks
       if (!bOk)
         throw new XPathException ("SESU0013", "Unsupported HTML version '" + aParams.getVersion () + "'");
     }
-    final String sPublic = aParams.getDoctypePublic ();
-    if (bXml && sPublic != null)
-      for (int i = 0; i < sPublic.length (); ++i)
-      {
-        final char c = sPublic.charAt (i);
-        if (!(c == ' ' || c == '\r' || c == '\n' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-              "-'()+,./:=?;!*#@$_%".indexOf (c) >= 0))
-          throw new XPathException ("SEPM0016", "doctype-public '" + sPublic + "' is not a valid public identifier");
-      }
     if (aTree == null)
       return;
-    if (bXml && (!SerializationParams.STANDALONE_OMIT.equals (aParams.getStandalone ()) || aParams.getDoctypeSystem () != null))
-    {
-      int nElements = 0;
-      for (int i = 0; i < aTree.getChildCount (); ++i)
-      {
-        final IXdmNode aChild = aTree.getChildAtIndex (i);
-        if (aChild.isElement ())
-          nElements++;
-        else
-          if (aChild.isText ())
-            throw new XPathException ("SEPM0004", "A result with a top-level text node cannot be serialized with standalone or doctype-system");
-      }
-      if (nElements > 1)
-        throw new XPathException ("SEPM0004",
-                                  "A result with " + nElements + " top-level elements cannot be serialized with standalone or doctype-system");
-    }
     if (bHtml)
       checkHtmlContent (aParams, aTree, true);
   }

@@ -590,6 +590,10 @@ public final class AtomicCaster
       case NUMERIC:
         if (aValue.isNumeric ())
           return aValue;
+        // F&O 3.1 section 19.3.5: a value castable to none of the member types
+        // (only strings, untyped values and booleans are) is FORG0001
+        if (!_isStringSource (eSource) && eSource != EAtomicType.BOOLEAN)
+          throw XPathException.invalidValue ("Cannot cast " + eSource.getQualifiedName () + " to xs:numeric");
         return cast (aValue, EAtomicType.DOUBLE, aStaticCtx);
       case UNTYPED_ATOMIC:
         return XdmAtomic.untyped (aValue.getLexical ());

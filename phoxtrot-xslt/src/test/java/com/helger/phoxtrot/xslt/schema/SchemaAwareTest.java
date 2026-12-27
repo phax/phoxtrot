@@ -208,4 +208,41 @@ public final class SchemaAwareTest
                                    "count(my:sizes('1 2'))\"/>"),
                         true));
   }
+
+  /**
+   * The typed value of an element follows the content type of its complex type (XDM 3.1 section
+   * 6.2.2): none for element-only content, also without children; the empty sequence for empty
+   * content (also a model written empty, XSD 1.1 section 3.4.2.3.3); the string value for mixed
+   * content. Ported from go-xslt (TestTypedValueByContentType, v0.5.2), Apache 2.0.
+   */
+  @Test
+  public void testTypedValueByContentType ()
+  {
+    final String sSheet = "<xsl:stylesheet version='3.0' xmlns:xsl='http://www.w3.org/1999/XSL/Transform'" +
+                          " xmlns:xs='http://www.w3.org/2001/XMLSchema'><xsl:output method='text'/>" +
+                          "<xsl:import-schema><xs:schema>" +
+                          "<xs:complexType name='only'><xs:sequence><xs:element name='i' type='xs:string' minOccurs='0'/></xs:sequence></xs:complexType>" +
+                          "<xs:complexType name='mixed' mixed='true'><xs:sequence><xs:element name='i' type='xs:string' minOccurs='0'/></xs:sequence></xs:complexType>" +
+                          "<xs:complexType name='empty'><xs:sequence/><xs:attribute name='a'/></xs:complexType>" +
+                          "<xs:complexType name='more'><xs:complexContent><xs:extension base='only'><xs:attribute name='a'/></xs:extension></xs:complexContent></xs:complexType>" +
+                          "<xs:element name='r'><xs:complexType><xs:sequence>" +
+                          "<xs:element name='only' type='only'/><xs:element name='only0' type='only'/>" +
+                          "<xs:element name='mixed' type='mixed'/><xs:element name='mixed0' type='mixed'/>" +
+                          "<xs:element name='empty' type='empty'/><xs:element name='more' type='more'/>" +
+                          "</xs:sequence></xs:complexType></xs:element>" +
+                          "</xs:schema></xsl:import-schema>" +
+                          "<xsl:template name='xsl:initial-template'>" +
+                          "<xsl:variable name='r' as='element(r)'><r xsl:validation='strict'><only><i>x</i></only><only0/>" +
+                          "<mixed><i>x</i></mixed><mixed0/><empty/><more><i>x</i></more></r></xsl:variable>" +
+                          "<xsl:for-each select=\"$r, $r/*, analyze-string('c','((c))')/*\">" +
+                          "<xsl:value-of select='local-name()'/>" +
+                          "<xsl:try><xsl:text>=</xsl:text><xsl:value-of select='count(data(.)), data(.) instance of xs:untypedAtomic'/>" +
+                          "<xsl:catch errors='*:FOTY0012'>none</xsl:catch></xsl:try><xsl:text>;</xsl:text>" +
+                          "</xsl:for-each></xsl:template></xsl:stylesheet>";
+    final String sResult = XsltCompiler.compile (sSheet, new XsltCompileOptions ().setSchemaAware (true))
+                                       .transform (new XsltTransformRequest ())
+                                       .principalSerialized ();
+    assertEquals ("rnone;onlynone;only0none;mixed=1 true;mixed0=1 true;empty=0 false;morenone;match=1 true;",
+                  sResult.replace ("=none", "none"));
+  }
 }

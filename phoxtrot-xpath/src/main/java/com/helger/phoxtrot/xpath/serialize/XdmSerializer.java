@@ -65,7 +65,9 @@ public final class XdmSerializer
    *         SESU0013 for a version other than 1.0 or 1.1 (an absent version is
    *         accepted); SEPM0009 if omit-xml-declaration is set together with a
    *         standalone value other than omit, or together with a version other
-   *         than 1.0 and a doctype-system; SEPM0010 for undeclare-prefixes without XML 1.1
+   *         than 1.0 and a doctype-system; SEPM0010 for undeclare-prefixes without XML 1.1;
+   *         SEPM0016 for a doctype-public with a character outside the XML &lt;code&gt;PubidChar&lt;/code&gt;
+   *         production (Serialization 3.1 section 3)
    */
   static void checkParams (@NonNull final SerializationParams aParams)
   {
@@ -84,6 +86,52 @@ public final class XdmSerializer
     }
     if (bXmlLike && aParams.isUndeclarePrefixes () && !aParams.isXml11 ())
       throw XPathException.of ("SEPM0010", "undeclare-prefixes requires XML version 1.1");
+    final String sPublic = aParams.getDoctypePublic ();
+    if (bXmlLike && sPublic != null)
+      for (int i = 0; i < sPublic.length (); ++i)
+      {
+        final char c = sPublic.charAt (i);
+        if (!(c == ' ' ||
+              c == '\r' ||
+              c == '\n' ||
+              (c >= 'a' && c <= 'z') ||
+              (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') ||
+              "-'()+,./:=?;!*#@$_%".indexOf (c) >= 0))
+          throw XPathException.of ("SEPM0016", "doctype-public '" + sPublic + "' is not a valid public identifier");
+      }
+  }
+
+  /**
+   * SEPM0004 (Serialization 3.1 section 5): with a doctype-system or a standalone other than
+   * &lt;code&gt;omit&lt;/code&gt;, the normalised sequence of the xml and xhtml methods must have no text
+   * child (also one made of an item separator or of atomic values) and at most one element child.
+   *
+   * @param aItems
+   *        The result of {@link #normalize}.
+   * @param aParams
+   *        The serialization parameters.
+   * @throws XPathException
+   *         SEPM0004
+   */
+  private static void _checkDocumentEntity (@NonNull final ICommonsList <Object> aItems,
+                                            @NonNull final SerializationParams aParams)
+  {
+    if (SerializationParams.STANDALONE_OMIT.equals (aParams.getStandalone ()) && aParams.getDoctypeSystem () == null)
+      return;
+    int nElements = 0;
+    for (final Object aItem : aItems)
+      if (aItem instanceof String || ((IXdmNode) aItem).getKind () == ENodeKind.TEXT)
+        throw XPathException.of ("SEPM0004",
+                                 "A result with a top-level text node cannot be serialized with standalone or doctype-system");
+      else
+        if (((IXdmNode) aItem).getKind () == ENodeKind.ELEMENT)
+          nElements++;
+    if (nElements > 1)
+      throw XPathException.of ("SEPM0004",
+                               "A result with " +
+                                           nElements +
+                                           " top-level elements cannot be serialized with standalone or doctype-system");
   }
 
   /**
@@ -307,9 +355,12 @@ public final class XdmSerializer
       case SerializationParams.METHOD_XHTML:
       case SerializationParams.METHOD_HTML:
       {
+        final ICommonsList <Object> aItems = normalize (aSeq, aParams.getItemSeparator ());
+        if (!SerializationParams.METHOD_HTML.equals (sMethod))
+          _checkDocumentEntity (aItems, aParams);
         final MarkupWriter aMarkup = new MarkupWriter (aParams, aCharset, aSB, sMethod, aTarget);
         aMarkup.setCheckCommentEncoding (bCheckCommentEncoding);
-        aMarkup.write (normalize (aSeq, aParams.getItemSeparator ()));
+        aMarkup.write (aItems);
         break;
       }
       default:

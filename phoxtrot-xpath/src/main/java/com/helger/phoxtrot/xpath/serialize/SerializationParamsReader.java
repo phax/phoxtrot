@@ -36,6 +36,7 @@ import com.helger.phoxtrot.xpath.ast.SeqType;
 import com.helger.phoxtrot.xpath.context.DynamicContext;
 import com.helger.phoxtrot.xpath.context.StaticContext;
 import com.helger.phoxtrot.xpath.eval.SequenceTypeMatcher;
+import com.helger.phoxtrot.xpath.ops.XsdLexical;
 import com.helger.phoxtrot.xpath.parser.XPathParser;
 import com.helger.phoxtrot.xpath.value.EAtomicType;
 import com.helger.phoxtrot.xpath.value.XdmAtomic;
@@ -109,8 +110,9 @@ public final class SerializationParamsReader
    * Bring a normalization-form value into the form {@link OutputCharset}
    * expects: the value is trimmed and compared case-insensitively; NFC, NFD,
    * NFKC and NFKD come back in upper case, none and fully-normalized in lower
-   * case. fully-normalized is accepted here but rejected with SESU0011 when
-   * the output is written.
+   * case. fully-normalized and any other NMTOKEN (the implementation-defined
+   * values of Serialization 3.1 section 3) are accepted here but rejected with
+   * SESU0011 when the output is written (sections 5.1.9, 7.4.8, 8.1.9).
    *
    * @param sValue
    *        The parameter value.
@@ -119,7 +121,7 @@ public final class SerializationParamsReader
    *        use different codes).
    * @return The normalised value.
    * @throws XPathException
-   *         with <code>sErrorCode</code> for any other value
+   *         with <code>sErrorCode</code> for a value that is no NMTOKEN
    */
   @NonNull
   private static String _normaliseNormalizationForm (@NonNull final String sValue, @NonNull final String sErrorCode)
@@ -137,6 +139,8 @@ public final class SerializationParamsReader
       case "FULLY-NORMALIZED":
         return "fully-normalized";
       default:
+        if (XsdLexical.isNmtoken (s))
+          return s;
         throw XPathException.of (sErrorCode, "Invalid normalization-form '" + sValue + "'");
     }
   }

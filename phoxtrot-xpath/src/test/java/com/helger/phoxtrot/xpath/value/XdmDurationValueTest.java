@@ -85,7 +85,16 @@ public final class XdmDurationValueTest
     _invalid (e, "P1H");
     _invalid (e, "PT1D");
     _invalid (e, "p1Y");
-    _invalid (e, "P768614336404564651Y");
+    // F&O 3.1 section 19.2: a duration too large to be represented is FODT0002
+    try
+    {
+      XdmDurationValue.parse (e, "P768614336404564651Y");
+      fail ("Expected FODT0002");
+    }
+    catch (final XPathException ex)
+    {
+      assertEquals ("FODT0002", ex.getCode ());
+    }
   }
 
   @Test

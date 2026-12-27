@@ -181,7 +181,8 @@ public final class XsdBridgeTest
     assertEquals (aAnon, aAgain);
     assertTrue (aAnon.isDerivedFrom (aAgain));
     assertTrue (aAnon.isDerivedFrom (aName));
-    assertSame (aAnon.getContentType (), EXdmContentType.ELEMENT_ONLY);
+    // An empty sequence is an empty content type (XSD 1.1 section 3.4.2.3.3)
+    assertSame (aAnon.getContentType (), EXdmContentType.EMPTY);
     // An anonymous type is not the anonymous type of another declaration
     final IXdmSchemaSet aOther = _compile (SCHEMA);
     assertFalse (aAnon.isDerivedFrom (aOther.getElementDeclaration (_qn (NS, "anon")).getTypeDefinition ()));

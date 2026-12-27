@@ -424,7 +424,11 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   suppress-indentation name). A new parameter or per-element rule that the general path applies must exclude the plain
   path or be applied there too. SERE0006 (Serialization 3.1 section 5.1.1) is decided by `_isXmlChar` (Char of the
   version, every construct) and `_isLiteralXmlChar` (comments, PIs, disable-output-escaping text: with XML 1.1
-  every RestrictedChar is SERE0006 there). `JsonWriter` writes strings in runs
+  every RestrictedChar is SERE0006 there). SERE0008 for a name outside the encoding is `MarkupWriter._checkName`
+  (both paths). The checks of the parameters and of the normalised sequence (doctype-public PubidChar SEPM0016,
+  SEPM0004 for text or more than one element with standalone or doctype-system) are in `XdmSerializer`
+  (`checkParams`, `_checkDocumentEntity`), shared by `fn:serialize` and XSLT; `SerializationChecks` (`phoxtrot-xslt`)
+  keeps only the XSLT ones. `JsonWriter` writes strings in runs
   (`AS_IS` table, `OutputCharset.canEncodeAll`) and checks duplicate names linearly up to
   `MAX_LINEAR_DUPLICATE_CHECK` members (`JsonWriterPropertyTest` against the per-code-point form).
 - Early exit (XPath 3.1 section 2.3.4): where only existence or the effective boolean value matters (`fn:exists`,
@@ -580,7 +584,10 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   `getPattern (String)`/`matcher` use it for an input without a changed code point (`containsDifference`). Match
   through those, not `getPattern ()`. On JDK 21 there is no difference and only one pattern. `fn:matches`,
   `fn:replace` and `fn:tokenize` answer a plain pattern (`FnRegex._isPlainPattern`: no flags and no metacharacter, or
-  only `q`; no surrogate) with a string search, without `XPathRegex`.
+  only `q`; no surrogate) with a string search, without `XPathRegex`. The case variants of the `i` flag
+  (`regex/CaseVariants`) follow the definition of F&O 3.1 section 5.6.2 (lower-case or upper-case equal), one set per
+  character, not a case folding (the relation is not transitive); back-references with `i` still compare as
+  `java.util.regex` does (a folding).
 - Node test names hold interned strings (`NodeTest` constructor, `XdmQName.getInterned`), like the names the JDK
   parsers report and the tree builders keep, so a matching name test is decided by identity. `NodeTestMatcher.matches`
   decides the principal node kind of a name test by a type check (`XdmElementNode`, `XdmAttributeNode`) for the
