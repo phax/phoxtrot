@@ -104,6 +104,19 @@ public final class ValidateStaticErrorsSpecTest
                                   { "lre extension #default without default ns",
                                     _tmpl ("<out xsl:extension-element-prefixes=\"#default\"/>"),
                                     "XTSE1430" },
+                                  // [ERR XTSE0085]: a prefix bound to a reserved namespace in
+                                  // xsl:extension-element-prefixes of a literal result element
+                                  // (XSLT 3.0 section 24; go-xslt fd08749); on an XSLT element it
+                                  // stays XTSE0800 (W3C case extension-functions-0105)
+                                  { "lre extension prefix of a reserved namespace",
+                                    _tmpl ("<out xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xsl:extension-element-prefixes=\"xs\"/>"),
+                                    "XTSE0085" },
+                                  { "lre extension prefix of the XSLT namespace",
+                                    _tmpl ("<out xsl:extension-element-prefixes=\"xsl\"/>"),
+                                    "XTSE0085" },
+                                  { "xslt element extension prefix of a reserved namespace",
+                                    _tmpl ("<xsl:text xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" extension-element-prefixes=\"xs\"/>"),
+                                    "XTSE0800" },
                                   // [ERR XTSE0805]: unknown XSLT-namespace attribute on
                                   // an LRE.
                                   { "lre unknown xsl attribute", _tmpl ("<out xsl:bogus=\"1\"/>"), "XTSE0805" },

@@ -119,6 +119,13 @@ public final class FunctionsArgsSpecTest
                 ok ("key, reference", _val10 ("key#2('k', 'b')"), sSrc, "[b]"),
                 ok ("key, partial", _val10 ("key('k', ?)('b')"), sSrc, "[b]"),
                 ok ("built-in, static", _val10 ("upper-case(12)"), sSrc, "[12]"),
+                // XSLT 3.0 section 10.4.1: the target expression of xsl:evaluate has XPath 1.0
+                // compatibility mode false (go-xslt fd08749)
+                err ("xsl:evaluate target",
+                     "<xsl:stylesheet version=\"1.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\">\n" +
+                                            "<xsl:template match=\"/\"><xsl:evaluate xpath=\"'upper-case(12)'\"/></xsl:template></xsl:stylesheet>",
+                     sSrc,
+                     "XPTY0004"),
                 err ("built-in, reference", _val10 ("upper-case#1(12)"), sSrc, "XPTY0004"));
   }
 

@@ -591,8 +591,17 @@ public final class ElementValidator
     final String sExt = aEl.getAttribute (XsltNames.NS_XSL, "extension-element-prefixes");
     if (sExt != null)
       for (final String sToken : XsltNames.tokenize (sExt))
-        if (aEl.lookupNamespaceUri ("#default".equals (sToken) ? "" : sToken) == null)
+      {
+        final String sUri = aEl.lookupNamespaceUri ("#default".equals (sToken) ? "" : sToken);
+        if (sUri == null)
           throw XsltException.at (aEl, "XTSE1430", "The prefix '" + sToken + "' in extension-element-prefixes is not bound");
+        // XSLT 3.0 section 24: a prefix bound to a reserved namespace is XTSE0085 (go-xslt fd08749);
+        // on an XSLT element the check below raises XTSE0800 (extension-functions-0105)
+        if (XsltNames.isReservedNamespace (sUri))
+          throw XsltException.at (aEl,
+                                  "XTSE0085",
+                                  "The prefix '" + sToken + "' in xsl:extension-element-prefixes names a reserved namespace");
+      }
     final String sInherit = aEl.getAttribute (XsltNames.NS_XSL, "inherit-namespaces");
     if (sInherit != null)
       _checkBoolean (aEl, "xsl:inherit-namespaces", sInherit);
