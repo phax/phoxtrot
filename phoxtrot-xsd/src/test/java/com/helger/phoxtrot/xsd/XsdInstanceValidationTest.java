@@ -39,7 +39,9 @@ import com.helger.phoxtrot.xdm.XdmParser;
 import com.helger.phoxtrot.xdm.XdmQName;
 import com.helger.phoxtrot.xpath.context.EXsdVersion;
 import com.helger.phoxtrot.xsd.XsdTestSupport.Compiled;
+import com.helger.phoxtrot.xsd.XsdTestSupport.DocCheck;
 import com.helger.phoxtrot.xsd.XsdTestSupport.EVerdict;
+import com.helger.phoxtrot.xsd.XsdTestSupport.RuleCase;
 import com.helger.phoxtrot.xsd.XsdTestSupport.Tally;
 
 /**
@@ -319,8 +321,8 @@ public final class XsdInstanceValidationTest
 
   /**
    * Element-only content admits only XML white space (space, tab, CR, LF) as character children
-   * (cvc-complex-type.2.3); other Unicode white space is character data. The same set is used for the
-   * white-space-tolerant 1.0 readings of empty content (cvc-complex-type.2.1) and of a nilled element (cvc-elt.3.2.1).
+   * (cvc-complex-type.2.3); other Unicode white space is character data. Empty content (cvc-complex-type.2.1) and a
+   * nilled element (cvc-elt.3.2.1) admit no character children at all, XML white space included, in both versions.
    */
   @Test
   public void testOnlyXmlWhiteSpaceIsWhiteSpace ()
@@ -336,11 +338,8 @@ public final class XsdInstanceValidationTest
       // XML white space stays white space
       assertEquals (sVer, "", _firstErrorCode (aSchema, "<eBase> &#x9;&#xA;&#xD;<a>x</a> </eBase>"));
       assertEquals (sVer, "", _firstErrorCode (aSchema, "<eNilCT" + sXsi + " xsi:nil='true'/>"));
-      if (eVersion == EXsdVersion.V10)
-      {
-        assertEquals (sVer, "", _firstErrorCode (aSchema, "<eEmpty> &#x9;&#xA;&#xD;</eEmpty>"));
-        assertEquals (sVer, "", _firstErrorCode (aSchema, "<eNilCT" + sXsi + " xsi:nil='true'> &#x9;</eNilCT>"));
-      }
+      assertEquals (sVer, "cvc-complex-type.2.1", _firstErrorCode (aSchema, "<eEmpty> &#x9;&#xA;&#xD;</eEmpty>"));
+      assertEquals (sVer, "cvc-elt.3.2.1", _firstErrorCode (aSchema, "<eNilCT" + sXsi + " xsi:nil='true'> &#x9;</eNilCT>"));
       for (final String sSpace : aNonXmlSpaces)
       {
         // Unicode white space that is no XML white space is character data
@@ -552,6 +551,41 @@ public final class XsdInstanceValidationTest
     }
   }
 
+  /**
+   * Hints that name only documents of the compiled set cause no second
+   * compile: a document the compile read is not read again, so a change of the
+   * file since then has no effect (go-xslt e37835e). A hint that names a
+   * further document still adds its components.
+   */
+  @Test
+  public void testSchemaLocationHintOfCompiledSet () throws IOException
+  {
+    final Path aDir = m_aTempFolder.newFolder ().toPath ();
+    final Path aMain = aDir.resolve ("main.xsd");
+    Files.writeString (aMain,
+                       "<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\"><xs:include schemaLocation=\"sub.xsd\"/>" +
+                              "<xs:element name=\"r\"><xs:complexType><xs:sequence><xs:any processContents=\"strict\"/></xs:sequence></xs:complexType></xs:element></xs:schema>");
+    Files.writeString (aDir.resolve ("sub.xsd"),
+                       "<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\"><xs:element name=\"a\" type=\"xs:int\"/></xs:schema>");
+    Files.writeString (aDir.resolve ("more.xsd"),
+                       "<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\"><xs:element name=\"c\" type=\"xs:int\"/></xs:schema>");
+    // A Path is an Iterable of its names: add it, do not pass it to the constructor
+    final ICommonsList <Path> aFiles = new CommonsArrayList <> ();
+    aFiles.add (aMain);
+    final XsdSchema aSchema = XsdSchema.compileFiles (aFiles, EXsdVersion.V10, null);
+    // sub.xsd now declares b too, which the compiled set does not
+    Files.writeString (aDir.resolve ("sub.xsd"),
+                       "<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\"><xs:element name=\"a\" type=\"xs:int\"/>" +
+                                                 "<xs:element name=\"b\" type=\"xs:int\"/></xs:schema>");
+    final XsdValidationOptions aHints = new XsdValidationOptions ().setFollowSchemaLocationHints (true);
+    final String sXsi = "xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"";
+    assertTrue (aSchema.validateText ("<r " + sXsi + " xsi:noNamespaceSchemaLocation=\"sub.xsd\"><a>1</a></r>", aHints).valid ());
+    assertFalse (aSchema.validateText ("<r " + sXsi + " xsi:noNamespaceSchemaLocation=\"sub.xsd\"><b>1</b></r>", aHints).valid ());
+    assertTrue (aSchema.validateText ("<r " + sXsi + " xsi:noNamespaceSchemaLocation=\"main.xsd\"><a>1</a></r>", aHints).valid ());
+    // A further document adds its components
+    assertTrue (aSchema.validateText ("<r " + sXsi + " xsi:noNamespaceSchemaLocation=\"more.xsd\"><c>1</c></r>", aHints).valid ());
+  }
+
   /** XSD 1.0 section 4.3.2: a hint after an element or attribute of its namespace is an error. */
   @Test
   public void testLateSchemaLocationHint ()
@@ -603,5 +637,203 @@ public final class XsdInstanceValidationTest
     aC.addAttribute (IXdmNode.createAttribute (new XdmQName (XsdConstants.NS_XSI, "noNamespaceSchemaLocation", "xsi"), "x.xsd"));
     aChanged.assignDocumentOrder ();
     assertNotNull (XsdInstanceValidator.checkLateHints (a10.schema (), aChanged.getChildAtIndex (0)));
+  }
+
+  private static String _particleSchema (final String sModel, final String sNamespaceAttrs)
+  {
+    return "<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\"" +
+           sNamespaceAttrs +
+           "><xs:element name=\"r\"><xs:complexType>" +
+           sModel +
+           "</xs:complexType></xs:element></xs:schema>";
+  }
+
+  private static String _seq (final String... aParts)
+  {
+    return "<xs:sequence>" + String.join ("", aParts) + "</xs:sequence>";
+  }
+
+  private static RuleCase _particleCase (final String sName, final int nVer, final String sModel, final String sBody, final boolean bValid)
+  {
+    return new RuleCase (sName,
+                         nVer,
+                         _particleSchema (sModel, ""),
+                         "<r xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">" + sBody + "</r>",
+                         bValid ? "" : XsdTestSupport.ANY_RULE);
+  }
+
+  /**
+   * A content model may declare one name in several particles: a child is
+   * validated against the declaration of the particle it matched (1.0 section
+   * 3.9.4 clause 2.3, 1.1 section 3.8.6.4), not against the last one of its
+   * name (go-xslt <code>TestChildGovernedByItsParticle</code>).
+   */
+  @Test
+  public void testChildGovernedByItsParticle ()
+  {
+    final String sEl = "<xs:element name=\"a\" type=\"xs:string\"";
+    final String sNilA = "<a xsi:nil=\"true\"/>";
+    final String sB = "<xs:element name=\"b\" minOccurs=\"0\"/>";
+    final String sC = "<xs:element name=\"c\"/>";
+    final String sBig = " minOccurs=\"0\" maxOccurs=\"200\"/>";
+    final String sNilFirst = _seq (sEl + " nillable=\"true\"/>", sB, sC, sEl + "/>");
+    final String sNilLast = _seq (sEl + "/>", sC, sEl + " nillable=\"true\"/>");
+    final String sChoice = "<xs:choice>" +
+                           _seq ("<xs:element name=\"L\" type=\"xs:string\"/>", sEl + " nillable=\"true\"/>") +
+                           _seq ("<xs:element name=\"R\" type=\"xs:string\"/>", sEl + "/>") +
+                           "</xs:choice>";
+    final String sFixed = _seq (sEl + " fixed=\"1\"/>", sC, sEl + " fixed=\"2\"/>");
+    final String sFixedFree = _seq (sEl + " fixed=\"1\"/>", sC, sEl + "/>");
+    // Counters a greedy run splits wrongly, so that the automaton decides
+    final String sGroup = _seq ("<xs:sequence minOccurs=\"2\" maxOccurs=\"3\"><xs:element name=\"e\" maxOccurs=\"2\"/></xs:sequence>",
+                                sEl + " nillable=\"true\"/>",
+                                sC,
+                                sEl + "/>");
+    final String sLarge = _seq ("<xs:sequence minOccurs=\"2\" maxOccurs=\"300\"><xs:element name=\"e\" maxOccurs=\"2\"/></xs:sequence>",
+                                sEl + " nillable=\"true\"" + sBig,
+                                sC,
+                                sEl + "/>");
+    XsdTestSupport.assertRuleCases ("child governed by its particle",
+                                    _particleCase ("nillable-first", XsdTestSupport.VER_BOTH, sNilFirst, sNilA + "<c/><a/>", true),
+                                    _particleCase ("nil-on-last", XsdTestSupport.VER_BOTH, sNilFirst, "<a/><c/>" + sNilA, false),
+                                    _particleCase ("nillable-last", XsdTestSupport.VER_BOTH, sNilLast, "<a/><c/>" + sNilA, true),
+                                    _particleCase ("nil-on-first", XsdTestSupport.VER_BOTH, sNilLast, sNilA + "<c/><a/>", false),
+                                    _particleCase ("choice", XsdTestSupport.VER_BOTH, sChoice, "<L/>" + sNilA, true),
+                                    _particleCase ("choice-other", XsdTestSupport.VER_BOTH, sChoice, "<R/>" + sNilA, false),
+                                    _particleCase ("fixed-first", XsdTestSupport.VER_BOTH, sFixed, "<a>1</a><c/><a>2</a>", true),
+                                    _particleCase ("fixed-swapped", XsdTestSupport.VER_BOTH, sFixed, "<a>2</a><c/><a>1</a>", false),
+                                    _particleCase ("fixed-then-free", XsdTestSupport.VER_BOTH, sFixedFree, "<a>1</a><c/><a>x</a>", true),
+                                    _particleCase ("fixed-then-free-bad", XsdTestSupport.VER_BOTH, sFixedFree, "<a>x</a><c/><a>x</a>", false),
+                                    _particleCase ("automaton", XsdTestSupport.VER_BOTH, sGroup, "<e/><e/>" + sNilA + "<c/><a/>", true),
+                                    _particleCase ("automaton-bad", XsdTestSupport.VER_BOTH, sGroup, "<e/><e/><a/><c/>" + sNilA, false),
+                                    _particleCase ("large-bounds", XsdTestSupport.VER_BOTH, sLarge, "<e/><e/>" + sNilA + sNilA + "<c/><a/>", true),
+                                    _particleCase ("prohibited",
+                                                   XsdTestSupport.VER_BOTH,
+                                                   _seq (sEl + " nillable=\"true\"/>", sC, sEl + " minOccurs=\"0\" maxOccurs=\"0\"/>"),
+                                                   sNilA + "<c/>",
+                                                   true),
+                                    _particleCase ("prohibited-all",
+                                                   XsdTestSupport.VER_BOTH,
+                                                   "<xs:all>" + sEl + " nillable=\"true\"/>" + sEl + " maxOccurs=\"0\" minOccurs=\"0\"/></xs:all>",
+                                                   sNilA,
+                                                   true),
+                                    _particleCase ("same",
+                                                   XsdTestSupport.VER_BOTH,
+                                                   _seq (sEl + " nillable=\"true\"/>", sC, sEl + " nillable=\"true\"/>"),
+                                                   sNilA + "<c/>" + sNilA,
+                                                   true));
+  }
+
+  /**
+   * Under 1.1 an element particle may compete with a wildcard and open content
+   * may stand between the children; both leave the match to the automaton
+   * (go-xslt <code>TestChildGovernedByItsParticle11</code>).
+   */
+  @Test
+  public void testChildGovernedByItsParticle11 ()
+  {
+    final String sNilA = "<a xsi:nil=\"true\"/>";
+    final String sA = "<xs:element name=\"a\" type=\"xs:string\"/>";
+    final String sAN = "<xs:element name=\"a\" type=\"xs:string\" nillable=\"true\"/>";
+    final String sC = "<xs:element name=\"c\"/>";
+    final String sOpen = "<xs:openContent mode=\"interleave\"><xs:any namespace=\"##any\" processContents=\"lax\"/></xs:openContent>";
+    final String sWild = "<xs:any minOccurs=\"0\" processContents=\"lax\"/>";
+    XsdTestSupport.assertRuleCases ("child governed by its particle (1.1)",
+                                    _particleCase ("wildcard", XsdTestSupport.VER_11, _seq (sAN, sWild, sC, sA), sNilA + "<c/><a/>", true),
+                                    _particleCase ("wildcard-bad", XsdTestSupport.VER_11, _seq (sAN, sWild, sC, sA), "<a/><c/>" + sNilA, false),
+                                    _particleCase ("open", XsdTestSupport.VER_11, sOpen + _seq (sAN, sC, sA), "<x/>" + sNilA + "<x/><c/><a/>", true),
+                                    _particleCase ("open-bad", XsdTestSupport.VER_11, sOpen + _seq (sAN, sC, sA), "<x/><a/><x/><c/>" + sNilA, false));
+  }
+
+  /**
+   * A member of a substitution group is governed by its own declaration, also
+   * where a local element beside the head has the same name (go-xslt
+   * <code>TestSubstitutionMemberBesideLocalOfItsName</code>).
+   */
+  @Test
+  public void testSubstitutionMemberBesideLocalOfItsName ()
+  {
+    final String sSchema = """
+      <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="u" xmlns="u" elementFormDefault="qualified">
+        <xs:element name="h" type="xs:string"/><xs:element name="m" type="xs:string" substitutionGroup="h" nillable="true"/>
+        <xs:element name="r"><xs:complexType><xs:sequence><xs:element ref="h"/><xs:element name="c"/><xs:element name="m" type="xs:string"/></xs:sequence></xs:complexType></xs:element>
+      </xs:schema>""";
+    final String sOpen = "<r xmlns=\"u\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">";
+    XsdTestSupport.assertRuleCases ("substitution member beside a local of its name",
+                                    new RuleCase ("member", XsdTestSupport.VER_BOTH, sSchema, sOpen + "<m xsi:nil=\"true\"/><c/><m/></r>", ""),
+                                    new RuleCase ("local-not-nillable",
+                                                  XsdTestSupport.VER_BOTH,
+                                                  sSchema,
+                                                  sOpen + "<m/><c/><m xsi:nil=\"true\"/></r>",
+                                                  XsdTestSupport.ANY_RULE));
+  }
+
+  private static final String NILLED_ELEMENT_SCHEMA = """
+      <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+        <xs:complexType name="Abs" abstract="true"><xs:sequence><xs:element name="c"/></xs:sequence></xs:complexType>
+        <xs:complexType name="Conc"><xs:complexContent><xs:extension base="Abs"/></xs:complexContent></xs:complexType>
+        <xs:element name="abs" type="Abs" nillable="true"/>
+
+        <xs:complexType name="K"><xs:simpleContent><xs:extension base="xs:int">
+          <xs:attribute name="k" type="xs:int"/><xs:attribute name="r" type="xs:int"/>
+        </xs:extension></xs:simpleContent></xs:complexType>
+        <xs:element name="key" type="K" nillable="true">
+          <xs:key name="k1"><xs:selector xpath="."/><xs:field xpath="@k"/></xs:key></xs:element>
+        <xs:element name="unique" type="K" nillable="true">
+          <xs:unique name="u1"><xs:selector xpath="."/><xs:field xpath="@k"/></xs:unique></xs:element>
+        <xs:element name="ref" type="K" nillable="true">
+          <xs:key name="k2"><xs:selector xpath="."/><xs:field xpath="@k"/></xs:key>
+          <xs:keyref name="r2" refer="k2"><xs:selector xpath="."/><xs:field xpath="@r"/></xs:keyref></xs:element>
+        <xs:element name="selfkey" type="K" nillable="true">
+          <xs:key name="k3"><xs:selector xpath="."/><xs:field xpath="."/></xs:key></xs:element>
+        <xs:element name="selfref" type="K" nillable="true">
+          <xs:key name="k4"><xs:selector xpath="."/><xs:field xpath="@k"/></xs:key>
+          <xs:keyref name="r4" refer="k4"><xs:selector xpath="."/><xs:field xpath="."/></xs:keyref></xs:element>
+
+        <xs:element name="list"><xs:complexType><xs:sequence>
+            <xs:element name="s" type="xs:string" nillable="true" maxOccurs="unbounded"/></xs:sequence></xs:complexType>
+          <xs:unique name="u5"><xs:selector xpath="s"/><xs:field xpath="."/></xs:unique></xs:element>
+      </xs:schema>""";
+
+  /**
+   * What else survives xsi:nil="true", in 1.0 and 1.1 alike: cvc-type clause 2
+   * (the type must not be abstract) and cvc-elt clause 6 (the element's own
+   * identity constraints). A nilled field has no value: a key fails and a
+   * unique leaves the node out; so does a keyref in 1.1, while in 1.0 the node
+   * stays in the qualified node set and no key equals it (go-xslt
+   * <code>TestNilledElementTypeAndIdentity</code>).
+   */
+  @Test
+  public void testNilledElementTypeAndIdentity ()
+  {
+    final String sXsi = " xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"";
+    final String sNilled = sXsi + " xsi:nil=\"true\"";
+    XsdTestSupport.assertValidityBothPaths ("nilled element type and identity",
+                                            NILLED_ELEMENT_SCHEMA,
+                                            XsdTestSupport.VER_BOTH,
+                                            new DocCheck ("<abs" + sNilled + "/>", false),
+                                            new DocCheck ("<abs" + sNilled + " xsi:type=\"Conc\"/>", true),
+                                            new DocCheck ("<key" + sNilled + "/>", false),
+                                            new DocCheck ("<key" + sNilled + " k=\"1\"/>", true),
+                                            new DocCheck ("<unique" + sNilled + "/>", true),
+                                            new DocCheck ("<ref" + sNilled + " k=\"1\" r=\"01\"/>", true),
+                                            new DocCheck ("<ref" + sNilled + " k=\"1\" r=\"2\"/>", false),
+                                            new DocCheck ("<ref" + sNilled + " k=\"1\"/>", true),
+                                            new DocCheck ("<selfkey" + sNilled + "/>", false),
+                                            new DocCheck ("<selfref k=\"1\">2</selfref>", false),
+                                            new DocCheck ("<list" + sXsi + "><s xsi:nil=\"true\"/><s xsi:nil=\"1\"/></list>", true),
+                                            new DocCheck ("<list" + sXsi + "><s xsi:nil=\"true\"/><s/></list>", true),
+                                            new DocCheck ("<list" + sXsi + "><s xsi:nil=\"false\"/><s/></list>", false));
+    // A nilled keyref field: no value in 1.1 (not checked), a value no key
+    // equals in 1.0 (see XsdIdentityValidator)
+    final String sSelfRef = "<selfref" + sNilled + " k=\"1\"/>";
+    XsdTestSupport.assertValidityBothPaths ("nilled keyref field 1.1",
+                                            NILLED_ELEMENT_SCHEMA,
+                                            XsdTestSupport.VER_11,
+                                            new DocCheck (sSelfRef, true));
+    XsdTestSupport.assertValidityBothPaths ("nilled keyref field 1.0",
+                                            NILLED_ELEMENT_SCHEMA,
+                                            XsdTestSupport.VER_10,
+                                            new DocCheck (sSelfRef, false));
   }
 }

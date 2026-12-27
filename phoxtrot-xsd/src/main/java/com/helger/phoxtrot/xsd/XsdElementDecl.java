@@ -23,6 +23,7 @@ import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.CommonsHashSet;
 import com.helger.collection.commons.ICommonsList;
 import com.helger.collection.commons.ICommonsSet;
+import com.helger.phoxtrot.xdm.IXdmNode;
 
 /**
  * A compiled element declaration, global or local - go-xslt
@@ -51,6 +52,13 @@ final class XsdElementDecl implements IXsdTerm
   String m_sFixed = "";
   boolean m_bHasDefault;
   boolean m_bHasFixed;
+  /**
+   * An element of its own with the namespaces in scope where the default or
+   * fixed value is written declared on it, to read a QName in the value
+   * without keeping the schema document; <code>null</code> without a value
+   * constraint.
+   */
+  IXdmNode m_aValueConstraintScope;
   /** Derivation methods blocked for xsi:type substitution. */
   ICommonsSet <String> m_aBlocked = new CommonsHashSet <> ();
   /** Derivation methods this element forbids for substitution-group members. */

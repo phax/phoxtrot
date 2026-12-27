@@ -88,7 +88,7 @@ final class XsdExplain
 
   /** An edge label: an element declaration or a wildcard with the context it stands in. */
   @Immutable
-  private static final class Label
+  static final class Label
   {
     final XsdElementDecl m_aDecl;
     final XsdWildcard m_aWildcard;
@@ -109,7 +109,7 @@ final class XsdExplain
 
   /** A labelled edge of the automaton: the target state and its label. */
   @Immutable
-  private record Edge (int to, @NonNull Label label)
+  record Edge (int to, @NonNull Label label)
   {}
 
   /** A growable int array. */
@@ -139,7 +139,7 @@ final class XsdExplain
 
   /** The position automaton: states, epsilon edges, labelled edges and both reversed. */
   @NotThreadSafe
-  private static final class Nfa
+  static final class Nfa
   {
     final ICommonsList <IntList> m_aEps = new CommonsArrayList <> ();
     final ICommonsList <ICommonsList <Edge>> m_aOut = new CommonsArrayList <> ();
@@ -199,6 +199,13 @@ final class XsdExplain
     ICommonsList <AncEntry> m_aAnc = new CommonsArrayList <> ();
     int m_nDepth;
     boolean m_bFail;
+    /**
+     * Build a loop for bounds too large to unroll instead of failing: the
+     * automaton then accepts more than the model, never less (for
+     * {@link XsdDeclAttribution}, which only follows children through the
+     * model).
+     */
+    boolean m_bLoose;
 
     /**
      * Add a new state without edges. Once the automaton holds
@@ -245,8 +252,13 @@ final class XsdExplain
 
     /** @return in and out state of the fragment of p with its occurrence bounds */
     @NonNull
-    int [] particle (@NonNull final XsdParticle aParticle)
+    int [] particle (@NonNull final XsdParticle aParticleIn)
     {
+      XsdParticle aParticle = aParticleIn;
+      if (m_bLoose &&
+          (aParticle.m_nMin > NFA_MAX_UNROLL ||
+           (aParticle.m_nMax != XsdConstants.UNBOUNDED && (long) aParticle.m_nMax - aParticle.m_nMin > NFA_MAX_UNROLL)))
+        aParticle = new XsdParticle (Math.min (aParticle.m_nMin, 1), XsdConstants.UNBOUNDED, aParticle.m_aTerm);
       final int nIn = state ();
       int nCur = nIn;
       if (aParticle.m_nMin > NFA_MAX_UNROLL)
@@ -359,7 +371,14 @@ final class XsdExplain
   @Nullable
   private static Nfa _buildNfa (@NonNull final XsdParticle aParticle)
   {
+    return _buildNfa (aParticle, false);
+  }
+
+  @Nullable
+  private static Nfa _buildNfa (@NonNull final XsdParticle aParticle, final boolean bLoose)
+  {
     final NfaBuilder aBuilder = new NfaBuilder ();
+    aBuilder.m_bLoose = bLoose;
     final int [] aFrag = aBuilder.particle (aParticle);
     if (aBuilder.m_bFail)
       return null;
@@ -369,13 +388,30 @@ final class XsdExplain
   }
 
   /**
+   * Build the automaton {@link XsdDeclAttribution} follows the children through
+   * (go-xslt <code>buildAttributionNFA</code>): occurrence bounds too large to
+   * unroll become loops instead of failing the build.
+   *
+   * @param aParticle
+   *        The content model; may be <code>null</code>.
+   * @return The automaton, or <code>null</code> if the model cannot be
+   *         expressed (no particle, an <code>xs:all</code> group, too deep
+   *         nesting or too many states).
+   */
+  @Nullable
+  static Nfa buildAttributionNfa (@Nullable final XsdParticle aParticle)
+  {
+    return aParticle == null ? null : _buildNfa (aParticle, true);
+  }
+
+  /**
    * @return <code>true</code> if a child with the expanded name is matched by
    *         the label: by the element declaration (including its substitution
    *         group members, as decided by
    *         {@link XsdSchema#matchesElementName}) or by the wildcard
    *         ({@link XsdWildcard#matches}).
    */
-  private static boolean _labelMatches (@NonNull final XsdSchema aSchema,
+  static boolean labelMatches (@NonNull final XsdSchema aSchema,
                                         @NonNull final Label aLabel,
                                         @NonNull final XsdName aName)
   {
@@ -400,7 +436,7 @@ final class XsdExplain
     final ICommonsList <Label> aLabels = new CommonsArrayList <> ();
     for (int q = aCur.nextSetBit (0); q >= 0; q = aCur.nextSetBit (q + 1))
       for (final Edge aEdge : aNfa.m_aOut.get (q))
-        if (_labelMatches (aSchema, aEdge.label (), aName))
+        if (labelMatches (aSchema, aEdge.label (), aName))
         {
           aNext.set (aEdge.to ());
           aLabels.add (aEdge.label ());
@@ -628,7 +664,7 @@ final class XsdExplain
       }
       final int [] aDist = _distToGoal (aNfa, q -> {
         for (final Edge aEdge : aNfa.m_aOut.get (q))
-          if (_labelMatches (aSchema, aEdge.label (), aName))
+          if (labelMatches (aSchema, aEdge.label (), aName))
             return true;
         return false;
       });
@@ -643,7 +679,7 @@ final class XsdExplain
         if (!aIns.steps ().isEmpty ())
           for (final Label aAlt : aIns.steps ().get (0))
             for (int k = i + 1; k < aKids.size (); k++)
-              if (_labelMatches (aSchema, aAlt, XsdInstanceValidator.nameOf (aKids.get (k))))
+              if (labelMatches (aSchema, aAlt, XsdInstanceValidator.nameOf (aKids.get (k))))
                 bLater = true;
         if (bLater)
         {
@@ -671,7 +707,7 @@ final class XsdExplain
       // nothing can be inserted to make the child acceptable: it is surplus
       Label aPrev = null;
       for (int j = aConsumed.size () - 1; j >= 0; j--)
-        if (_labelMatches (aSchema, aConsumed.get (j), aName))
+        if (labelMatches (aSchema, aConsumed.get (j), aName))
         {
           aPrev = aConsumed.get (j);
           break;

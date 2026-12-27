@@ -77,6 +77,15 @@ final class XsdValidationRun
     /** The type's effective assertions (1.1). */
     ICommonsList <XsdAssertion> m_aAsserts = new CommonsArrayList <> ();
     final ICommonsMap <XsdName, XsdElementDecl> m_aDecls = new CommonsLinkedHashMap <> ();
+    /**
+     * The names whose declaration in {@link #m_aDecls} need not be the one
+     * governing a child ({@link XsdDeclAttribution}); <code>null</code> for
+     * nearly every model, where the lookup by name is the answer.
+     */
+    ICommonsSet <XsdName> m_aSplit;
+    /** The automaton of the model, built when the children of one must be followed. */
+    XsdExplain.Nfa m_aNfa;
+    boolean m_bNfaTried;
     final ICommonsMap <XsdName, ICommonsList <String>> m_aFixedsByName = new CommonsHashMap <> ();
     final ICommonsList <XsdWildcard> m_aSkipWc = new CommonsArrayList <> ();
     final ICommonsList <XsdWildcard> m_aLaxWc = new CommonsArrayList <> ();
@@ -142,6 +151,13 @@ final class XsdValidationRun
   private final ICommonsList <String> m_aRefs = new CommonsArrayList <> ();
   private final ICommonsMap <IXdmNode, IXsdType> m_aTypeCache = new CommonsHashMap <> ();
   private final ICommonsSet <IXdmNode> m_aUnassessed = new CommonsHashSet <> ();
+  /*
+   * The parent asked for last by elementDeclOf, its child elements and the
+   * declarations attributed to them (null slots: by name).
+   */
+  private IXdmNode m_aPosParent;
+  private ICommonsList <IXdmNode> m_aPosKids;
+  private XsdElementDecl [] m_aPosDecls;
 
   private XsdErrorCollector m_aCollector;
   private boolean m_bElementScope;
@@ -176,6 +192,13 @@ final class XsdValidationRun
    * of deriving it again per node.
    */
   private ICommonsMap <XsdBridge.TypeKey, XdmSchemaType> m_aAssertSchemaTypes;
+  /*
+   * The schema normalised values of the elements with simple content whose
+   * value constraint supplied it (cvc-elt 5.1), for $value and the assertion
+   * tree. Recorded only while an element with assertions is open, emptied with
+   * m_aAssertTypes, created on first use.
+   */
+  private ICommonsMap <IXdmNode, String> m_aSuppliedText;
 
   /**
    * Create a run without an instance document, so no unparsed entity is
@@ -528,8 +551,50 @@ final class XsdValidationRun
       m_nOpenAssertedElements--;
     // Fast path: nothing to empty while an asserted element is open, or when
     // nothing was recorded since the last emptying
-    if (m_nOpenAssertedElements == 0 && m_aAssertTypes != null && m_aAssertTypes.isNotEmpty ())
-      m_aAssertTypes.clear ();
+    if (m_nOpenAssertedElements == 0)
+    {
+      if (m_aAssertTypes != null && m_aAssertTypes.isNotEmpty ())
+        m_aAssertTypes.clear ();
+      if (m_aSuppliedText != null && m_aSuppliedText.isNotEmpty ())
+        m_aSuppliedText.clear ();
+    }
+  }
+
+  /**
+   * go-xslt <code>noteSuppliedText</code>: records that the value constraint of
+   * a declaration supplied the simple content of an element, for the
+   * assertions of the elements open around it and its own (XSD 1.1 3.13.4.1:
+   * <code>$value</code> is the [schema actual value], and the assertion tree
+   * holds the value as a text node, XDM 6.2.4).
+   *
+   * @param aDecl
+   *        The declaration of the element; may be <code>null</code>.
+   * @param aElement
+   *        The element, whose simple content was just validated.
+   */
+  void noteSuppliedText (@Nullable final XsdElementDecl aDecl, @NonNull final IXdmNode aElement)
+  {
+    // Fast path: nothing is recorded while no element with assertions is open,
+    // and few declarations have a value constraint
+    if (m_nOpenAssertedElements == 0 || aDecl == null || !(aDecl.m_bHasFixed || aDecl.m_bHasDefault))
+      return;
+    if (XsdInstanceValidator.hasValueConstraintContent (aElement))
+      return;
+    if (m_aSuppliedText == null)
+      m_aSuppliedText = new CommonsHashMap <> ();
+    m_aSuppliedText.put (aElement, XsdInstanceValidator.constraintText (this, aDecl, aElement));
+  }
+
+  /**
+   * @param aElement
+   *        The element.
+   * @return The value recorded by {@link #noteSuppliedText} for the element,
+   *         or <code>null</code> if its value constraint supplied none.
+   */
+  @Nullable
+  String getSuppliedText (@NonNull final IXdmNode aElement)
+  {
+    return m_aSuppliedText == null ? null : m_aSuppliedText.get (aElement);
   }
 
   /**
@@ -836,6 +901,8 @@ final class XsdValidationRun
     final ChildModel ret = new ChildModel (m_aSchema.effectiveParticle (aType),
                                            m_aSchema.effectiveOpenContent (aType));
     XsdSchema.contentDecls (ret.m_aParticle, ret.m_aDecls);
+    if (ret.m_aDecls.isNotEmpty ())
+      ret.m_aSplit = XsdDeclAttribution.splitNames (m_aSchema, ret.m_aParticle, ret.m_aDecls);
     _collectModel (ret);
     // Children admitted by the open-content wildcard are assessed per its
     // processContents, exactly like model wildcards
@@ -906,6 +973,77 @@ final class XsdValidationRun
   }
 
   /**
+   * go-xslt <code>matchedDecls</code>: the declaration attributed to a child
+   * of a parent by the particle it matched ({@link XsdDeclAttribution}). The
+   * last parent's attribution is kept for its other children.
+   *
+   * @return The declaration, or <code>null</code> if its particle cannot be
+   *         told.
+   */
+  @Nullable
+  XsdElementDecl matchedDecl (@NonNull final IXdmNode aParent,
+                                       @NonNull final ChildModel aModel,
+                                       @NonNull final IXdmNode aElement)
+  {
+    if (m_aPosParent != aParent)
+    {
+      final ICommonsList <IXdmNode> aKids = new CommonsArrayList <> ();
+      final int nCount = aParent.getChildCount ();
+      for (int i = 0; i < nCount; i++)
+      {
+        final IXdmNode aKid = aParent.getChildAtIndex (i);
+        if (aKid.isElement ())
+          aKids.add (aKid);
+      }
+      final XsdElementDecl [] aDecls = new XsdElementDecl [aKids.size ()];
+      XsdDeclAttribution.attributeDecls (m_aSchema, aModel, aKids, aDecls);
+      m_aPosParent = aParent;
+      m_aPosKids = aKids;
+      m_aPosDecls = aDecls;
+    }
+    for (int i = 0; i < m_aPosKids.size (); i++)
+      if (m_aPosKids.get (i) == aElement)
+        return m_aPosDecls[i];
+    return null;
+  }
+
+  /**
+   * go-xslt <code>elementDeclOf</code>: the declaration governing an element
+   * node, resolved before its parent's content has been validated (identity
+   * constraints are evaluated first). It is the declaration of its name in
+   * the content model of its parent's type ({@link #elementTypeOf}); where
+   * that model has several declarations of the name that are not
+   * interchangeable, the one of the particle the element matched, if that can
+   * be told. Otherwise, the global declaration of the name.
+   *
+   * @param aElement
+   *        The element.
+   * @return The declaration, or <code>null</code> if there is none.
+   */
+  @Nullable
+  XsdElementDecl elementDeclOf (@NonNull final IXdmNode aElement)
+  {
+    final XsdName aName = XsdInstanceValidator.nameOf (aElement);
+    final IXdmNode aParent = aElement.getParent ();
+    if (aParent != null && aParent.isElement () && elementTypeOf (aParent) instanceof final XsdComplexType aPT)
+    {
+      final ChildModel aModel = childModelOf (aPT);
+      final XsdElementDecl aDecl = aModel.m_aDecls.get (aName);
+      if (aDecl != null)
+      {
+        // Fast path: one declaration of the name, or several alike
+        if (aModel.m_aSplit == null || !aModel.m_aSplit.contains (aName))
+          return aDecl;
+        final XsdElementDecl aMatched = matchedDecl (aParent, aModel, aElement);
+        return aMatched != null ? aMatched : aDecl;
+      }
+    }
+    // The document element, a substitution-group member, or a child admitted
+    // by a lax wildcard (whose own global declaration governs)
+    return m_aSchema.m_aElements.get (aName);
+  }
+
+  /**
    * Whether an element selected by an identity constraint was strictly
    * assessed. Walking up from the element, it is not if the element or an
    * ancestor was recorded as not assessed, or if some element on the path is
@@ -918,7 +1056,7 @@ final class XsdValidationRun
    *        The selected node.
    * @return <code>true</code> if the node counts for the constraint.
    */
-  private boolean _icNodeVisible (@NonNull final IXdmNode aNode)
+  boolean isICNodeVisible (@NonNull final IXdmNode aNode)
   {
     for (IXdmNode aCur = aNode; aCur != null && aCur.isElement (); aCur = aCur.getParent ())
     {
@@ -958,7 +1096,7 @@ final class XsdValidationRun
       return aNodes;
     final ICommonsList <IXdmNode> ret = new CommonsArrayList <> ();
     for (final IXdmNode aNode : aNodes)
-      if (_icNodeVisible (aNode))
+      if (isICNodeVisible (aNode))
         ret.add (aNode);
     return ret;
   }

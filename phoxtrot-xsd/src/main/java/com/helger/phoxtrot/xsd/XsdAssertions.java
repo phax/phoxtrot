@@ -181,7 +181,12 @@ final class XsdAssertions
   {
     final XsdSimpleType aType = aRun.getAssertType (aSrc);
     if (aType != null)
-      aCopy.setSchemaType (aRun.getAssertSchemaType (aType, aSrc.getStringValue (), aSrc));
+    {
+      // An element whose value constraint supplied the value: that value
+      // selects the union member
+      final String sSupplied = aSrc.isElement () ? aRun.getSuppliedText (aSrc) : null;
+      aCopy.setSchemaType (aRun.getAssertSchemaType (aType, sSupplied != null ? sSupplied : aSrc.getStringValue (), aSrc));
+    }
   }
 
   /**
@@ -262,6 +267,15 @@ final class XsdAssertions
     // being validated
     if (!bRoot)
       _annotate (aRun, ret, aSrc);
+    // "Where a fixed or default value for an element is defined in the schema,
+    // and the element takes this default value, a text node will be created
+    // to contain the value" (XDM 6.2.4, which 3.13.4.1 clause 1.3 refers to).
+    // That is said of simple content; for mixed content it is left open, and
+    // nothing is supplied. An element with a supplied value has no element or
+    // text children of its own.
+    final String sSupplied = aRun.getSuppliedText (aSrc);
+    if (sSupplied != null && !sSupplied.isEmpty ())
+      ret.appendChild (IXdmNode.createText (sSupplied));
     return ret;
   }
 
@@ -473,20 +487,32 @@ final class XsdAssertions
    *        The element.
    * @param aAsserts
    *        The effective assertions of the type.
+   * @param bNilled
+   *        <code>true</code> if the element is nilled, which leaves
+   *        <code>$value</code> empty.
    * @throws XsdInvalidException
    *         on the first failed assertion, unless the run collects all errors
    */
   static void checkAsserts (@NonNull final XsdValidationRun aRun,
                             @NonNull final XsdComplexType aType,
                             @NonNull final IXdmNode aElement,
-                            @NonNull final ICommonsList <XsdAssertion> aAsserts)
+                            @NonNull final ICommonsList <XsdAssertion> aAsserts,
+                            final boolean bNilled)
   {
     // $value is bound in element-level assertions (3.13.4.1): the typed simple
     // content when the content type is simple, and the empty sequence
-    // otherwise
+    // otherwise - a nilled element included, whatever its content type
+    // (clause 2.3.2)
     XdmSequence aValue = XdmSequence.EMPTY;
-    if (aType.m_eKind == EXsdContentKind.SIMPLE && aType.m_aSimpleType != null)
-      aValue = _typedValueOf (aType.m_aSimpleType, XsdInstanceValidator.elementText (aElement), aRun.getSchema ().getVersion ());
+    if (!bNilled && aType.m_eKind == EXsdContentKind.SIMPLE && aType.m_aSimpleType != null)
+    {
+      // The [schema actual value] (clause 2.3.1): the value a value constraint
+      // supplied, if it did
+      final String sSupplied = aRun.getSuppliedText (aElement);
+      aValue = _typedValueOf (aType.m_aSimpleType,
+                              sSupplied != null ? sSupplied : XsdInstanceValidator.elementText (aElement),
+                              aRun.getSchema ().getVersion ());
+    }
     final IXdmNode aTree = _assertTree (aRun, aElement);
     for (final XsdAssertion aAssert : aAsserts)
     {

@@ -980,6 +980,48 @@ final class XsdComponentChecks
   }
 
   /**
+   * go-xslt <code>emptyContentType</code>: whether the {content type} of a
+   * complex type is empty by the XML mapping rules of complex content (XSD 1.0
+   * and 1.1 3.4.2), which is a question of how the model is written, not of
+   * what it matches: no model group, an xs:all or xs:sequence without
+   * children, an xs:choice without children and minOccurs="0", or (spelled out
+   * in 1.1; in 1.0 the group then "corresponds to no component at all")
+   * maxOccurs="0". A reference to a group that is empty is element-only
+   * content. An extension that adds nothing has the content type of its base.
+   * Iterative over the base types; a circular derivation gives no answer, so
+   * <code>false</code>.
+   *
+   * @param aType
+   *        The complex type.
+   * @return <code>true</code> if the content type is empty.
+   */
+  static boolean isEmptyContentType (@NonNull final XsdComplexType aType)
+  {
+    final ICommonsSet <XsdComplexType> aSeen = new CommonsHashSet <> ();
+    XsdComplexType aCur = aType;
+    while (aSeen.add (aCur))
+    {
+      if (aCur.m_eKind != EXsdContentKind.EMPTY && aCur.m_eKind != EXsdContentKind.ELEMENT_ONLY)
+        return false;
+      final XsdParticle aParticle = aCur.m_aParticle;
+      if (aParticle != null && aParticle.m_nMax != 0)
+      {
+        if (!(aParticle.m_aTerm instanceof final XsdModelGroup aMG) ||
+            aParticle.m_bGroupRef ||
+            aMG.m_aParticles.isNotEmpty () ||
+            (aMG.m_eCompositor == EXsdCompositor.CHOICE && aParticle.m_nMin > 0))
+          return false;
+      }
+      if (!XsdDerivation.EXTENSION.equals (aCur.m_sDerivation))
+        return true;
+      if (!(aCur.m_aBaseType instanceof final XsdComplexType aBase))
+        return true;
+      aCur = aBase;
+    }
+    return false;
+  }
+
+  /**
    * go-xslt <code>isAllParticle</code>.
    *
    * @param aParticle

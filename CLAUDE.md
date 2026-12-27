@@ -263,10 +263,37 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   `XsltCompileOptions.setReadLocalSchemaFiles` feeds it, and `SchemaImportCompiler._readLocation` reads a
   `schema-location` through the options' resolver when there is one.
   `XsdValidationOptions.setFollowSchemaLocationHints` is off by default (an untrusted instance must not choose files);
+  with it, hints that name only documents of the compiled set (`XsdSchema.m_aLoadedDocs`, `isCompiledDocument`) cause
+  no second compile, and a document the compile read is not read again;
   the W3C harnesses (`NativeXsdTestValidator`, `XsdBridgeDifferentialIT`) switch it on.
 - Schema-awareness has one schema processor, the native validator (`XdmSchemaSupport` loads `XsdSchemaProvider` by
   name if `phoxtrot-xsd` is on the class path; `JdkSchemaProvider` is only used explicitly). Xerces-J is no runtime
   dependency: only the DOM tests of `phoxtrot-xdm` and the xsdtests baseline of `phoxtrot-xsd-conformance` use it.
+- XSD, one name in several particles of a content model: they share their type, not {nillable}, the value constraint,
+  block or identity constraints, and a child is governed by the declaration of the particle it matched.
+  `ChildModel.m_aSplit` (`XsdDeclAttribution.splitNames`) holds the names for which that matters
+  (`isInterchangeable`: a new property of `XsdElementDecl` that changes how a child is validated goes in there),
+  `null` for nearly every model, where the lookup by name stays the answer. The children of such a name are followed
+  through the model's automaton (`XsdDeclAttribution.attributeDecls`, `XsdExplain.buildAttributionNfa`, large
+  bounds as loops) by `_validateChildren`, `_assessDeclaredChildren` and `XsdValidationRun.elementDeclOf` (the
+  declaration of a node before its parent's content is validated, for identity constraints). Test:
+  `XsdDeclAttributionTest` (against the model with the particles renamed apart).
+- XSD identity constraints (`XsdIdentityValidator`): a key field on an element whose declaration is nillable is
+  cvc-identity-constraint.4.2.3 only where the governing declaration is certain (`_isFieldOnNillable`); an element
+  field without element or character children takes the default or fixed value of its declaration
+  (`XsdElementDecl.m_aValueConstraintScope` reads a QName in it); a nilled field gives no value (1.1: the target
+  leaves the qualified node set; 1.0: go-xslt's reading, a value that equals nothing, `ETupleState.NILLED`).
+  A nilled element is still checked for an abstract type, its attributes, its 1.1 assertions (empty `$value`) and the
+  identity constraints of its declaration; only content and value checks are waived.
+  go-xslt's own XSD conformance cases are copied to `phoxtrot-xsd/src/test/resources/go-xslt-local` and run by
+  `XsdGoXsltLocalCasesTest` (every case must pass).
+- XSD value constraints and white space (both versions): white space is character content, so an element with only
+  white space takes no default or fixed value, empty content and a nilled element admit none, and a fixed mixed
+  value is compared as written (`hasValueConstraintContent`, `_elementHasAnyText`). Which {content type} is empty
+  follows the XML mapping (`XsdComponentChecks.isEmptyContentType`, by how the model is written: a reference to an
+  empty group, `XsdParticle.m_bGroupRef`, is element-only). The value a constraint supplies goes into `$value` and
+  as a text node into the assertion tree (`XsdValidationRun.noteSuppliedText`, recorded and emptied like the
+  assertion types); with xsi:type it must be a valid default for that type (cvc-elt.5.1.1, `_isValidDefaultFor`).
 - XSD attributes: only `xsi:type`, `xsi:nil`, `xsi:schemaLocation` and `xsi:noNamespaceSchemaLocation` need neither
   an attribute use nor a wildcard (`XsdAttributeValidator.isExemptAttribute`, also for simple-typed elements); every
   `xml:*` attribute needs a use or a wildcard, under 1.0 and 1.1.
@@ -284,7 +311,8 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   queried, not as fail. Identity-constraint selectors and fields are walked on the tree by `XsdIdentityPath` (parsed at
   compile time); the compiled XPath of the constraint is only evaluated for a form it does not parse. The types that
   XSD 1.1 assertions read (`XsdValidationRun.annotateAssertType`/`getAssertType`) are emptied whenever no element with
-  assertions is open (`enterAssertedElement`/`leaveComplexElement` around `_validateComplexContent`): a new reader may
+  assertions is open (`enterAssertedElement`/`leaveComplexElement` around `_validateComplexContent` and, for a nilled element, around
+  its attribute assessment and assertions in `_assessNilledComplex`): a new reader may
   only read them for the subtree of an open asserted element.
 - XSD simple types carry a `ValidationCache` (primitive, effective whiteSpace, `acceptsEveryString`, `idLike`), filled by
   `XsdCompiler._createValidationCaches` at the end of `compile` and never written afterwards; a type without one

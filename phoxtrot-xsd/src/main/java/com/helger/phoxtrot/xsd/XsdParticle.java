@@ -42,6 +42,12 @@ final class XsdParticle
    */
   ICommonsList <XsdDocumentation> m_aDocs;
   /**
+   * <code>true</code> if the particle is written as
+   * <code>xs:group ref="..."</code> (see
+   * {@link XsdComponentChecks#isEmptyContentType}).
+   */
+  boolean m_bGroupRef;
+  /**
    * Memo of the content-model determinism check (phase V4): 0 not yet
    * computed, 1 deterministic, 2 not. A compiled particle is shared by every
    * concurrent validation of its schema, hence atomic.
