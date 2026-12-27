@@ -93,6 +93,9 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   lets an element without declarations keep the given map (literal result elements share one per instruction, and
   those with the same declarations in the same order one per compilation, `StylesheetCompiler.getSharedLiteralNamespaces`);
   every change goes through `AbstractXdmNode.internalDeclareNamespace`, which copies a shared map first.
+  `NodeCopier.copyNamespaces` gives the element copies below the root of a deep copy the map of a source element
+  that already shares it (`IXdmNode.getSharedDeclaredNamespaces`); a map of its own is copied entry by entry, as the
+  source (perhaps a compiled stylesheet) is never written to mark it shared.
   `IXdmNode.isSharingDeclaredNamespaces` compares the maps by identity: `XdmToDom` and `XdmSaxWriter` skip the
   declarations of an element that shares those of the last element found all bound under the same enclosing frame
   (`NamespaceScope.isDeclaredNamespacesBound`, frame IDs); this relies on a walk binding prefixes only in the frame it

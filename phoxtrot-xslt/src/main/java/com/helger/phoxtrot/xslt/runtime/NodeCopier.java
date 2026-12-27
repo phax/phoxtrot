@@ -23,6 +23,7 @@ import org.jspecify.annotations.NonNull;
 
 import com.helger.annotation.concurrent.Immutable;
 import com.helger.annotation.style.PresentForCodeCoverage;
+import com.helger.collection.commons.ICommonsOrderedMap;
 import com.helger.phoxtrot.xdm.EIDKind;
 import com.helger.phoxtrot.xdm.IXdmNode;
 import com.helger.phoxtrot.xdm.XdmConstants;
@@ -128,6 +129,17 @@ public final class NodeCopier
         aDeclaring = aDeclaring.getParent ();
       if (aDeclaring == null)
         return;
+    }
+    if (!bAllInScope && !aCopy.hasDeclaredNamespaces ())
+    {
+      // Optimisation (memory): a declaration map that the source shares (literal result elements)
+      // is never changed in place, so the copy shares it too
+      final ICommonsOrderedMap <String, String> aShared = aSource.getSharedDeclaredNamespaces ();
+      if (aShared != null && !aShared.containsKey ("xml"))
+      {
+        aCopy.declareSharedNamespaces (aShared);
+        return;
+      }
     }
     final Map <String, String> aNamespaces = bAllInScope ? aSource.getInScopeNamespaces ()
                                                          : aSource.declaredNamespaces ();
