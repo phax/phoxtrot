@@ -653,7 +653,10 @@ final class XsdComponentParser
         case "choice":
         case "any":
         {
-          // A particle with maxOccurs="0" is no component (3.9.2)
+          // A particle with maxOccurs="0" is no component (3.9.2), so no
+          // model group holds one: the matchers, the automata and the UPA
+          // and restriction checks rely on that (a choice with such a branch
+          // is not emptiable through it)
           final XsdParticle aParticle = parseParticle (aChild);
           if (aParticle.m_nMax != 0)
             aMG.m_aParticles.add (aParticle);

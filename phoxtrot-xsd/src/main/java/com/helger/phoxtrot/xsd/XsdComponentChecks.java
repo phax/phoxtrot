@@ -612,11 +612,7 @@ final class XsdComponentChecks
     // A user-defined base is reached only through the chain; the built-in
     // hierarchy applies only to a plain built-in reference
     // (xs:dateTimeStamp is the one built-in with a facet of its own)
-    if (!(aBS.m_bBaseBuiltin &&
-          aBS.m_aBase == null &&
-          aBS.m_aName.isZero () &&
-          !aBS.m_bDeclared &&
-          (!aBS.m_aFacets.any () || aBS.m_ePrim == EAtomicType.DATE_TIME_STAMP)))
+    if (!(aBS.isBuiltinReference () && (!aBS.m_aFacets.any () || aBS.m_ePrim == EAtomicType.DATE_TIME_STAMP)))
       return false;
     return XsdDerivation.atomDerivesFrom (aDS.resolvePrim (), eBP);
   }

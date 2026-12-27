@@ -330,13 +330,11 @@ final class XsdExplain
             if (aMG.m_eCompositor == EXsdCompositor.CHOICE)
             {
               for (final XsdParticle aSub : aMG.m_aParticles)
-                // A branch with maxOccurs="0" is no component
-                if (aSub.m_nMax != 0)
-                {
-                  final int [] aFrag = particle (aSub);
-                  epsEdge (nIn, aFrag[0]);
-                  epsEdge (aFrag[1], nOut);
-                }
+              {
+                final int [] aFrag = particle (aSub);
+                epsEdge (nIn, aFrag[0]);
+                epsEdge (aFrag[1], nOut);
+              }
             }
             else
             {
