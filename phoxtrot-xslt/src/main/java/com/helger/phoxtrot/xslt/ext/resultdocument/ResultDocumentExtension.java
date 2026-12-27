@@ -34,6 +34,7 @@ import com.helger.phoxtrot.xdm.IXdmItem;
 import com.helger.phoxtrot.xdm.IXdmNode;
 import com.helger.phoxtrot.xdm.XdmQName;
 import com.helger.phoxtrot.xpath.XPathException;
+import com.helger.phoxtrot.xpath.context.IResourceResolver;
 import com.helger.phoxtrot.xpath.context.ResourceUri;
 import com.helger.phoxtrot.xpath.fn.FnUri;
 import com.helger.phoxtrot.xpath.serialize.SerializationParams;
@@ -198,8 +199,9 @@ public final class ResultDocumentExtension implements IXsltExtension
      * @param aDef
      *        The definition to modify.
      * @throws XPathException
-     *         SEPM0017 if the document cannot be retrieved or its root element
-     *         is not output:serialization-parameters.
+     *         SEPM0017 if the document is not well-formed or its root element
+     *         is not output:serialization-parameters. A location where no
+     *         document is found is ignored (XSLT 3.0 section 25.1).
      */
     private void _readParameterDocument (@NonNull final XsltContext aCtx, @NonNull final OutputDefinition aDef)
     {
@@ -213,9 +215,18 @@ public final class ResultDocumentExtension implements IXsltExtension
       final String sBase = aEl.getStaticBaseUri ();
       if (sBase != null && FnUri.isAbsoluteUri (sBase))
         sUri = FnUri.resolveUri (sHref, sBase);
-      final IXdmNode aDoc = aCtx.getDynamicContext ().getResourceResolver ().resolveDocument (ResourceUri.of (sUri, sHref, sBase));
+      final IResourceResolver aResolver = aCtx.getDynamicContext ().getResourceResolver ();
+      final ResourceUri aUri = ResourceUri.of (sUri, sHref, sBase);
+      final IXdmNode aDoc = aResolver.resolveDocument (aUri);
       if (aDoc == null)
-        throw new XPathException ("SEPM0017", "The serialization parameter document '" + sUri + "' cannot be retrieved");
+      {
+        // No document at the location: the attribute is ignored; a resource
+        // that is there (read as ISO-8859-1, which decodes any bytes) is not
+        // well-formed
+        if (aResolver.resolveText (aUri, "ISO-8859-1") == null)
+          return;
+        throw new XPathException ("SEPM0017", "The serialization parameter document '" + sUri + "' is not well-formed");
+      }
       IXdmNode aRoot = null;
       for (int i = 0; i < aDoc.getChildCount (); ++i)
         if (aDoc.getChildAtIndex (i).isElement ())

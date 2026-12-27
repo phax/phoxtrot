@@ -705,7 +705,7 @@ public final class ElementValidator
    * method of xsl:output (XTSE1570); the vocabularies of xsl:mode; the mode
    * of xsl:apply-templates;</li>
    * <li>the content model: text with xml:space="preserve" or an element in an
-   * element that must be empty (XTSE0260, or XTSE0010 for a non-XSLT child),
+   * element that must be empty (XTSE0260, also for a literal child or other text),
    * an XSLT child not allowed (XTSE0010, skipped for unknown elements in
    * forwards compatible mode), non-whitespace text where none is allowed
    * (XTSE0010), content next to select where select excludes it (the code of
@@ -914,7 +914,8 @@ public final class ElementValidator
       _checkVocabulary (aEl, "on-no-match", "deep-copy", "shallow-copy", "deep-skip", "shallow-skip", "text-only-copy", "fail");
       _checkVocabulary (aEl, "on-multiple-match", "use-last", "fail");
       _checkVocabulary (aEl, "typed", "yes", "no", "true", "false", "1", "0", "lax", "strict", "unspecified");
-      _checkVocabulary (aEl, "visibility", "public", "private", "final", "abstract");
+      // A mode cannot be abstract (XSLT 3.0 section 6.6.1)
+      _checkVocabulary (aEl, "visibility", "public", "private", "final");
       if (!aEl.hasAttr ("name") && aEl.hasAttr ("visibility") && !"private".equals (aEl.getAttr ("visibility").trim ()))
         throw XsltException.at (aEl, "XTSE0020", "The unnamed mode can only be private");
     }
@@ -936,13 +937,17 @@ public final class ElementValidator
       {
         if (aNode instanceof final XslText aText)
         {
-          if (aChildren.isEmpty () && !"text".equals (sLocal) && !aText.getValue ().isEmpty () && aText.isXmlSpacePreserve ())
+          // Any text but white space that is stripped (XSLT 3.0 section 4.3)
+          if (aChildren.isEmpty () &&
+              !"text".equals (sLocal) &&
+              !aText.getValue ().isEmpty () &&
+              (aText.isXmlSpacePreserve () || !aText.isWhitespaceOnly ()))
             throw XsltException.at (aEl, "XTSE0260", "xsl:" + sLocal + " must be empty");
           continue;
         }
         final XslElement aChild = (XslElement) aNode;
         if (aChildren.isEmpty ())
-          throw XsltException.at (aEl, aChild.isXsl () ? "XTSE0260" : "XTSE0010", "xsl:" + sLocal + " must be empty");
+          throw XsltException.at (aEl, "XTSE0260", "xsl:" + sLocal + " must be empty");
         if (!aChild.isXsl () || !aChildren.contains (aChild.getLocalName ()))
         {
           if (aChild.isXsl () && aChild.isForwardsCompatible () && !XsltElementSpecs.isKnown (aChild.getLocalName ()))
@@ -984,6 +989,9 @@ public final class ElementValidator
         throw XsltException.at (aEl, "XTSE0020", "A parameter of xsl:function is always required");
       if (sRequired != null && XsltNames.isXsltTrue (sRequired) && aEl.hasAttr ("select"))
         throw XsltException.at (aEl, "XTSE0010", "A required parameter cannot have a select attribute");
+      // An explicitly mandatory parameter must be empty (XSLT 3.0 section 9.2.1)
+      if (sRequired != null && XsltNames.isXsltTrue (sRequired) && !_isEmptyContent (aEl))
+        throw XsltException.at (aEl, "XTSE0010", "A required parameter cannot have content");
       if (aParent != null && aParent.isXsl ("function") && (aEl.hasAttr ("select") || !_isEmptyContent (aEl)))
         throw XsltException.at (aEl, "XTSE0760", "A parameter of xsl:function cannot have a default value");
     }

@@ -1751,7 +1751,8 @@ public final class StylesheetCompiler
    * its local name; <code>output:use-character-maps</code> adds its
    * <code>output:character-map</code> entries as inline character mappings.
    * The document element must be <code>output:serialization-parameters</code>.
-   * Nothing happens without the attribute.
+   * Nothing happens without the attribute, or if no document is found at the
+   * location.
    *
    * @param aEl
    *        The xsl:output element.
@@ -1761,8 +1762,8 @@ public final class StylesheetCompiler
    * @param aDef
    *        Receives the character mappings.
    * @throws XsltException
-   *         XTSE0020 if the URI is invalid or the document cannot be
-   *         retrieved; SEPM0017 if its document element is not
+   *         XTSE0020 if the URI is invalid or the resolver fails; SEPM0017
+   *         if the document is not well-formed, if its document element is not
    *         output:serialization-parameters or a character map entry has a
    *         character that is not a single character
    */
@@ -1802,7 +1803,14 @@ public final class StylesheetCompiler
       throw aEx;
     }
     if (aDoc == null)
-      throw XsltException.at (aEl, "XTSE0020", "The parameter document '" + sUri + "' cannot be retrieved");
+    {
+      // No document at the location: the attribute is ignored (XSLT 3.0
+      // section 26.1); a resource that is there (read as ISO-8859-1, which
+      // decodes any bytes) is not well-formed, a serialization error
+      if (aResolver.resolveText (ResourceUri.of (sUri, sHref.trim (), sBase), "ISO-8859-1") == null)
+        return;
+      throw XsltException.at (aEl, "SEPM0017", "The parameter document '" + sUri + "' is not well-formed");
+    }
     IXdmNode aRoot = null;
     for (int i = 0; i < aDoc.getChildCount (); ++i)
       if (aDoc.getChildAtIndex (i).isElement ())

@@ -168,9 +168,11 @@ public final class ValidateStaticErrorsSpecTest
                                   { "when inside a literal result element", _tmpl ("<x><xsl:when test=\"true()\"/></x>"), "XTSE0010" },
                                   { "call-template without name", _tmpl ("<xsl:call-template/>"), "XTSE0010" },
                                   { "accumulator without rules", _svDSheet ("<xsl:accumulator name=\"a\" initial-value=\"0\"/>"), "XTSE0010" },
+                                  // [ERR XTSE0260]: any content other than comments or
+                                  // processing instructions in an empty element.
                                   { "namespace-alias with content",
                                     _svDSheet ("<xsl:namespace-alias stylesheet-prefix=\"#default\" result-prefix=\"#default\"><x/></xsl:namespace-alias>"),
-                                    "XTSE0010" },
+                                    "XTSE0260" },
                                   { "choose with a literal result element child", _tmpl ("<xsl:choose><x/><xsl:when test=\"1\"/></xsl:choose>"), "XTSE0010" },
                                   { "choose with text", _tmpl ("<xsl:choose>text<xsl:when test=\"1\"/></xsl:choose>"), "XTSE0010" },
                                   { "otherwise before when", _tmpl ("<xsl:choose><xsl:otherwise/><xsl:when test=\"1\"/></xsl:choose>"), "XTSE0010" },
@@ -186,7 +188,7 @@ public final class ValidateStaticErrorsSpecTest
                                   { "fallback before non-matching",
                                     _tmpl ("<xsl:analyze-string select=\"'a'\" regex=\"a\"><xsl:fallback/><xsl:non-matching-substring/></xsl:analyze-string>"),
                                     "XTSE0010" },
-                                  { "element child of an empty element", _tmpl ("<xsl:copy-of select=\".\"><x/></xsl:copy-of>"), "XTSE0010" },
+                                  { "element child of an empty element", _tmpl ("<xsl:copy-of select=\".\"><x/></xsl:copy-of>"), "XTSE0260" },
                                   // [ERR XTSE0260]: whitespace kept by
                                   // xml:space="preserve" in an empty element.
                                   { "preserved whitespace in an empty element",

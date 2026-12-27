@@ -26,8 +26,8 @@ import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.ICommonsList;
 import com.helger.phoxtrot.xdm.IXdmNode;
 import com.helger.phoxtrot.xdm.XdmQName;
-import com.helger.phoxtrot.xpath.XPathException;
 import com.helger.phoxtrot.xpath.value.XdmSequence;
+import com.helger.phoxtrot.xslt.XsltException;
 import com.helger.phoxtrot.xslt.compile.CompileContext;
 import com.helger.phoxtrot.xslt.compile.XPathExpr;
 import com.helger.phoxtrot.xslt.instr.CompiledInstruction;
@@ -124,8 +124,6 @@ public final class IterateInstruction
     for (int i = 0; i < ret.length; ++i)
     {
       final VariableDef aParam = m_aParams.get (i);
-      if (aParam.isRequired ())
-        throw new XPathException ("XTDE0700", "The parameter $" + aParam.getName ().getEQName () + " of xsl:iterate has no value");
       ret[i] = aParam.evaluate (aInit);
       aInit = aInit.withSlotValue (aParam.getSlotOrThrow (), ret[i]);
     }
@@ -303,6 +301,12 @@ public final class IterateInstruction
       if (aNode instanceof final XslElement aChild && aChild.isXsl ("param"))
       {
         final VariableDef aParam = aScope.compileVariable (aChild, VariableDef.EKind.OTHER_PARAM);
+        // An implicitly mandatory parameter (an "as" without the empty sequence
+        // and no default) can never get a value (XSLT 3.0 section 9.2.1)
+        if (aParam.isRequired ())
+          throw XsltException.at (aChild,
+                                  "XTSE3520",
+                                  "The parameter $" + aParam.getName ().getEQName () + " of xsl:iterate is implicitly mandatory");
         aParams.add (aParam);
         aScope = aScope.withVariable (aParam.getName ());
         aParam.setSlot (aScope.getVariableSlotOrThrow (aParam.getName ()));
