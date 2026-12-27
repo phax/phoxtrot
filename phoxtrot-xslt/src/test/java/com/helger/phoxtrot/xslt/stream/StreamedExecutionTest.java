@@ -701,4 +701,49 @@ public final class StreamedExecutionTest
     // Without the streaming claim the variable has the global context item
     assertEquals ("true", XsltCompiler.compile (sSheet, new XsltCompileOptions ()).transform (aRequest).principalSerialized ());
   }
+
+  /**
+   * What stands after the document element of a streamed document is read too: only comments,
+   * processing instructions and white space may (XML 1.0 production 1 and 27), so a second element,
+   * a CDATA section or a character reference there make the document not well-formed, for
+   * xsl:source-document and for the principal source. Ported from go-xslt (TestNotWellFormed).
+   */
+  @Test
+  public void testStreamedDocumentEndsWellFormed ()
+  {
+    final String sBody = "<xsl:for-each select='a'><xsl:value-of select='name()'/></xsl:for-each>";
+    final String sModeSheet = XsltTestHelper.SHEET +
+                              "<xsl:output method='text'/><xsl:mode streamable='yes'/><xsl:template match='/'>" +
+                              sBody +
+                              "</xsl:template>" +
+                              XsltTestHelper.END;
+    // The well-formed neighbour is streamed
+    final MemoryResolver aGood = new MemoryResolver ().add (BASE + "d.xml", "<a/><!--b--><?c?> ");
+    final long nBefore = StreamedRun.getStreamedRunCount ();
+    assertEquals ("a", _run (_sheet ("", sBody), aGood, true));
+    assertEquals ("a", _runInitialMode (sModeSheet, aGood, true));
+    assertEquals (2, StreamedRun.getStreamedRunCount () - nBefore);
+    for (final String sXml : new String [] { "<a/><b/>", "<a/><![CDATA[]]>", "<a/> &#32;" })
+    {
+      final MemoryResolver aResolver = new MemoryResolver ().add (BASE + "d.xml", sXml);
+      try
+      {
+        _run (_sheet ("", sBody), aResolver, true);
+        fail (sXml);
+      }
+      catch (final XPathException ex)
+      {
+        assertEquals (sXml, "FODC0002", ex.getCode ());
+      }
+      try
+      {
+        _runInitialMode (sModeSheet, aResolver, true);
+        fail (sXml);
+      }
+      catch (final XPathException ex)
+      {
+        assertEquals (sXml, "FODC0002", ex.getCode ());
+      }
+    }
+  }
 }

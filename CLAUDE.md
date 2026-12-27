@@ -843,6 +843,19 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   A source with a character stream is read through `BracketHoldBackReader` (never ends a chunk with `]`): the XML 1.1
   scanner of the JDK drops or repeats text characters when a `]` ends its buffer. Keep it for every character source;
   byte sources are decoded by the JDK and stay affected. `XdmStreamReader` refuses XML 1.1, so it needs no wrapper.
+- XML declaration (`XmlDeclaration`, `XmlDeclarationReader`, `phoxtrot-xdm`): the rules the JDK parser leaves out are applied
+  to the declaration alone (read ahead at most `MAX_DECLARATION_LENGTH`, 512 characters or code units, never a pass over
+  the document): an encoding name that is no `EncName` (XML 1.0 production 81) is refused (the JDK ignores it for
+  characters and for bytes with an encoding given by the caller; `XmlDeclaration.DeclarationException`, which `XdmParser`
+  reports with a `SAXParseException` at 1:1), and a version number `1.x` other than 1.0 and 1.1 is presented as `1.0`
+  followed by spaces, so that no position moves (section 2.8: an XML 1.0 processor processes it as 1.0; the JDK refuses
+  it). Characters: `XmlDeclarationReader` (`XdmParser._getParserSource`, below `BracketHoldBackReader`;
+  `XdmStreamReader.open` with a character stream). Bytes in an ASCII compatible encoding or UTF-16: `getReplacedHead`
+  (`XdmParser` byte streams through `getWithDeclarationApplied (InputStream)`, `XdmStreamReader._createByteStreamReader`).
+  Left to the JDK (deviation, such a version is refused there): UCS-4 and EBCDIC, a source with only a system ID that the
+  parser opens itself (`XdmParser.parse (InputSource)`, a file larger than `MAX_DECODED_BYTES` or unreadable), the text
+  declarations of external parsed entities and a `SAXSource` with the caller's `XMLReader`. A U+FEFF at the start of a
+  character source stays an error. A new parse site goes through these readers.
 - Streamability (XSLT 3.0 section 19): `com.helger.phoxtrot.xpath.stream.XPathStreamability` classifies expressions and
   patterns; the XSLT layer supplies its knowledge through `StreamContext`. It fails closed: an unknown construct is
   roaming/free-ranging, never "streamable". `XPathStreamabilityAnalyzer` is its public facade (no AST in its API); its

@@ -689,20 +689,30 @@ public class XdmParser
   /**
    * Get the source the JDK parser reads: a source with a character stream is read through a
    * {@link BracketHoldBackReader}, which keeps the XML 1.1 scanner of the JDK from misreading a
-   * <code>]</code> at the end of its buffer. A source of bytes or a system ID is decoded by the
-   * parser itself and is passed on unchanged. The given source is not changed.
+   * <code>]</code> at the end of its buffer, over an {@link XmlDeclarationReader}, which applies
+   * the rules of the XML declaration the JDK parser does not apply. A source of bytes is decoded by
+   * the parser itself; the same rules are applied to its XML declaration
+   * ({@link XmlDeclaration#getWithDeclarationApplied(InputStream)}). A source with only a system ID
+   * is passed on unchanged. The given source is not changed.
    *
    * @param aSource
    *        The source to read.
    * @return The source to pass to the parser.
+   * @throws IOException
+   *         if the start of a byte stream cannot be read
    */
   @NonNull
-  private static InputSource _getWithBracketHoldBack (@NonNull final InputSource aSource)
+  private static InputSource _getParserSource (@NonNull final InputSource aSource) throws IOException
   {
     final Reader aCharStream = aSource.getCharacterStream ();
-    if (aCharStream == null)
-      return aSource;
-    final InputSource ret = new InputSource (new BracketHoldBackReader (aCharStream));
+    final InputSource ret;
+    if (aCharStream != null)
+      ret = new InputSource (new BracketHoldBackReader (new XmlDeclarationReader (aCharStream)));
+    else
+      if (aSource.getByteStream () != null)
+        ret = new InputSource (XmlDeclaration.getWithDeclarationApplied (aSource.getByteStream ()));
+      else
+        return aSource;
     ret.setPublicId (aSource.getPublicId ());
     ret.setSystemId (aSource.getSystemId ());
     ret.setEncoding (aSource.getEncoding ());
@@ -768,7 +778,7 @@ public class XdmParser
         aReader.setProperty ("http://www.oracle.com/xml/jaxp/properties/" + aLimit[0], aLimit[1]);
       aReader.setProperty ("http://www.oracle.com/xml/jaxp/properties/maxElementDepth",
                            Integer.toString (m_nMaxElementDepth));
-      aReader.parse (_getWithBracketHoldBack (aSource));
+      aReader.parse (_getParserSource (aSource));
       final IXdmNode aDocument = aBuilder.getDocument ();
       if (m_aSchemaSet != null)
         m_aSchemaSet.validateDocument (aDocument);
@@ -782,6 +792,16 @@ public class XdmParser
       final String sMessage = "Failed to parse XML: " + ex.getMessage () + " - " + sExplanation;
       LOGGER.error (sMessage + (aSource.getSystemId () != null ? " [" + aSource.getSystemId () + "]" : ""));
       throw new XdmParseException (sMessage, ex);
+    }
+    catch (final XmlDeclaration.DeclarationException ex)
+    {
+      // Raised by the reader before the parser sees the declaration
+      throw new XdmParseException ("Failed to parse XML: " + ex.getMessage (),
+                                   new SAXParseException (ex.getMessage (),
+                                                          aSource.getPublicId (),
+                                                          aSource.getSystemId (),
+                                                          1,
+                                                          1));
     }
     catch (final ParserConfigurationException | SAXException | IOException ex)
     {
