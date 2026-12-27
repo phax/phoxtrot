@@ -3473,8 +3473,9 @@ no `EncName` was accepted for character input and for bytes with a caller-given 
 xmlconf (3,078 files, five read paths) changed in 17 files, all for the better (`errata-4e/008.xml` accepted, the
 `P81`/`encoding` not-wf cases refused on the string paths too). New tests: a streamed document is read to its end,
 and `RulesMatchApartPropertyTest` (go-xslt `TestRulesMatchApart`: all rules together against each rule alone).
-Open: a string that starts with U+FEFF is refused by `XdmParser.parse (String)` and `fn:parse-xml` (go-xslt accepts it;
-a string has no byte encoding, so whether it is a byte order mark is unclear).
+Not taken from go-xslt: a string that starts with U+FEFF stays refused by `XdmParser.parse (String)` and `fn:parse-xml`,
+as by the JDK parsers (SAX, DOM and StAX all refuse it in a character stream); a byte order mark in byte input (UTF-8,
+UTF-16BE, UTF-16LE) is accepted, as by the JDK.
 
 | go-xslt | Idea | phoxtrot | Value |
 | ------- | ---- | -------- | ----- |
