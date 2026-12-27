@@ -128,6 +128,21 @@ public interface IXdmTypeDefinition
   ICommonsList <IXdmTypeDefinition> getMemberTypes ();
 
   /**
+   * Check whether a union type has facets: a non-empty {facets} property,
+   * which a restriction of a union shares with the union it restricts (an
+   * assertion is a facet in XSD 1.1). Such a union is no pure union type (XPath
+   * 3.1 section 2.5.6.1).
+   *
+   * @return <code>true</code> if the type is a union type with facets. The
+   *         default <code>false</code> is the answer of a provider without a
+   *         component model.
+   */
+  default boolean hasUnionFacets ()
+  {
+    return false;
+  }
+
+  /**
    * Get the built-in atomic type of an atomic type.
    *
    * @return The most specific built-in atomic type an atomic type is, or is derived from;

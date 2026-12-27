@@ -245,4 +245,27 @@ public final class SchemaAwareTest
     assertEquals ("rnone;onlynone;only0none;mixed=1 true;mixed0=1 true;empty=0 false;morenone;match=1 true;",
                   sResult.replace ("=none", "none"));
   }
+
+  /**
+   * derives-from of XPath 3.1 section 2.5.6.1: a type derives from a pure union
+   * type that has it as a member, but a union with facets, also one that only
+   * restricts such a union, is no pure union type (go-xslt 077a5c7).
+   */
+  @Test
+  public void testUnionWithFacetsIsNoPureUnion ()
+  {
+    final String sSchema = "<xsl:import-schema><xs:schema targetNamespace='urn:my'>" +
+                           "<xs:element name='n' type='xs:int'/>" +
+                           "<xs:simpleType name='U'><xs:union memberTypes='xs:int xs:date'/></xs:simpleType>" +
+                           "<xs:simpleType name='UR'><xs:restriction base='my:U'><xs:pattern value='\\d'/></xs:restriction></xs:simpleType>" +
+                           "<xs:simpleType name='UR2'><xs:restriction base='my:UR'/></xs:simpleType>" +
+                           "</xs:schema></xsl:import-schema>";
+    assertEquals ("true false false",
+                  _run (sSchema +
+                        _template ("<xsl:variable name='n' as='element()'><my:n xsl:validation='strict'>5</my:n></xsl:variable>" +
+                                   "<xsl:value-of select=\"$n instance of element(*, my:U), " +
+                                   "$n instance of element(*, my:UR), " +
+                                   "$n instance of element(*, my:UR2)\"/>"),
+                        true));
+  }
 }

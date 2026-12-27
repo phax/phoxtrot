@@ -144,12 +144,14 @@ public final class NodeTestMatcher
   }
 
   /**
-   * @return <code>true</code> for a pure union type: a union whose members are
-   *         atomic types or pure union types.
+   * @return <code>true</code> for a pure union type: a union without facets
+   *         whose members are atomic types or pure union types.
    */
   private static boolean _isPureUnion (@NonNull final IXdmTypeDefinition aType)
   {
-    if (aType.getVariety () != EXdmSimpleVariety.UNION)
+    // A union with facets, also those of a union it restricts, is no pure
+    // union type (XPath 3.1 section 2.5.6.1): a member escapes the facets
+    if (aType.getVariety () != EXdmSimpleVariety.UNION || aType.hasUnionFacets ())
       return false;
     for (final IXdmTypeDefinition aMember : aType.getMemberTypes ())
       if (aMember.getVariety () != EXdmSimpleVariety.ATOMIC && !_isPureUnion (aMember))
