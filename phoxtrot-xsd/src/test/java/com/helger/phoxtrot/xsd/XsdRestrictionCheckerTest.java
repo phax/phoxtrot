@@ -73,43 +73,43 @@ public final class XsdRestrictionCheckerTest
   @Test
   public void testNsSubsetPositive ()
   {
-    assertTrue (XsdRestrictionChecker.nsSubset (_any (), _any ()));
-    assertTrue (XsdRestrictionChecker.nsSubset (_other ("urn:t"), _any ()));
-    assertTrue (XsdRestrictionChecker.nsSubset (_list ("urn:a"), _any ()));
-    assertTrue (XsdRestrictionChecker.nsSubset (_other ("urn:t"), _other ("urn:t")));
-    assertTrue (XsdRestrictionChecker.nsSubset (_list ("urn:a", "urn:b"), _other ("urn:t")));
-    assertTrue (XsdRestrictionChecker.nsSubset (_list ("urn:a"), _list ("urn:a", "urn:b")));
-    assertTrue (XsdRestrictionChecker.nsSubset (_list (), _list ("urn:a")));
+    assertTrue (XsdRestrictionChecker.nsSubset (_any (), _any (), EXsdVersion.V11));
+    assertTrue (XsdRestrictionChecker.nsSubset (_other ("urn:t"), _any (), EXsdVersion.V11));
+    assertTrue (XsdRestrictionChecker.nsSubset (_list ("urn:a"), _any (), EXsdVersion.V11));
+    assertTrue (XsdRestrictionChecker.nsSubset (_other ("urn:t"), _other ("urn:t"), EXsdVersion.V11));
+    assertTrue (XsdRestrictionChecker.nsSubset (_list ("urn:a", "urn:b"), _other ("urn:t"), EXsdVersion.V11));
+    assertTrue (XsdRestrictionChecker.nsSubset (_list ("urn:a"), _list ("urn:a", "urn:b"), EXsdVersion.V11));
+    assertTrue (XsdRestrictionChecker.nsSubset (_list (), _list ("urn:a"), EXsdVersion.V11));
   }
 
   @Test
   public void testNsSubsetNegative ()
   {
-    assertFalse (XsdRestrictionChecker.nsSubset (_any (), _other ("urn:t")));
-    assertFalse (XsdRestrictionChecker.nsSubset (_other ("urn:u"), _other ("urn:t")));
-    assertFalse (XsdRestrictionChecker.nsSubset (_list ("urn:t"), _other ("urn:t")));
-    assertFalse (XsdRestrictionChecker.nsSubset (_list (""), _other ("urn:t")));
-    assertFalse (XsdRestrictionChecker.nsSubset (_any (), _list ("urn:a")));
-    assertFalse (XsdRestrictionChecker.nsSubset (_other ("urn:t"), _list ("urn:a")));
-    assertFalse (XsdRestrictionChecker.nsSubset (_list ("urn:a", "urn:c"), _list ("urn:a", "urn:b")));
+    assertFalse (XsdRestrictionChecker.nsSubset (_any (), _other ("urn:t"), EXsdVersion.V11));
+    assertFalse (XsdRestrictionChecker.nsSubset (_other ("urn:u"), _other ("urn:t"), EXsdVersion.V11));
+    assertFalse (XsdRestrictionChecker.nsSubset (_list ("urn:t"), _other ("urn:t"), EXsdVersion.V11));
+    assertFalse (XsdRestrictionChecker.nsSubset (_list (""), _other ("urn:t"), EXsdVersion.V11));
+    assertFalse (XsdRestrictionChecker.nsSubset (_any (), _list ("urn:a"), EXsdVersion.V11));
+    assertFalse (XsdRestrictionChecker.nsSubset (_other ("urn:t"), _list ("urn:a"), EXsdVersion.V11));
+    assertFalse (XsdRestrictionChecker.nsSubset (_list ("urn:a", "urn:c"), _list ("urn:a", "urn:b"), EXsdVersion.V11));
   }
 
   @Test
   public void testNsSubsetNegated ()
   {
     // b = any but urn:x
-    assertTrue (XsdRestrictionChecker.nsSubset (_list ("urn:y"), _not (_any (), "urn:x")));
-    assertFalse (XsdRestrictionChecker.nsSubset (_list ("urn:x"), _not (_any (), "urn:x")));
-    assertTrue (XsdRestrictionChecker.nsSubset (_not (_any (), "urn:x", "urn:y"), _not (_any (), "urn:x")));
-    assertFalse (XsdRestrictionChecker.nsSubset (_not (_any (), "urn:y"), _not (_any (), "urn:x")));
-    assertFalse (XsdRestrictionChecker.nsSubset (_other ("urn:t"), _not (_any (), "urn:x")));
-    assertTrue (XsdRestrictionChecker.nsSubset (_other ("urn:t"), _not (_any (), "urn:t", "")));
-    assertFalse (XsdRestrictionChecker.nsSubset (_any (), _not (_any (), "urn:x")));
+    assertTrue (XsdRestrictionChecker.nsSubset (_list ("urn:y"), _not (_any (), "urn:x"), EXsdVersion.V11));
+    assertFalse (XsdRestrictionChecker.nsSubset (_list ("urn:x"), _not (_any (), "urn:x"), EXsdVersion.V11));
+    assertTrue (XsdRestrictionChecker.nsSubset (_not (_any (), "urn:x", "urn:y"), _not (_any (), "urn:x"), EXsdVersion.V11));
+    assertFalse (XsdRestrictionChecker.nsSubset (_not (_any (), "urn:y"), _not (_any (), "urn:x"), EXsdVersion.V11));
+    assertFalse (XsdRestrictionChecker.nsSubset (_other ("urn:t"), _not (_any (), "urn:x"), EXsdVersion.V11));
+    assertTrue (XsdRestrictionChecker.nsSubset (_other ("urn:t"), _not (_any (), "urn:t", ""), EXsdVersion.V11));
+    assertFalse (XsdRestrictionChecker.nsSubset (_any (), _not (_any (), "urn:x"), EXsdVersion.V11));
     // a = any but urn:x
-    assertTrue (XsdRestrictionChecker.nsSubset (_not (_any (), "urn:x"), _any ()));
-    assertFalse (XsdRestrictionChecker.nsSubset (_not (_any (), "urn:x"), _list ("urn:y")));
-    assertTrue (XsdRestrictionChecker.nsSubset (_not (_any (), "urn:t", ""), _other ("urn:t")));
-    assertFalse (XsdRestrictionChecker.nsSubset (_not (_any (), "urn:t"), _other ("urn:t")));
+    assertTrue (XsdRestrictionChecker.nsSubset (_not (_any (), "urn:x"), _any (), EXsdVersion.V11));
+    assertFalse (XsdRestrictionChecker.nsSubset (_not (_any (), "urn:x"), _list ("urn:y"), EXsdVersion.V11));
+    assertTrue (XsdRestrictionChecker.nsSubset (_not (_any (), "urn:t", ""), _other ("urn:t"), EXsdVersion.V11));
+    assertFalse (XsdRestrictionChecker.nsSubset (_not (_any (), "urn:t"), _other ("urn:t"), EXsdVersion.V11));
   }
 
   @Test

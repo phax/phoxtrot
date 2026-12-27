@@ -286,6 +286,12 @@ final class XsdTypeDefinition implements IXdmTypeDefinition
     return ret;
   }
 
+  @Override
+  public boolean hasUnionFacets ()
+  {
+    return m_aType instanceof final XsdSimpleType aST && aST.hasUnionFacets ();
+  }
+
   /**
    * {@inheritDoc}
    * <p>

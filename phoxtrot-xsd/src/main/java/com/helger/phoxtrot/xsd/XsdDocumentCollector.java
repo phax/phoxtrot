@@ -311,20 +311,21 @@ final class XsdDocumentCollector
     }
   }
 
-  /** src-redefine.2 for indirect cycles: two documents redefining each other. */
+  /**
+   * src-redefine.2 for indirect cycles: documents redefining each other, at any
+   * distance (a circle of three documents and more as well as one of two). An
+   * iterative walk of the redefine edges from the redefined document; each
+   * document is visited once.
+   */
   private void _checkRedefineCycle (@NonNull final String sSelfPath, @NonNull final String sPath)
   {
     final ICommonsSet <String> aSeen = new CommonsHashSet <> ();
-    aSeen.add (sSelfPath);
+    aSeen.add (sPath);
     final ICommonsList <String> aStack = new CommonsArrayList <> ();
     aStack.add (sPath);
     while (aStack.isNotEmpty ())
     {
       final String sCur = aStack.removeLast ();
-      if (sCur.equals (sSelfPath))
-        throw XsdCompiler.invalid ("src-redefine.2", "circular xs:redefine between schema documents");
-      if (aSeen.contains (sCur) && !sCur.equals (sPath))
-        continue;
       final ICommonsList <String> aNext = m_aC.m_aRedefineEdges.get (sCur);
       if (aNext != null)
         for (final String sNext : aNext)
@@ -588,7 +589,7 @@ final class XsdDocumentCollector
         if (sNs == null && aSD.m_sTNS.isEmpty ())
           throw XsdCompiler.invalid ("src-import.1.2", "import without a namespace requires a targetNamespace");
         if (sNs != null && sNs.isEmpty ())
-          throw XsdCompiler.invalid ("", "xs:import namespace must not be the empty string");
+          throw XsdCompiler.invalid ("src-import.1", "xs:import namespace must not be the empty string");
         if (sNs != null && sNs.equals (aSD.m_sTNS))
           throw XsdCompiler.invalid ("src-import.1.1",
                                      "a schema may not import its own target namespace " + XsdLexHelper.quote (sNs));
@@ -772,7 +773,8 @@ final class XsdDocumentCollector
   /**
    * go-xslt <code>vcTypeAvailable</code>: whether the type with the expanded
    * name is automatically known at the version (XSD 1.1 Part 1, 4.2.2). Only
-   * built-in types in the XML Schema namespace are known. The XSD 1.1-only
+   * built-in types in the XML Schema namespace are known, xs:precisionDecimal
+   * not (the processor does not provide it). The XSD 1.1-only
    * built-ins and xs:anyAtomicType exist only at 1.1; xs:anyType,
    * xs:anySimpleType, NMTOKENS, IDREFS, ENTITIES and every name known as an
    * atomic type exist at both versions.
@@ -791,6 +793,10 @@ final class XsdDocumentCollector
   {
     final String sLocal = _xsLocalName (aNode, sQName);
     if (sLocal == null)
+      return false;
+    // xs:precisionDecimal is no type of XSD 1.1 Datatypes (only of a Working
+    // Group Note), and this processor does not provide it
+    if ("precisionDecimal".equals (sLocal))
       return false;
     if (XsdCompiler.isXsd11OnlyBuiltin (sLocal))
       return eVersion == EXsdVersion.V11;

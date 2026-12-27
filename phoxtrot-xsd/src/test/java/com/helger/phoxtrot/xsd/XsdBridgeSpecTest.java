@@ -259,9 +259,11 @@ public final class XsdBridgeSpecTest
     final IXdmNode aValid = _parseElement (sHead + "<e xsi:type=\"xs:int\">5</e></root>");
     aSet.validateElement (aValid, null, true);
     assertEquals ("int", aValid.getChildAtIndex (0).getSchemaType ().getName ().localName ());
-    for (final String sBad : new String [] { "<e xsi:type=\"xs:int\">x</e>",
-                                             "<e xsi:type=\"xs:IDREF\">dangling</e>",
-                                             "<e xsi:type=\"xs:nope\"/>" })
+    // An xsi:type that resolves to no type gives no type definition: the
+    // element is laxly assessed, not invalid (Structures 1.1 section 3.3.4.6,
+    // 1.0 section 3.3.4 Schema-Validity Assessment (Element))
+    aSet.validateElement (_parseElement (sHead + "<e xsi:type=\"xs:nope\"/></root>"), null, true);
+    for (final String sBad : new String [] { "<e xsi:type=\"xs:int\">x</e>", "<e xsi:type=\"xs:IDREF\">dangling</e>" })
       try
       {
         aSet.validateElement (_parseElement (sHead + sBad + "</root>"), null, true);

@@ -242,10 +242,24 @@ final class XsdDeclAttribution
     if (aNfa == null)
     {
       // An xs:all, where a name has one particle (UPA) unless others of the
-      // name are prohibited by maxOccurs="0"
+      // name are prohibited by maxOccurs="0", or a model too large for the
+      // automaton: the matcher that decides the content tells which
+      // declaration completes it
       for (int i = 0; i < nKids; i++)
         if (aDecls[i] == null && aSplit.contains (aNames[i]))
-          aDecls[i] = _soleDecl (aModel.m_aParticle, aNames[i]);
+        {
+          XsdElementDecl aDecl = _soleDecl (aModel.m_aParticle, aNames[i]);
+          if (aDecl == null && aModel.m_aParticle != null)
+          {
+            aDecl = XsdContentMatcher.attributedDecl (aSchema, aModel.m_aParticle, aModel.m_aOpenContent, aKids, i);
+            if (aDecl != null && !aDecl.m_aName.equals (aNames[i]))
+            {
+              // A member of the declaration's substitution group
+              aDecl = aSchema.m_aElements.get (aNames[i]);
+            }
+          }
+          aDecls[i] = aDecl;
+        }
       return;
     }
     final XsdOpenContent aOC = aModel.m_aOpenContent;

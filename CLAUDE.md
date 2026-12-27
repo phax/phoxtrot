@@ -276,8 +276,10 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   `null` for nearly every model, where the lookup by name stays the answer. The children of such a name are followed
   through the model's automaton (`XsdDeclAttribution.attributeDecls`, `XsdExplain.buildAttributionNfa`, large
   bounds as loops) by `_validateChildren`, `_assessDeclaredChildren` and `XsdValidationRun.elementDeclOf` (the
-  declaration of a node before its parent's content is validated, for identity constraints). Test:
-  `XsdDeclAttributionTest` (against the model with the particles renamed apart).
+  declaration of a node before its parent's content is validated, for identity constraints). A model the automaton
+  is not built for (too large to unroll, open content) is decided by `XsdContentMatcher.attributedDecl`: the content
+  matcher itself, once per candidate declaration with the child pinned to it, unique match or none; do not add another
+  matcher for this. Test: `XsdDeclAttributionTest` (against the model with the particles renamed apart).
 - XSD identity constraints (`XsdIdentityValidator`): a key field on an element whose declaration is nillable is
   cvc-identity-constraint.4.2.3 only where the governing declaration is certain (`_isFieldOnNillable`); an element
   field without element or character children takes the default or fixed value of its declaration
@@ -286,7 +288,8 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   A nilled element is still checked for an abstract type, its attributes, its 1.1 assertions (empty `$value`) and the
   identity constraints of its declaration; only content and value checks are waived.
   go-xslt's own XSD conformance cases are copied to `phoxtrot-xsd/src/test/resources/go-xslt-local` and run by
-  `XsdGoXsltLocalCasesTest` (every case must pass).
+  `XsdGoXsltLocalCasesTest` (every case must pass); the rule cases of go-xslt's tables that phoxtrot once got wrong
+  are in `go-xslt-rules` (`cases.txt`, `XsdGoXsltRuleCasesTest`).
 - XSD value constraints and white space (both versions): white space is character content, so an element with only
   white space takes no default or fixed value, empty content and a nilled element admit none, and a fixed mixed
   value is compared as written (`hasValueConstraintContent`, `_elementHasAnyText`). Which {content type} is empty
@@ -294,6 +297,13 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   empty group, `XsdParticle.m_bGroupRef`, is element-only). The value a constraint supplies goes into `$value` and
   as a text node into the assertion tree (`XsdValidationRun.noteSuppliedText`, recorded and emptied like the
   assertion types); with xsi:type it must be a valid default for that type (cvc-elt.5.1.1, `_isValidDefaultFor`).
+- XSD wildcards: `XsdWildcard.admits`/`matches` is the one answer to what a wildcard admits, also for a union of
+  parts (attribute wildcards gathered by extension, 1.1 section 3.10.6.3; `##defined` excludes only where every part
+  has it). `XsdRestrictionChecker.nsSubset (a, b, version)` decides Wildcard Subset by the namespaces either names plus
+  the absent one and an unnamed one (1.0: two `##other` only with the same target namespace).
+  `XsdWildcardAlgebraPropertyTest` checks subset, intersection and overlap against the names admitted.
+  `XsdSchemaView.getType` resolves the built-ins through `XsdCompiler.builtinSimpleType`, as `resolveType` does
+  (lists, xs:anySimpleType, no xs:untypedAtomic, no 1.1-only type in a 1.0 schema).
 - XSD attributes: only `xsi:type`, `xsi:nil`, `xsi:schemaLocation` and `xsi:noNamespaceSchemaLocation` need neither
   an attribute use nor a wildcard (`XsdAttributeValidator.isExemptAttribute`, also for simple-typed elements); every
   `xml:*` attribute needs a use or a wildcard, under 1.0 and 1.1.
@@ -303,7 +313,10 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   them too. Value equality (enumeration, fixed values) goes through `XsdSimpleTypeValidator._valuesEqualRecursive`
   and `XsdValueCompare.isEqual` (first accepting union member, never lexical except for patterns; date/time with
   and without timezone never equal; QName/NOTATION as expanded names where both sides have a node: the instance node
-  and `XsdFacetSet.m_aEnumScope`, the namespaces of each enumeration facet); `compare` is for the ordered facets only. `XsdNativeIT` gates both versions (`phoxtrot-xsd-conformance/target/xsd-native-fails.txt`, `xsd-native11-fails.txt`).
+  and `XsdFacetSet.m_aEnumScope`, the namespaces of each enumeration facet); `compare` is for the ordered facets only.
+  Fixed values of declarations against each other (au-props-correct.2, restrictions, redefined attribute groups,
+  element restrictions) go through `XsdSimpleTypeValidator.sameFixed` (values of the declared type, collapsed text
+  only without one), and a fixed bound may be repeated in another lexical form of the same value. `XsdNativeIT` gates both versions (`phoxtrot-xsd-conformance/target/xsd-native-fails.txt`, `xsd-native11-fails.txt`).
 - XSD content models: under 1.1 a child sequence also needs a validation-path (Structures 1.1 section 3.8.4.2,
   `XsdInstanceValidator._hasValidationPath`, models with element and wildcard particles and without open content):
   element edges beat wildcard edges in `XsdExplain.hasValidationPath`. A particle with maxOccurs="0" is no
@@ -604,7 +617,9 @@ for the architecture). Roadmap: `docs/PLAN.md`.
 - Node test names hold interned strings (`NodeTest` constructor, `XdmQName.getInterned`), like the names the JDK
   parsers report and the tree builders keep, so a matching name test is decided by identity. `NodeTestMatcher.matches`
   decides the principal node kind of a name test by a type check (`XdmElementNode`, `XdmAttributeNode`) for the
-  engine's own nodes instead of `getKind ()`/`getName ()` (megamorphic interface calls).
+  engine's own nodes instead of `getKind ()`/`getName ()` (megamorphic interface calls). A union with facets (its
+  own or those of a union it restricts, `IXdmTypeDefinition.hasUnionFacets`) is no pure union type for derives-from
+  (`NodeTestMatcher._isPureUnion`).
 - `XPathOperators` (`phoxtrot-xpath`, package `eval`) is the one place for the semantics of comparisons, arithmetic,
   cast/castable and the static function call with argument conversion; `XPathEvaluator` calls it. Change these
   operators there, never in a copy (it is the public API for generated code such as ph-sch2java's).

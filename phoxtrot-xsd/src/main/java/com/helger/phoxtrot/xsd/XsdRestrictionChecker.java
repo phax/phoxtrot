@@ -339,87 +339,38 @@ final class XsdRestrictionChecker
 
   /**
    * go-xslt <code>nsSubset</code>: whether wildcard a's namespace constraint is
-   * a subset of b's. Conservative: <code>true</code> unless it can show that a
-   * admits a namespace b forbids.
+   * a subset of b's (Wildcard Subset, XSD 1.0 section 3.10.6, XSD 1.1 section
+   * 3.10.6.2), unions included. Whether a wildcard admits a namespace depends
+   * only on which of the namespaces named by the two wildcards it is, so these,
+   * the absent namespace and one that neither names decide.
    *
    * @param aA
    *        The derived wildcard.
    * @param aB
    *        The base wildcard.
-   * @return <code>true</code> unless a admits a namespace b forbids.
+   * @param eVersion
+   *        The XSD version: under 1.0 two <code>##other</code> are a subset
+   *        only with the same target namespace (clause 2.2 of 1.0).
+   * @return <code>true</code> if a admits no namespace b forbids.
    */
-  static boolean nsSubset (@NonNull final XsdWildcard aA, @NonNull final XsdWildcard aB)
+  static boolean nsSubset (@NonNull final XsdWildcard aA,
+                           @NonNull final XsdWildcard aB,
+                           @NonNull final EXsdVersion eVersion)
   {
-    // XSD 1.1 negated constraints ("everything but these namespaces"): a larger
-    // exclusion list is the smaller set, so the subset direction inverts
-    if (aB.m_aNotNS.isNotEmpty ())
-    {
-      switch (aA.m_sNsMode)
-      {
-        case XsdWildcard.NS_LIST:
-          for (final String sNS : aA.m_aNamespaces)
-            if (aB.m_aNotNS.contains (sNS))
-              return false;
-          return true;
-        case XsdWildcard.NS_OTHER:
-          // a admits everything but its target namespace and the absent one
-          for (final String sNS : aB.m_aNotNS)
-            if (!sNS.equals (aA.m_sTargetNS) && !sNS.isEmpty ())
-              return false;
-          return true;
-        default:
-          // "any", possibly itself negated
-          for (final String sNS : aB.m_aNotNS)
-            if (!aA.m_aNotNS.contains (sNS))
-              return false;
-          return true;
-      }
-    }
-    if (aA.m_aNotNS.isNotEmpty ())
-    {
-      switch (aB.m_sNsMode)
-      {
-        case XsdWildcard.NS_ANY:
-          return true;
-        case XsdWildcard.NS_OTHER:
-          return aA.m_aNotNS.contains (aB.m_sTargetNS) && aA.m_aNotNS.contains ("");
-        default:
-          // a is infinite, b is a finite list
-          return false;
-      }
-    }
-    switch (aB.m_sNsMode)
-    {
-      case XsdWildcard.NS_ANY:
-        return true;
-      case XsdWildcard.NS_OTHER:
-        // b admits anything except its targetNS (and absent)
-        switch (aA.m_sNsMode)
-        {
-          case XsdWildcard.NS_ANY:
-            return false;
-          case XsdWildcard.NS_OTHER:
-            return aA.m_sTargetNS.equals (aB.m_sTargetNS);
-          case XsdWildcard.NS_LIST:
-            for (final String sNS : aA.m_aNamespaces)
-              if (sNS.equals (aB.m_sTargetNS) || sNS.isEmpty ())
-                return false;
-            return true;
-          default:
-            break;
-        }
-        break;
-      case XsdWildcard.NS_LIST:
-        if (!XsdWildcard.NS_LIST.equals (aA.m_sNsMode))
-          return false;
-        for (final String sNS : aA.m_aNamespaces)
-          if (!aB.m_aNamespaces.contains (sNS))
-            return false;
-        return true;
-      default:
-        break;
-    }
-    return true;
+    if (eVersion == EXsdVersion.V10 &&
+        XsdWildcard.NS_OTHER.equals (aA.m_sNsMode) &&
+        XsdWildcard.NS_OTHER.equals (aB.m_sNsMode) &&
+        aA.m_aParts.isEmpty () &&
+        aB.m_aParts.isEmpty ())
+      return aA.m_sTargetNS.equals (aB.m_sTargetNS);
+    final ICommonsSet <String> aNamed = new CommonsHashSet <> ();
+    aA.collectNamedNamespaces (aNamed);
+    aB.collectNamedNamespaces (aNamed);
+    aNamed.add ("");
+    for (final String sNS : aNamed)
+      if (aA.admitsNamespace (sNS) && !aB.admitsNamespace (sNS))
+        return false;
+    return !aA.admitsUnnamedNamespace () || aB.admitsUnnamedNamespace ();
   }
 
   /**
@@ -442,7 +393,7 @@ final class XsdRestrictionChecker
    * @throws XsdUnsupportedException
    *         beyond {@link XsdModelLimits#MAX_DEPTH}
    */
-  private static boolean _leavesMatchWildcard (@Nullable final XsdParticle aParticle,
+  private boolean _leavesMatchWildcard (@Nullable final XsdParticle aParticle,
                                                @NonNull final XsdWildcard aWC,
                                                @NonNull final Set <XsdModelGroup> aSeen,
                                                final int nDepth)
@@ -456,7 +407,7 @@ final class XsdRestrictionChecker
       // A restricting wildcard may neither widen the namespace set nor weaken
       // processContents (wildZ008/009), nor drop the base's notQName
       // exclusions (wild050)
-      return nsSubset (aLeaf, aWC) &&
+      return nsSubset (aLeaf, aWC, m_aSchema.m_eVersion) &&
              XsdWildcard.processRank (aLeaf.m_sProcess) >= XsdWildcard.processRank (aWC.m_sProcess) &&
              XsdComponentChecks._wcNameSubsetOK (aLeaf, aWC);
     }
@@ -476,7 +427,7 @@ final class XsdRestrictionChecker
    * go-xslt <code>leavesMatchWildcard</code>: whether every element and
    * wildcard leaf of a particle is admitted by a wildcard.
    */
-  private static boolean _leavesMatchWildcard (@NonNull final XsdParticle aParticle, @NonNull final XsdWildcard aWC)
+  private boolean _leavesMatchWildcard (@NonNull final XsdParticle aParticle, @NonNull final XsdWildcard aWC)
   {
     return _leavesMatchWildcard (aParticle, aWC, new CommonsHashSet <> (), 0);
   }
@@ -558,8 +509,7 @@ final class XsdRestrictionChecker
    * business.
    */
   boolean elementRestrictsElement (@NonNull final XsdElementDecl aRE, @NonNull final XsdElementDecl aBT)
-  {
-    // NameAndTypeOK 2: nillable may only narrow (true to false)
+  {    // NameAndTypeOK 2: nillable may only narrow (true to false)
     if (aRE.m_bNillable && !aBT.m_bNillable)
       return false;
     // NameAndTypeOK 5: disallowed substitutions must not shrink
@@ -572,34 +522,19 @@ final class XsdRestrictionChecker
       // the same value (compared in the value space when possible)
       if (!aRE.m_bHasFixed)
         return false;
-      if (!XsdLexHelper.lexEqualCollapsed (aRE.m_sFixed, aBT.m_sFixed))
-      {
-        final XsdSimpleType aST = XsdComponentParser.simpleContentType (aBT.m_aType);
-        if (aST == null ||
-            !XsdSimpleTypeValidator.fixedEqual (aST,
-                                                aRE.m_sFixed,
-                                                aRE.m_aValueConstraintScope,
-                                                aBT.m_sFixed,
-                                                aBT.m_aValueConstraintScope,
-                                                m_aSchema.m_eVersion))
-          return false;
-      }
+      if (!XsdSimpleTypeValidator.sameFixed (XsdComponentParser.simpleContentType (aBT.m_aType),
+                                             aRE.m_sFixed,
+                                             aRE.m_aValueConstraintScope,
+                                             aBT.m_sFixed,
+                                             aBT.m_aValueConstraintScope,
+                                             m_aSchema.m_eVersion))
+        return false;
     }
     // 1.1 NameAndTypeOK also demands the {type table}s be equivalent (bug 12185,
-    // cta0043): same alternative count, pairwise identical test text and type
-    // (the trailing default alternative compares as the empty test)
-    if (_is11 ())
-    {
-      if (aRE.m_aAlternatives.size () != aBT.m_aAlternatives.size ())
-        return false;
-      for (int i = 0; i < aRE.m_aAlternatives.size (); i++)
-      {
-        final XsdTypeAlternative aA = aRE.m_aAlternatives.get (i);
-        final XsdTypeAlternative aB = aBT.m_aAlternatives.get (i);
-        if (!aA.m_sRawTest.equals (aB.m_sRawTest) || aA.m_aType != aB.m_aType)
-          return false;
-      }
-    }
+    // cta0043; section 3.4.6.4 clause 4.6): the types compared as components,
+    // not by the identity of their objects
+    if (_is11 () && !XsdComponentChecks.typeTablesEquivalent (aRE, aBT))
+      return false;
     return XsdComponentChecks.typeRestrictsFromStrict (aRE.m_aType, aBT.m_aType);
   }
 
@@ -947,7 +882,14 @@ final class XsdRestrictionChecker
           continue;
         if (particleRestrictsOK (aRP, aBs.get (i)))
         {
-          aUsed[i] = true;
+          // A base element or wildcard may be shared with a later particle
+          // (substitution or wildcard fan-in below): its occurrences count
+          // from this one on (1.0 RecurseUnordered 2.1, 1.1 section 3.4.6.4
+          // clause 1: a, a is no restriction of all(a?, b?))
+          if (aBs.get (i).m_aTerm instanceof XsdModelGroup)
+            aUsed[i] = true;
+          else
+            _accumulate (aSums, aUsed, i, aRP);
           bMatched = true;
           break;
         }

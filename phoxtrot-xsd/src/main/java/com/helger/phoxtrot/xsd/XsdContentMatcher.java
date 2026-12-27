@@ -165,6 +165,14 @@ final class XsdContentMatcher
      */
     private final BitSet m_aForceOpen;
     private final BitSet m_aForceModel;
+    /**
+     * The child index pinned to one element declaration (see
+     * {@link XsdContentMatcher#attributedDecl}), -1 for none: only a particle
+     * of that declaration may take the child, no wildcard and no other
+     * declaration.
+     */
+    private int m_nPinIndex = -1;
+    private XsdElementDecl m_aPinDecl;
 
     /**
      * @param aSchema
@@ -192,6 +200,30 @@ final class XsdContentMatcher
       m_aOpen = aOpen;
       m_aForceOpen = aForceOpen;
       m_aForceModel = aForceModel;
+    }
+
+    /**
+     * Pin a child to the particles of one element declaration. The caller
+     * also pins the child to the model (no open content skips it).
+     *
+     * @param nIndex
+     *        The child index.
+     * @param aDecl
+     *        The declaration of the particles that may take it.
+     */
+    void pin (final int nIndex, @NonNull final XsdElementDecl aDecl)
+    {
+      m_nPinIndex = nIndex;
+      m_aPinDecl = aDecl;
+    }
+
+    /**
+     * @return <code>true</code> if a particle with this term may take the
+     *         child at the position as far as the pin is concerned.
+     */
+    private boolean _isPinAllowed (@NonNull final IXsdTerm aTerm, final int nPos)
+    {
+      return nPos != m_nPinIndex || aTerm == m_aPinDecl;
     }
 
     /**
@@ -346,20 +378,25 @@ final class XsdContentMatcher
      */
     private int _allPick (@NonNull final ICommonsList <XsdParticle> aMembers,
                           @NonNull final int [] aCounts,
-                          @NonNull final XsdName aName)
+                          @NonNull final XsdName aName,
+                          final int nPos)
     {
       for (int i = 0; i < aMembers.size (); i++)
       {
         final XsdParticle aSub = aMembers.get (i);
         if (aSub.m_aTerm instanceof final XsdElementDecl aDecl &&
             _room (aSub, aCounts[i]) &&
-            m_aSchema.matchesElementName (aDecl, aName))
+            m_aSchema.matchesElementName (aDecl, aName) &&
+            _isPinAllowed (aDecl, nPos))
           return i;
       }
       for (int i = 0; i < aMembers.size (); i++)
       {
         final XsdParticle aSub = aMembers.get (i);
-        if (aSub.m_aTerm instanceof final XsdWildcard aWC && _room (aSub, aCounts[i]) && aWC.matches (aName))
+        if (aSub.m_aTerm instanceof final XsdWildcard aWC &&
+            _room (aSub, aCounts[i]) &&
+            aWC.matches (aName) &&
+            _isPinAllowed (aWC, nPos))
           return i;
       }
       return -1;
@@ -392,7 +429,7 @@ final class XsdContentMatcher
       int nCur = nPos;
       while (nCur < m_aNames.length)
       {
-        final int nPicked = _allPick (aMembers, aCounts, m_aNames[nCur]);
+        final int nPicked = _allPick (aMembers, aCounts, m_aNames[nCur], nCur);
         if (nPicked < 0)
         {
           // Interleave open content admits extra children between the members
@@ -481,7 +518,10 @@ final class XsdContentMatcher
     {
       if (aTerm instanceof final XsdElementDecl aDecl)
       {
-        if (nPos < m_aNames.length && !m_aForceOpen.get (nPos) && m_aSchema.matchesElementName (aDecl, m_aNames[nPos]))
+        if (nPos < m_aNames.length &&
+            !m_aForceOpen.get (nPos) &&
+            _isPinAllowed (aDecl, nPos) &&
+            m_aSchema.matchesElementName (aDecl, m_aNames[nPos]))
         {
           final BitSet ret = new BitSet ();
           ret.set (nPos + 1);
@@ -491,7 +531,7 @@ final class XsdContentMatcher
       else
         if (aTerm instanceof final XsdWildcard aWC)
         {
-          if (nPos < m_aNames.length && !m_aForceOpen.get (nPos) && aWC.matches (m_aNames[nPos]))
+          if (nPos < m_aNames.length && !m_aForceOpen.get (nPos) && _isPinAllowed (aWC, nPos) && aWC.matches (m_aNames[nPos]))
           {
             final BitSet ret = new BitSet ();
             ret.set (nPos + 1);
@@ -633,6 +673,75 @@ final class XsdContentMatcher
   }
 
   /**
+   * The work of {@link #contentMatchesOpen} with a pinned child: interleave
+   * lets wildcard-admitted children appear anywhere (position closure), suffix
+   * only after a complete match of the model.
+   *
+   * @param aSchema
+   *        The schema.
+   * @param aParticle
+   *        The effective content model; <code>null</code> for empty content.
+   * @param aNames
+   *        The child names.
+   * @param aOpenContent
+   *        The effective open content; <code>null</code> or without wildcard
+   *        for none.
+   * @param nPinIndex
+   *        The child pinned to the particles of one declaration, -1 for none.
+   * @param aPinDecl
+   *        That declaration; <code>null</code> without a pin.
+   * @return Whether they match, and whether that was decided.
+   */
+  @NonNull
+  private static XsdMatchResult _matchOpen (@NonNull final XsdSchema aSchema,
+                                            @Nullable final XsdParticle aParticle,
+                                            @NonNull final XsdName [] aNames,
+                                            @Nullable final XsdOpenContent aOpenContent,
+                                            final int nPinIndex,
+                                            @Nullable final XsdElementDecl aPinDecl)
+  {
+    final XsdWildcard aWC = aOpenContent == null ? null : aOpenContent.m_aWildcard;
+    final BitSet aForceModel = new BitSet ();
+    if (nPinIndex >= 0)
+      aForceModel.set (nPinIndex);
+    final Matcher aMatcher = new Matcher (aSchema,
+                                          aNames,
+                                          aWC != null && XsdOpenContent.MODE_INTERLEAVE.equals (aOpenContent.m_sMode) ? aWC
+                                                                                                                       : null,
+                                          new BitSet (),
+                                          aForceModel);
+    if (nPinIndex >= 0)
+      aMatcher.pin (nPinIndex, aPinDecl);
+    final BitSet aEnds;
+    if (aParticle == null)
+    {
+      final BitSet aStart = new BitSet ();
+      aStart.set (0);
+      aEnds = aMatcher._cloSet (aStart);
+    }
+    else
+      aEnds = aMatcher.particle (aParticle, 0);
+    if (aEnds.get (aNames.length))
+      return new XsdMatchResult (true, !aMatcher.isExhausted ());
+    if (aWC != null && XsdOpenContent.MODE_SUFFIX.equals (aOpenContent.m_sMode))
+    {
+      for (int nEnd = aEnds.nextSetBit (0); nEnd >= 0; nEnd = aEnds.nextSetBit (nEnd + 1))
+      {
+        boolean bAll = true;
+        for (int i = nEnd; i < aNames.length; i++)
+          if (i == nPinIndex || !aWC.matches (aNames[i]))
+          {
+            bAll = false;
+            break;
+          }
+        if (bAll)
+          return new XsdMatchResult (true, !aMatcher.isExhausted ());
+      }
+    }
+    return new XsdMatchResult (false, !aMatcher.isExhausted ());
+  }
+
+  /**
    * go-xslt <code>contentMatchesOpen</code>: {@link #contentMatches} with XSD
    * 1.1 open content. Interleave lets wildcard-admitted children appear
    * anywhere (position closure), suffix only after a complete match of the
@@ -658,40 +767,7 @@ final class XsdContentMatcher
       return contentMatches (aSchema, aParticle, aKids);
     if (aKids.size () > MAX_NFA_CHILDREN)
       return new XsdMatchResult (false, false);
-    final XsdWildcard aWC = aOpenContent.m_aWildcard;
-    final XsdName [] aNames = namesOf (aKids);
-    final Matcher aMatcher = new Matcher (aSchema,
-                                          aNames,
-                                          XsdOpenContent.MODE_INTERLEAVE.equals (aOpenContent.m_sMode) ? aWC : null,
-                                          new BitSet (),
-                                          new BitSet ());
-    final BitSet aEnds;
-    if (aParticle == null)
-    {
-      final BitSet aStart = new BitSet ();
-      aStart.set (0);
-      aEnds = aMatcher._cloSet (aStart);
-    }
-    else
-      aEnds = aMatcher.particle (aParticle, 0);
-    if (aEnds.get (aKids.size ()))
-      return new XsdMatchResult (true, !aMatcher.isExhausted ());
-    if (XsdOpenContent.MODE_SUFFIX.equals (aOpenContent.m_sMode))
-    {
-      for (int nEnd = aEnds.nextSetBit (0); nEnd >= 0; nEnd = aEnds.nextSetBit (nEnd + 1))
-      {
-        boolean bAll = true;
-        for (int i = nEnd; i < aNames.length; i++)
-          if (!aWC.matches (aNames[i]))
-          {
-            bAll = false;
-            break;
-          }
-        if (bAll)
-          return new XsdMatchResult (true, !aMatcher.isExhausted ());
-      }
-    }
-    return new XsdMatchResult (false, !aMatcher.isExhausted ());
+    return _matchOpen (aSchema, aParticle, namesOf (aKids), aOpenContent, -1, null);
   }
 
   /**
@@ -777,5 +853,74 @@ final class XsdContentMatcher
       aOpen.set (i);
     }
     return aOpen;
+  }
+
+  /**
+   * Which declaration governs a child that several declarations of its name
+   * in the model could take (XSD 1.1 section 3.4.4.2, XSD 1.0 section 3.9.4
+   * clause 2.3), for a model whose automaton cannot be built: the content is
+   * matched once per candidate with the child pinned to the particles of that
+   * declaration, by the matcher that decides the content. An element particle
+   * goes before a wildcard (XSD 1.1 section 3.8.6.4, note), so the pinned child
+   * is never given to one.
+   *
+   * @param aSchema
+   *        The schema.
+   * @param aParticle
+   *        The effective content model.
+   * @param aOpenContent
+   *        The effective open content; <code>null</code> for none.
+   * @param aKids
+   *        The element children.
+   * @param nIndex
+   *        The index of the child.
+   * @return The declaration the particle that takes the child declares (the
+   *         head of the substitution group for a member: the caller maps it),
+   *         or <code>null</code> if none or more than one complete the
+   *         content, or the matcher ran out of steps.
+   */
+  @Nullable
+  static XsdElementDecl attributedDecl (@NonNull final XsdSchema aSchema,
+                                        @NonNull final XsdParticle aParticle,
+                                        @Nullable final XsdOpenContent aOpenContent,
+                                        @NonNull final List <IXdmNode> aKids,
+                                        final int nIndex)
+  {
+    if (aKids.size () > MAX_NFA_CHILDREN)
+      return null;
+    final XsdName [] aNames = namesOf (aKids);
+    final XsdName aName = aNames[nIndex];
+    // The declarations of the model that can take the name, each once
+    final ICommonsList <XsdElementDecl> aCandidates = new CommonsArrayList <> ();
+    final ICommonsList <XsdParticle> aStack = new CommonsArrayList <> (aParticle);
+    final Set <XsdModelGroup> aSeen = new CommonsHashSet <> ();
+    while (aStack.isNotEmpty ())
+    {
+      final XsdParticle p = aStack.removeLast ();
+      if (p.m_nMax == 0)
+        continue;
+      if (p.m_aTerm instanceof final XsdElementDecl aDecl)
+      {
+        if (aSchema.matchesElementName (aDecl, aName) && !aCandidates.containsAny (x -> x == aDecl))
+          aCandidates.add (aDecl);
+      }
+      else
+        if (p.m_aTerm instanceof final XsdModelGroup aMG && aSeen.add (aMG))
+          aStack.addAll (aMG.m_aParticles);
+    }
+    XsdElementDecl ret = null;
+    for (final XsdElementDecl aCandidate : aCandidates)
+    {
+      final XsdMatchResult aResult = _matchOpen (aSchema, aParticle, aNames, aOpenContent, nIndex, aCandidate);
+      if (!aResult.decided ())
+        return null;
+      if (aResult.matched ())
+      {
+        if (ret != null)
+          return null;
+        ret = aCandidate;
+      }
+    }
+    return ret;
   }
 }

@@ -32,7 +32,6 @@ import com.helger.collection.commons.ICommonsList;
 import com.helger.collection.commons.ICommonsMap;
 import com.helger.collection.commons.ICommonsSet;
 import com.helger.collection.commons.ICommonsSortedSet;
-import com.helger.phoxtrot.xpath.value.EAtomicType;
 
 /**
  * The read-only schema component model of a compiled {@link XsdSchema} (go-xslt
@@ -59,6 +58,8 @@ public final class XsdSchemaView
   private final ICommonsMap <XsdComplexType, XsdComplexTypeView> m_aComplexTypes = new CommonsHashMap <> ();
   private final ICommonsMap <XsdAttributeDecl, XsdAttributeDeclView> m_aAttributes = new CommonsHashMap <> ();
   private XsdComplexTypeView m_aAnyType;
+  /** The built-in simple types {@link #getType} was asked for, by local name. */
+  private final ICommonsMap <String, XsdSimpleType> m_aBuiltins = new CommonsHashMap <> ();
 
   /**
    * Create the view of a compiled schema. No view object is built here; they
@@ -324,7 +325,12 @@ public final class XsdSchemaView
     if (aType instanceof final XsdSimpleType aST)
       return simple (aST);
     if (aType instanceof final XsdComplexType aCT)
+    {
+      // The compiler creates xs:anyType for every reference: one view
+      if (aCT.isAnyType () && !m_aSchema.m_aTypes.containsKey (aCT.m_aName))
+        return anyTypeView ();
       return complexType (aCT);
+    }
     return null;
   }
 
@@ -456,11 +462,24 @@ public final class XsdSchemaView
       return typeDef (aType);
     if (XsdConstants.NS_XS.equals (aName.space ()))
     {
-      final EAtomicType eAtom = EAtomicType.getFromLocalName (aName.local ());
-      if (eAtom != null)
-        return simple (XsdSimpleType.builtin (eAtom));
-      if ("anyType".equals (aName.local ()))
+      final String sLocal = aName.local ();
+      if ("anyType".equals (sLocal))
         return anyTypeView ();
+      // xs:untypedAtomic and xs:untyped are XDM types, no XML Schema types
+      if ("untypedAtomic".equals (sLocal) || "untyped".equals (sLocal))
+        return null;
+      // Every built-in simple type of the schema's version: the lists
+      // (xs:NMTOKENS), xs:anySimpleType; no 1.1 type in a 1.0 schema. One
+      // type, and so one view, per name
+      XsdSimpleType aBuiltin = m_aRWLock.readLockedGet ( () -> m_aBuiltins.get (sLocal));
+      if (aBuiltin == null)
+      {
+        final XsdSimpleType aNew = XsdCompiler.builtinSimpleType (sLocal, m_aSchema.m_eVersion);
+        if (aNew == null)
+          return null;
+        aBuiltin = m_aRWLock.writeLockedGet ( () -> m_aBuiltins.computeIfAbsent (sLocal, k -> aNew));
+      }
+      return simple (aBuiltin);
     }
     return null;
   }

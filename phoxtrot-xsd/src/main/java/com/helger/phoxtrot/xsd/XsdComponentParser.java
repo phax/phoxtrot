@@ -321,13 +321,19 @@ final class XsdComponentParser
     final XsdAttributeGroup aAG = m_aC.m_aAttrGroups.get (aSD.m_aDefaultAttrs);
     if (aAG == null)
       throw XsdCompiler.invalid ("src-resolve", "defaultAttributes group " + aSD.m_aDefaultAttrs + " does not resolve");
-    final ICommonsSet <XsdName> aSeen = new CommonsHashSet <> ();
+    final ICommonsMap <XsdName, XsdAttributeUse> aSeen = new CommonsHashMap <> ();
     for (final XsdAttributeUse aUse : aCT.m_aAttrUses)
-      aSeen.add (aUse.m_aDecl.m_aName);
+      aSeen.put (aUse.m_aDecl.m_aName, aUse);
     final ICommonsList <XsdAttributeUse> aUses = new CommonsArrayList <> (aCT.m_aAttrUses);
     for (final XsdAttributeUse aUse : aAG.m_aUses)
     {
-      if (aSeen.contains (aUse.m_aDecl.m_aName))
+      final XsdAttributeUse aPrev = aSeen.get (aUse.m_aDecl.m_aName);
+      // The same attribute use, as when the type refers to the default group
+      // itself, is no second one (ct-props-correct.4 speaks of two distinct
+      // attribute uses)
+      if (aPrev == aUse)
+        continue;
+      if (aPrev != null)
         throw XsdCompiler.invalid ("ct-props-correct.4",
                                    "attribute " +
                                                          aUse.m_aDecl.m_aName +
@@ -489,7 +495,13 @@ final class XsdComponentParser
                                    "attribute " +
                                                          aUse.m_aDecl.m_aName +
                                                          " is fixed in its declaration and cannot take a default");
-      if (aUse.m_bHasFixed && !XsdLexHelper.lexEqualCollapsed (aUse.m_sFixed, aUse.m_aDecl.m_sFixed))
+      if (aUse.m_bHasFixed &&
+          !XsdSimpleTypeValidator.sameFixed (aUse.m_aDecl.m_aType,
+                                             aUse.m_sFixed,
+                                             aUse.m_aValueConstraintScope,
+                                             aUse.m_aDecl.m_sFixed,
+                                             aUse.m_aDecl.m_aValueConstraintScope,
+                                             m_aC.m_eVersion))
         throw XsdCompiler.invalid ("au-props-correct.2",
                                    "attribute " + aUse.m_aDecl.m_aName + " must keep the fixed value of its declaration");
     }
@@ -953,7 +965,7 @@ final class XsdComponentParser
                 ret.m_sTargetNS = aB.m_sTargetNS;
               else
                 if (!aB.m_sTargetNS.isEmpty ())
-                  throw XsdCompiler.invalid ("",
+                  throw XsdCompiler.invalid ("src-ct.4",
                                              "the intersection of the ##other wildcards of " +
                                                  XsdLexHelper.quote (aA.m_sTargetNS) +
                                                  " and " +

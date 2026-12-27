@@ -593,9 +593,7 @@ final class XsdSimpleTypeValidator
     if (bHasAsserts)
     {
       // $value is the sequence of typed items
-      final XdmSequence aValue = XsdAssertions.typedListValue (aItems,
-                                                               aType.m_aItem == null ? null
-                                                                                     : aType.m_aItem.resolvePrim ());
+      final XdmSequence aValue = XsdAssertions.typedListValue (aItems, aType.m_aItem, eVersion);
       int n = 0;
       for (XsdSimpleType aStep = aType; aStep != null && n <= MAX_CHAIN; aStep = aStep.m_aBase, n++)
         XsdAssertions.evalSimpleAssertions (aStep.m_aAssertions, aValue);
@@ -704,9 +702,14 @@ final class XsdSimpleTypeValidator
         throw XsdFacetValidator.enumerationError (sValue);
       if (aStep.m_aAssertions.isNotEmpty ())
       {
-        // $value carries the accepting member's type
+        // $value carries the accepting member's type, the items of a list
+        // member
         XsdAssertions.evalSimpleAssertions (aStep.m_aAssertions,
-                                            XsdAssertions.typedAtomicValue (sMemberValue, aAccepting.getCachedPrim ()));
+                                            aAccepting.m_eVariety == EXsdVariety.ATOMIC ? XsdAssertions.typedAtomicValue (sMemberValue,
+                                                                                                                         aAccepting.getCachedPrim ())
+                                                                                        : XsdAssertions.typedValueOf (aAccepting,
+                                                                                                                      sValue,
+                                                                                                                      eVersion));
       }
       aStep = aStep.m_aBase;
     }
@@ -1211,6 +1214,43 @@ final class XsdSimpleTypeValidator
                              @NonNull final EXsdVersion eVersion)
   {
     return _valuesEqualRecursive (aType, sContent, aContentAt, aType, sFixed, aFixedScope, 0, eVersion);
+  }
+
+  /**
+   * go-xslt <code>sameFixed</code>: whether two fixed value constraints are the
+   * same value of the type (Structures 1.1 section 3.2.6.3 au-props-correct.2,
+   * 3.4.6.3 derivation-ok-restriction, src-redefine.7.2.2), each read with the
+   * namespaces of its own element: <code>1</code> and <code>01</code> are one
+   * xs:int, <code>a</code> and <code> a</code> are two xs:string values.
+   * Without a type the collapsed texts are compared.
+   *
+   * @param aType
+   *        The simple type of the attribute or element; may be
+   *        <code>null</code>.
+   * @param sA
+   *        The first fixed value.
+   * @param aScopeA
+   *        The namespaces in scope of the first value; may be
+   *        <code>null</code>.
+   * @param sB
+   *        The second fixed value.
+   * @param aScopeB
+   *        The namespaces in scope of the second value; may be
+   *        <code>null</code>.
+   * @param eVersion
+   *        The XSD version of the schema.
+   * @return <code>true</code> if they are the same value.
+   */
+  static boolean sameFixed (@Nullable final XsdSimpleType aType,
+                            @NonNull final String sA,
+                            @Nullable final IXdmNode aScopeA,
+                            @NonNull final String sB,
+                            @Nullable final IXdmNode aScopeB,
+                            @NonNull final EXsdVersion eVersion)
+  {
+    if (aType == null)
+      return XsdLexHelper.lexEqualCollapsed (sA, sB);
+    return fixedEqual (aType, sA, aScopeA, sB, aScopeB, eVersion);
   }
 
   /**

@@ -1,0 +1,76 @@
+# go-xslt rule cases (go-xslt v0.5.3, Tim Riep, Apache License 2.0, internal/xsd/*_rules_test.go),
+# one directory each: the schema __main.xsd (with the documents it refers to) and the instances __docN.xml.
+# Columns (tab separated): directory, XSD version, expected schema outcome ("-" compiles, "!" any error,
+# otherwise text the error message contains), then file=+ for a valid and file=- for an invalid instance.
+# Two expected codes follow the specification instead of go-xslt:
+# ConstraintNameRules-*-1.1: sch-props-correct.2 (Structures 1.1 section 3.17.6.1 clause 2 names identity-constraint definitions),
+# ContentBaseRules-*-1.1: src-ct.5 (Structures 1.1 section 3.4.3 clause 5, conflicting mixed).
+WildcardAssessmentRules-strict-1.0	1.0	-	__doc0.xml=+	__doc1.xml=-	__doc2.xml=-	__doc3.xml=-	__doc4.xml=+	__doc5.xml=-	__doc6.xml=-
+WildcardAssessmentRules-strict-1.1	1.1	-	__doc0.xml=+	__doc1.xml=-	__doc2.xml=-	__doc3.xml=-	__doc4.xml=+	__doc5.xml=-	__doc6.xml=-
+WildcardAssessmentRules-lax-1.0	1.0	-	__doc0.xml=+	__doc1.xml=-	__doc2.xml=-	__doc3.xml=-	__doc4.xml=-	__doc5.xml=+	__doc6.xml=-
+WildcardAssessmentRules-lax-1.1	1.1	-	__doc0.xml=+	__doc1.xml=-	__doc2.xml=-	__doc3.xml=-	__doc4.xml=-	__doc5.xml=+	__doc6.xml=-
+AttributeUseRules-restriction-same-value-1.0	1.0	-
+AttributeUseRules-restriction-same-value-1.1	1.1	-
+AttributeUseRules-restriction-other-string-1.0	1.0	!
+AttributeUseRules-restriction-other-string-1.1	1.1	!
+AttributeUseRules-ref-same-fixed-1.0	1.0	-	__doc0.xml=+	__doc1.xml=+	__doc2.xml=-
+AttributeUseRules-ref-same-fixed-1.1	1.1	-	__doc0.xml=+	__doc1.xml=+	__doc2.xml=-
+AttributeUseRules-ref-other-string-1.0	1.0	au-props-correct
+AttributeUseRules-ref-other-string-1.1	1.1	au-props-correct
+AttributeUseRules-default-attributes-referred-to-1.1	1.1	-	__doc0.xml=+
+ReferencesToOtherNamespacesRules-two-others-1.0	1.0	src-ct.4
+ElementTypeInRestrictionRules-extended-from-simple-1.0	1.0	!
+ElementTypeInRestrictionRules-extended-from-simple-1.1	1.1	!
+ElementTypeInRestrictionRules-restricted-extension-of-simple-1.0	1.0	!
+ElementTypeInRestrictionRules-restricted-extension-of-simple-1.1	1.1	!
+ElementTypeInRestrictionRules-complex-for-anySimpleType-1.0	1.0	!
+ElementTypeInRestrictionRules-complex-for-anySimpleType-1.1	1.1	!
+ElementTypeInRestrictionRules-alternatives-same-1.1	1.1	-
+ConstraintNameRules-twice-in-unused-types-1.0	1.0	c-props-correct.1
+ConstraintNameRules-twice-in-unused-types-1.1	1.1	sch-props-correct.2
+RedefineRules-attributes-wildcard-added-1.0	1.0	src-redefine.7.2.2
+RedefineRules-attributes-wildcard-added-1.1	1.1	src-redefine.7.2.2
+RedefineRules-attributes-wildcard-widened-1.0	1.0	src-redefine.7.2.2
+RedefineRules-attributes-wildcard-widened-1.1	1.1	src-redefine.7.2.2
+RedefineRules-attributes-wildcard-weakened-1.0	1.0	src-redefine.7.2.2
+RedefineRules-attributes-wildcard-weakened-1.1	1.1	src-redefine.7.2.2
+RedefineRules-attributes-not-of-wildcard-1.0	1.0	src-redefine.7.2.2
+RedefineRules-attributes-not-of-wildcard-1.1	1.1	src-redefine.7.2.2
+RedefineRules-each-other-1.0	1.0	src-redefine
+RedefineRules-each-other-1.1	1.1	src-redefine
+RedefineRules-in-a-circle-1.0	1.0	src-redefine
+RedefineRules-in-a-circle-1.1	1.1	src-redefine
+RedefineRules-in-a-chain-1.0	1.0	-	__doc0.xml=+	__doc1.xml=-
+RedefineRules-in-a-chain-1.1	1.1	-	__doc0.xml=+	__doc1.xml=-
+InclusionRules-import-empty-namespace-1.0	1.0	src-import.1
+InclusionRules-import-empty-namespace-1.1	1.1	src-import.1
+OverrideContentRules-unnamed-type-1.1	1.1	!
+OverrideContentRules-unnamed-notation-1.1	1.1	!
+OverrideContentRules-include-1.1	1.1	!
+OverrideContentRules-open-content-1.1	1.1	!
+OverrideContentRules-particle-1.1	1.1	!
+FixedFacetRules-minInclusive-same-1.0	1.0	-
+FixedFacetRules-minInclusive-same-1.1	1.1	-
+FixedFacetRules-maxInclusive-same-1.0	1.0	-
+FixedFacetRules-maxInclusive-same-1.1	1.1	-
+FixedFacetRules-minExclusive-same-1.0	1.0	-
+FixedFacetRules-minExclusive-same-1.1	1.1	-
+FixedFacetRules-maxExclusive-same-1.0	1.0	-
+FixedFacetRules-maxExclusive-same-1.1	1.1	-
+TypeReferenceRules-not-provided-1.1	1.1	-	__doc0.xml=+
+TwoDeclarationsOfOneNameRules-large-model-1.1	1.1	-	__doc0.xml=+	__doc1.xml=+	__doc2.xml=-	__doc3.xml=-
+FieldNodeRules-wildcard-attribute-1.0	1.0	-	__doc0.xml=+	__doc1.xml=-	__doc2.xml=-
+FieldNodeRules-wildcard-attribute-1.1	1.1	-	__doc0.xml=+	__doc1.xml=-	__doc2.xml=-
+AllMembersShared-twice-one-1.0	1.0	!
+AllMembersShared-wildcard-overrun-1.1	1.1	src-redefine.6.2.2
+ContentBaseRules-mixed-conflict-1.1	1.1	src-ct.5
+AssertionValueRules-list-of-union-1.1	1.1	-	__doc0.xml=+	__doc1.xml=+	__doc2.xml=-	__doc3.xml=-
+AssertionValueRules-union-with-a-list-1.1	1.1	-	__doc0.xml=+	__doc1.xml=+	__doc2.xml=-	__doc3.xml=-	__doc4.xml=-	__doc5.xml=-
+AttributeWildcardRules-union-exceeded-1.0	1.0	!
+AttributeWildcardRules-union-exceeded-1.1	1.1	!
+AttributeWildcardRules-union-exceeded-any-1.0	1.0	!
+AttributeWildcardRules-union-exceeded-any-1.1	1.1	!
+AttributeWildcardRules-defined-in-all-parts-1.1	1.1	-	__doc0.xml=+	__doc1.xml=-
+AttributeWildcardRules-defined-in-two-parts-1.1	1.1	-	__doc0.xml=+	__doc1.xml=+
+AttributeWildcardRules-union-name-excluded-1.1	1.1	!
+AttributeWildcardRules-other-other-1.0	1.0	src-ct.4
