@@ -18,6 +18,7 @@ package com.helger.phoxtrot.xslt.instr;
 
 import static org.junit.Assert.assertEquals;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -187,6 +188,116 @@ public final class SortKeyDefPropertyTest
       final String sResult = (bDescending ? DESCENDING : ASCENDING).transform (new XsltTransformRequest ().setGlobalContextItem (XsltTestHelper.parse (sSource)))
                                                                    .principalSerialized ();
       assertEquals (sSource, sExpected, sResult);
+    });
+  }
+  /** A number of a kind (dec, dbl or flt) at a position */
+  private record TypedNumber (int pos, @NonNull String type, @NonNull String value)
+  {}
+
+  /** Lexical forms of numbers, several of which are equal as xs:double or xs:float but not as xs:decimal */
+  private static final String [] MIXED_NUMBERS = { "0.1",
+                                                   "0.3",
+                                                   "0.30000000000000004",
+                                                   "563.7857142857143",
+                                                   "563.7857142857142857",
+                                                   "1",
+                                                   "-0",
+                                                   "16777216",
+                                                   "16777217",
+                                                   "9007199254740992",
+                                                   "9007199254740993" };
+
+  private static final IGenerator <List <TypedNumber>> TYPED_NUMBERS = Generators.lists (Generators.of (MIXED_NUMBERS)
+                                                                                                  .flatMap (v -> Generators.of ("dec",
+                                                                                                                                "dec",
+                                                                                                                                "dbl",
+                                                                                                                                "flt")
+                                                                                                                           .map (t -> new TypedNumber (0,
+                                                                                                                                                       t,
+                                                                                                                                                       v))),
+                                                                                         0,
+                                                                                         10)
+                                                                                 .map (l -> {
+                                                                                   final List <TypedNumber> ret = new ArrayList <> ();
+                                                                                   for (int i = 0; i < l.size (); ++i)
+                                                                                     ret.add (new TypedNumber (i, l.get (i).type (), l.get (i).value ()));
+                                                                                   return ret;
+                                                                                 });
+
+  private static final XsltExecutable MIXED = XsltCompiler.compile (XsltTestHelper.SHEET +
+                                                                    "<xsl:output method='text'/>" +
+                                                                    "<xsl:template match='/'>" +
+                                                                    "<xsl:for-each select='r/i'><xsl:sort select=\"if (@t = 'dbl') then xs:double(@v) else if (@t = 'flt') then xs:float(@v) else xs:decimal(@v)\"/>" +
+                                                                    "<xsl:value-of select='@p'/>,</xsl:for-each>|" +
+                                                                    "<xsl:merge><xsl:merge-source select='r/i' sort-before-merge='yes'>" +
+                                                                    "<xsl:merge-key select=\"if (@t = 'dbl') then xs:double(@v) else if (@t = 'flt') then xs:float(@v) else xs:decimal(@v)\"/>" +
+                                                                    "</xsl:merge-source><xsl:merge-action>[<xsl:value-of select='current-merge-group()/@p' separator=','/>]</xsl:merge-action></xsl:merge>" +
+                                                                    "</xsl:template>" +
+                                                                    XsltTestHelper.END,
+                                                                    new XsltCompileOptions ());
+
+  /** @return The number as xs:double: a float exactly, a decimal rounded once. */
+  private static double _getAsDouble (@NonNull final TypedNumber a)
+  {
+    return switch (a.type ())
+    {
+      case "dbl" -> Double.parseDouble (a.value ());
+      case "flt" -> Float.parseFloat (a.value ());
+      default -> new BigDecimal (a.value ()).doubleValue ();
+    };
+  }
+
+  /** @return The number as xs:float, a decimal rounded once (no xs:double among the values). */
+  private static float _getAsFloat (@NonNull final TypedNumber a)
+  {
+    return a.type ().equals ("flt") ? Float.parseFloat (a.value ()) : new BigDecimal (a.value ()).floatValue ();
+  }
+
+  /**
+   * The comparison of XSLT 3.0 section 13.1.2 in Java: all values as xs:double if there is one, else as xs:float if
+   * there is one, else as decimals by their exact values.
+   */
+  @NonNull
+  private static Comparator <TypedNumber> _getMixedComparator (@NonNull final List <TypedNumber> aItems)
+  {
+    final boolean bDouble = aItems.stream ().anyMatch (x -> x.type ().equals ("dbl"));
+    final boolean bFloat = aItems.stream ().anyMatch (x -> x.type ().equals ("flt"));
+    if (bDouble)
+      return (a, b) -> _compareNumbers (_getAsDouble (a), _getAsDouble (b));
+    if (bFloat)
+      return (a, b) -> _compareNumbers (_getAsFloat (a), _getAsFloat (b));
+    return (a, b) -> new BigDecimal (a.value ()).compareTo (new BigDecimal (b.value ()));
+  }
+
+  /**
+   * Numbers of several kinds in one sort key or merge key: xsl:sort and xsl:merge give the order and the groups of a
+   * stable sort in Java that compares all values as the most specific type they can all be promoted to.
+   */
+  @Test
+  public void testMixedNumbersMatchJava ()
+  {
+    new PropertyChecker ().setTries (1000).forAll (TYPED_NUMBERS, aItems -> {
+      final Comparator <TypedNumber> aComparator = _getMixedComparator (aItems);
+      final List <TypedNumber> aSorted = new ArrayList <> (aItems);
+      aSorted.sort (aComparator);
+      final StringBuilder aExpected = new StringBuilder ();
+      for (final TypedNumber aItem : aSorted)
+        aExpected.append (aItem.pos ()).append (',');
+      aExpected.append ('|');
+      for (int i = 0; i < aSorted.size (); ++i)
+      {
+        aExpected.append (i == 0 || aComparator.compare (aSorted.get (i - 1), aSorted.get (i)) != 0 ? (i == 0 ? "[" : "][") : ",");
+        aExpected.append (aSorted.get (i).pos ());
+      }
+      if (!aSorted.isEmpty ())
+        aExpected.append (']');
+      final StringBuilder aSource = new StringBuilder ("<r>");
+      for (final TypedNumber aItem : aItems)
+        aSource.append ("<i p='").append (aItem.pos ()).append ("' t='").append (aItem.type ()).append ("' v='").append (aItem.value ()).append ("'/>");
+      aSource.append ("</r>");
+      final String sResult = MIXED.transform (new XsltTransformRequest ().setGlobalContextItem (XsltTestHelper.parse (aSource.toString ())))
+                                  .principalSerialized ();
+      assertEquals (aSource.toString (), aExpected.toString (), sResult);
     });
   }
 }

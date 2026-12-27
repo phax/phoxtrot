@@ -16,12 +16,15 @@
  */
 package com.helger.phoxtrot.xslt.runtime;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 import org.jspecify.annotations.NonNull;
@@ -49,6 +52,7 @@ import com.helger.phoxtrot.xdm.XdmQName;
 import com.helger.phoxtrot.xdm.XdmStreamReader;
 import com.helger.phoxtrot.xdm.XdmStreamUnsupportedException;
 import com.helger.phoxtrot.xpath.XPathException;
+import com.helger.phoxtrot.xpath.ast.EComparisonOp;
 import com.helger.phoxtrot.xpath.collation.CollationRegistry;
 import com.helger.phoxtrot.xpath.collation.ICollation;
 import com.helger.phoxtrot.xpath.context.DynamicContext;
@@ -141,6 +145,355 @@ public final class Engine
   {}
 
   /**
+   * A composite key value that contains a number, with its node (see {@link KeyIndex}).
+   */
+  @Immutable
+  private record NumericTuple (@NonNull ICommonsList <Object> keys, @NonNull XdmSequence atoms, @NonNull IXdmNode node)
+  {}
+
+  /**
+   * A built key index (XSLT 3.0 section 20.2.2): a node is found by a searched value if one of its key
+   * values is equal to it under <code>eq</code>. Values are kept by their lookup keys (see
+   * {@link Engine#_getKeyValue(XdmAtomic, ICollation)}): strings and other values, and numbers by
+   * kind, xs:decimal (with xs:integer) by exact value, xs:double and xs:float by their value. eq
+   * compares numbers of different kinds after promotion (a decimal as the double or float it is cast
+   * to), which is not transitive: two different decimals can both equal one double. So a number is
+   * looked up under its own kind and under each other kind present in the index, promoted as eq
+   * promotes it; the decimals by their double and by their float value are views built on the first
+   * lookup that needs them. The nodes of a lookup key are one sequence in document order without
+   * duplicates, which a lookup of one value returns as it is when it finds only one of them.
+   * <p>
+   * A composite key value is kept as the list of the lookup keys of its atoms; one that contains a
+   * number is kept apart under the list with every number as its double value (equal values under eq
+   * have equal doubles, except a decimal and a float) and is compared atom by atom.
+   */
+  @NotThreadSafe
+  private static final class KeyIndex
+  {
+    // The nodes of each lookup key in document order without duplicates
+    private final ICommonsMap <Object, XdmSequence> m_aEntries;
+    private final boolean m_bHasDecimals;
+    private final boolean m_bHasDoubles;
+    private final boolean m_bHasFloats;
+    // Composite keys only: the values with a number, by the lists with numbers as doubles; null if none
+    private final ICommonsMap <ICommonsList <Object>, ICommonsList <NumericTuple>> m_aNumericTuples;
+    private final boolean m_bTuplesHaveDecimals;
+    private final boolean m_bTuplesHaveFloats;
+    private ICommonsMap <Double, XdmSequence> m_aDecimalsByDouble;
+    private ICommonsMap <Float, XdmSequence> m_aDecimalsByFloat;
+
+    private KeyIndex (@NonNull final ICommonsMap <Object, XdmSequence> aEntries,
+                      final boolean bHasDecimals,
+                      final boolean bHasDoubles,
+                      final boolean bHasFloats,
+                      @Nullable final ICommonsMap <ICommonsList <Object>, ICommonsList <NumericTuple>> aNumericTuples,
+                      final boolean bTuplesHaveDecimals,
+                      final boolean bTuplesHaveFloats)
+    {
+      m_aEntries = aEntries;
+      m_bHasDecimals = bHasDecimals;
+      m_bHasDoubles = bHasDoubles;
+      m_bHasFloats = bHasFloats;
+      m_aNumericTuples = aNumericTuples;
+      m_bTuplesHaveDecimals = bTuplesHaveDecimals;
+      m_bTuplesHaveFloats = bTuplesHaveFloats;
+    }
+
+    /**
+     * @return The lookup key of an xs:double value that is no NaN, with negative zero normalised to
+     *         zero.
+     */
+    @NonNull
+    static Double getDoubleKey (final double d)
+    {
+      return Double.valueOf (d == 0 ? 0d : d);
+    }
+
+    /**
+     * @return The lookup key of an xs:float value that is no NaN, with negative zero normalised to
+     *         zero.
+     */
+    @NonNull
+    static Float getFloatKey (final float f)
+    {
+      return Float.valueOf (f == 0 ? 0f : f);
+    }
+
+    /**
+     * @return <code>true</code> if the lookup key is that of an xs:decimal or xs:integer value.
+     */
+    static boolean isDecimalKey (@NonNull final Object aKey)
+    {
+      return aKey instanceof BigInteger || aKey instanceof BigDecimal;
+    }
+
+    /**
+     * @return The nodes of the given sequences (each in document order) in document order without
+     *         duplicates; the only non-null one itself, <code>null</code> if all are <code>null</code>.
+     */
+    @Nullable
+    private static XdmSequence _merge (@Nullable final XdmSequence a,
+                                       @Nullable final XdmSequence b,
+                                       @Nullable final XdmSequence c)
+    {
+      if (b == null && c == null)
+        return a;
+      if (a == null && c == null)
+        return b;
+      if (a == null && b == null)
+        return c;
+      final XdmSequence.Builder aAll = new XdmSequence.Builder ();
+      if (a != null)
+        aAll.addAll (a);
+      if (b != null)
+        aAll.addAll (b);
+      if (c != null)
+        aAll.addAll (c);
+      return NodeSorter.sortAndDeduplicate (aAll.build ());
+    }
+
+    /**
+     * @return The nodes of the decimal lookup keys, merged by the key the function gives for the
+     *         exact value.
+     */
+    @NonNull
+    private <K> ICommonsMap <K, XdmSequence> _getDecimalsBy (@NonNull final Function <Number, K> aKeyOf)
+    {
+      final ICommonsMap <K, XdmSequence> ret = new CommonsHashMap <> ();
+      for (final Map.Entry <Object, XdmSequence> aEntry : m_aEntries.entrySet ())
+        if (isDecimalKey (aEntry.getKey ()))
+          ret.merge (aKeyOf.apply ((Number) aEntry.getKey ()), aEntry.getValue (), (a, b) -> _merge (a, b, null));
+      return ret;
+    }
+
+    /**
+     * Find the nodes of one searched value that is no composite value.
+     *
+     * @param aKey
+     *        The lookup key of the value.
+     * @return The nodes in document order without duplicates, or <code>null</code> if there are none.
+     */
+    @Nullable
+    XdmSequence find (@NonNull final Object aKey)
+    {
+      if (aKey == NAN_KEY)
+        return null;
+      final XdmSequence aSame = m_aEntries.get (aKey);
+      // Optimisation: a string or any other value that is no number only equals values of its own kind
+      if (!(aKey instanceof Number))
+        return aSame;
+      XdmSequence aOther1 = null;
+      XdmSequence aOther2 = null;
+      if (aKey instanceof final Double aDouble)
+      {
+        // eq promotes a float to double (exactly) and a decimal to double
+        final float f = aDouble.floatValue ();
+        if (m_bHasFloats && f == aDouble.doubleValue ())
+          aOther1 = m_aEntries.get (getFloatKey (f));
+        if (m_bHasDecimals)
+        {
+          if (m_aDecimalsByDouble == null)
+            m_aDecimalsByDouble = _getDecimalsBy (x -> getDoubleKey (x.doubleValue ()));
+          aOther2 = m_aDecimalsByDouble.get (aDouble);
+        }
+      }
+      else
+        if (aKey instanceof final Float aFloat)
+        {
+          // eq promotes a float to double (exactly) and a decimal to float
+          if (m_bHasDoubles)
+            aOther1 = m_aEntries.get (getDoubleKey (aFloat.doubleValue ()));
+          if (m_bHasDecimals)
+          {
+            if (m_aDecimalsByFloat == null)
+              m_aDecimalsByFloat = _getDecimalsBy (x -> getFloatKey (x.floatValue ()));
+            aOther2 = m_aDecimalsByFloat.get (aFloat);
+          }
+        }
+        else
+        {
+          // An exact value: eq promotes it to the double or float it is compared with
+          final Number aDecimal = (Number) aKey;
+          if (m_bHasDoubles)
+            aOther1 = m_aEntries.get (getDoubleKey (aDecimal.doubleValue ()));
+          if (m_bHasFloats)
+            aOther2 = m_aEntries.get (getFloatKey (aDecimal.floatValue ()));
+        }
+      return _merge (aSame, aOther1, aOther2);
+    }
+
+    /**
+     * Find the nodes of a composite searched value without numbers.
+     *
+     * @param aKeys
+     *        The lookup keys of its atoms.
+     * @return The nodes in document order without duplicates, or <code>null</code> if there are none.
+     */
+    @Nullable
+    XdmSequence findTuple (@NonNull final ICommonsList <Object> aKeys)
+    {
+      return m_aEntries.get (aKeys);
+    }
+
+    /**
+     * @return <code>true</code> if a kept composite value is equal to a searched one: numbers by eq
+     *         (NaN equal to NaN, as deep-equal has it), all other atoms by their lookup keys.
+     */
+    private static boolean _isTupleEqual (@NonNull final NumericTuple aTuple,
+                                          @NonNull final ICommonsList <Object> aKeys,
+                                          @NonNull final XdmSequence aAtoms,
+                                          @NonNull final DynamicContext aDyn)
+    {
+      if (aTuple.atoms ().size () != aAtoms.size ())
+        return false;
+      for (int i = 0; i < aAtoms.size (); ++i)
+      {
+        final XdmAtomic a = (XdmAtomic) aTuple.atoms ().get (i);
+        final XdmAtomic b = (XdmAtomic) aAtoms.get (i);
+        if (a.isNumeric () && b.isNumeric ())
+        {
+          final boolean bNaNA = Double.isNaN (a.getAsDouble ());
+          final boolean bNaNB = Double.isNaN (b.getAsDouble ());
+          if (bNaNA || bNaNB)
+          {
+            if (bNaNA != bNaNB)
+              return false;
+          }
+          else
+            if (!AtomicComparator.valueCompare (EComparisonOp.VALUE_EQ, a, b, null, aDyn))
+              return false;
+        }
+        else
+          if (!aTuple.keys ().get (i).equals (aKeys.get (i)))
+            return false;
+      }
+      return true;
+    }
+
+    /**
+     * Find the nodes of a composite searched value with at least one number.
+     *
+     * @param aKeys
+     *        The lookup keys of its atoms, numbers as doubles.
+     * @param aAtoms
+     *        Its atoms.
+     * @param aDyn
+     *        For the comparison of numbers.
+     * @return The nodes in document order without duplicates, or <code>null</code> if there are none.
+     */
+    @Nullable
+    XdmSequence findNumericTuple (@NonNull final ICommonsList <Object> aKeys,
+                                  @NonNull final XdmSequence aAtoms,
+                                  @NonNull final DynamicContext aDyn)
+    {
+      if (m_aNumericTuples == null)
+        return null;
+      // A decimal and a float that eq finds equal can have different doubles: then every kept value
+      // with a number is compared
+      boolean bAll = false;
+      for (final IXdmItem aAtom : aAtoms)
+      {
+        final Object aPayload = ((XdmAtomic) aAtom).getValue ();
+        if ((aPayload instanceof Float && m_bTuplesHaveDecimals) || (isDecimalKey (aPayload) && m_bTuplesHaveFloats))
+          bAll = true;
+      }
+      final ICommonsList <NumericTuple> aCandidates;
+      if (bAll)
+      {
+        aCandidates = new CommonsArrayList <> ();
+        for (final ICommonsList <NumericTuple> aList : m_aNumericTuples.values ())
+          aCandidates.addAll (aList);
+      }
+      else
+        aCandidates = m_aNumericTuples.get (aKeys);
+      if (aCandidates == null)
+        return null;
+      final XdmSequence.Builder ret = new XdmSequence.Builder ();
+      for (final NumericTuple aTuple : aCandidates)
+        if (_isTupleEqual (aTuple, aKeys, aAtoms, aDyn))
+          ret.add (aTuple.node ());
+      final XdmSequence aNodes = ret.build ();
+      return aNodes.isEmpty () ? null : NodeSorter.sortAndDeduplicate (aNodes);
+    }
+  }
+
+  /**
+   * Collects the entries of a {@link KeyIndex} while the tree is walked in document order.
+   */
+  @NotThreadSafe
+  private static final class KeyIndexBuilder
+  {
+    private final ICommonsMap <Object, ICommonsList <IXdmNode>> m_aLists = new CommonsHashMap <> ();
+    private boolean m_bHasDecimals;
+    private boolean m_bHasDoubles;
+    private boolean m_bHasFloats;
+    private ICommonsMap <ICommonsList <Object>, ICommonsList <NumericTuple>> m_aNumericTuples;
+    private boolean m_bTuplesHaveDecimals;
+    private boolean m_bTuplesHaveFloats;
+
+    /**
+     * Add a node to the entry of a lookup key. A node that is already the last one in the entry (the
+     * same node with several equal key values) is not added twice.
+     */
+    void add (@NonNull final Object aKey, @NonNull final IXdmNode aNode)
+    {
+      // The kinds of numbers, for the lookups of numbers of the other kinds
+      if (aKey instanceof Number)
+      {
+        if (aKey instanceof Double)
+          m_bHasDoubles = true;
+        else
+          if (aKey instanceof Float)
+            m_bHasFloats = true;
+          else
+            m_bHasDecimals = true;
+      }
+      final ICommonsList <IXdmNode> aList = m_aLists.computeIfAbsent (aKey, k -> new CommonsArrayList <> ());
+      if (aList.isEmpty () || aList.getLast () != aNode)
+        aList.add (aNode);
+    }
+
+    /** Add a composite key value that contains a number. */
+    void addNumericTuple (@NonNull final ICommonsList <Object> aKeys,
+                          @NonNull final XdmSequence aAtoms,
+                          @NonNull final IXdmNode aNode)
+    {
+      for (final IXdmItem aAtom : aAtoms)
+      {
+        final Object aPayload = ((XdmAtomic) aAtom).getValue ();
+        if (aPayload instanceof Float)
+          m_bTuplesHaveFloats = true;
+        else
+          if (KeyIndex.isDecimalKey (aPayload))
+            m_bTuplesHaveDecimals = true;
+      }
+      if (m_aNumericTuples == null)
+        m_aNumericTuples = new CommonsHashMap <> ();
+      m_aNumericTuples.computeIfAbsent (aKeys, k -> new CommonsArrayList <> ()).add (new NumericTuple (aKeys, aAtoms, aNode));
+    }
+
+    /**
+     * Turn the node lists into the sequences that <code>key()</code> returns, each in document order
+     * without duplicates, so that a lookup of one value returns its sequence without copying or
+     * sorting it.
+     */
+    @NonNull
+    KeyIndex build ()
+    {
+      final ICommonsMap <Object, XdmSequence> aEntries = new CommonsHashMap <> (m_aLists.size ());
+      for (final Map.Entry <Object, ICommonsList <IXdmNode>> aEntry : m_aLists.entrySet ())
+        aEntries.put (aEntry.getKey (), NodeSorter.sortAndDeduplicate (XdmSequence.of (aEntry.getValue ())));
+      return new KeyIndex (aEntries,
+                           m_bHasDecimals,
+                           m_bHasDoubles,
+                           m_bHasFloats,
+                           m_aNumericTuples,
+                           m_bTuplesHaveDecimals,
+                           m_bTuplesHaveFloats);
+    }
+  }
+
+  /**
    * One key lookup that succeeded (see {@link #findKeyNodes(XsltContext, XdmQName, XdmSequence, IXdmNode)}): the key
    * name, the tree root, the static context of the caller (in a multi-package stylesheet, where it selects the package,
    * <code>null</code> otherwise), the built index and the settings of the first declaration.
@@ -149,7 +502,7 @@ public final class Engine
   private record KeyLookup (@NonNull XdmQName name,
                             @NonNull IXdmNode root,
                             @Nullable StaticContext staticContext,
-                            @NonNull ICommonsMap <Object, XdmSequence> index,
+                            @NonNull KeyIndex index,
                             @Nullable ICollation collation,
                             boolean composite,
                             boolean asStrings)
@@ -169,7 +522,7 @@ public final class Engine
   private final ICommonsMap <VariableDef, XdmSequence> m_aOriginalValues = new CommonsHashMap <> ();
   private final ICommonsSet <VariableDef> m_aOriginalsInProgress = new CommonsHashSet <> ();
   // Per key: the nodes of each lookup key as a sequence in document order without duplicates
-  private final ICommonsMap <KeyIndexId, ICommonsMap <Object, XdmSequence>> m_aKeyIndexes = new CommonsHashMap <> ();
+  private final ICommonsMap <KeyIndexId, KeyIndex> m_aKeyIndexes = new CommonsHashMap <> ();
   private final ICommonsSet <XdmQName> m_aKeysInProgress = new CommonsHashSet <> ();
   private final ICommonsList <XsltMessage> m_aMessages = new CommonsArrayList <> ();
   private final ICommonsList <XsltTransformResult.SecondaryResult> m_aSecondaryResults = new CommonsArrayList <> ();
@@ -1735,11 +2088,14 @@ public final class Engine
   }
 
   /**
-   * The lookup key of an atomic key value, built so that values equal under <code>eq</code> map to
-   * equal keys. String-like values give the string prefixed with "S" or, with a collation, its
-   * collation key. Numeric values give their xs:double value with negative zero normalised to zero;
-   * NaN gives a unique object that is never searched for in a single-value lookup. Other values use
-   * {@link AtomicComparator#getMapKey(XdmAtomic)}.
+   * The lookup key of an atomic key value, built so that values of one kind that are equal under
+   * <code>eq</code> map to equal keys. String-like values give the string prefixed with "S" or, with
+   * a collation, its collation key. xs:decimal and xs:integer values give their exact value
+   * ({@link AtomicComparator#getCanonicalNumber(Object)}, a {@link BigInteger} or
+   * {@link BigDecimal}), xs:double values a {@link Double} and xs:float values a {@link Float}, with
+   * negative zero normalised to zero; {@link KeyIndex#find(Object)} finds the numbers of the other
+   * kinds that eq makes equal. NaN gives a unique object that is never searched for in a single-value
+   * lookup. Other values use {@link AtomicComparator#getMapKey(XdmAtomic)}.
    *
    * @param aValue
    *        The atomic value.
@@ -1757,26 +2113,32 @@ public final class Engine
     }
     if (aValue.isNumeric ())
     {
-      // eq promotes to xs:double when the types differ
-      final double d = aValue.getAsDouble ();
-      if (Double.isNaN (d))
-        return NAN_KEY;
-      return Double.valueOf (d == 0 ? 0d : d);
+      final Object aPayload = aValue.getValue ();
+      if (aPayload instanceof final Double aDouble)
+        return aDouble.isNaN () ? NAN_KEY : KeyIndex.getDoubleKey (aDouble.doubleValue ());
+      if (aPayload instanceof final Float aFloat)
+        return aFloat.isNaN () ? NAN_KEY : KeyIndex.getFloatKey (aFloat.floatValue ());
+      // eq compares two decimals (integers included) by their exact value, without promotion
+      return AtomicComparator.getCanonicalNumber (aPayload);
     }
     return AtomicComparator.getMapKey (aValue);
   }
 
   /**
-   * Add a node to the entry of a key in an index. A node that is already the last one in the entry
-   * (the same node with several equal key values) is not added twice.
+   * The lookup key of an atom of a composite key value: a number gives its xs:double value (negative
+   * zero normalised, NaN a unique object), any other value its lookup key of
+   * {@link #_getKeyValue(XdmAtomic, ICollation)}. Numbers equal under eq give equal keys, except a
+   * decimal and a float (see {@link KeyIndex#findNumericTuple(ICommonsList, XdmSequence, DynamicContext)}).
    */
-  private static void _addToIndex (@NonNull final ICommonsMap <Object, ICommonsList <IXdmNode>> aIndex,
-                                   @NonNull final Object aKey,
-                                   @NonNull final IXdmNode aNode)
+  @NonNull
+  private static Object _getTupleKeyValue (@NonNull final XdmAtomic aValue, @Nullable final ICollation aCollation)
   {
-    final ICommonsList <IXdmNode> aList = aIndex.computeIfAbsent (aKey, k -> new CommonsArrayList <> ());
-    if (aList.isEmpty () || aList.getLast () != aNode)
-      aList.add (aNode);
+    if (aValue.isNumeric ())
+    {
+      final double d = aValue.getAsDouble ();
+      return Double.isNaN (d) ? NAN_KEY : KeyIndex.getDoubleKey (d);
+    }
+    return _getKeyValue (aValue, aCollation);
   }
 
   /**
@@ -1814,8 +2176,9 @@ public final class Engine
   /**
    * Add one node to a key index: for every xsl:key declaration whose match pattern matches the
    * node, the key specifier (use attribute or content) is evaluated with the node as focus and
-   * atomised. With composite keys the whole sequence of values forms one key, otherwise each value
-   * is a key of its own, cast to xs:string first for a key in backwards compatible mode.
+   * atomised. With composite keys the whole sequence of values forms one key (kept apart if it
+   * contains a number), otherwise each value is a key of its own, cast to xs:string first for a key
+   * in backwards compatible mode.
    *
    * @param aNode
    *        The node.
@@ -1838,7 +2201,7 @@ public final class Engine
                            @Nullable final ICollation aCollation,
                            final boolean bComposite,
                            final boolean bAsStrings,
-                           @NonNull final ICommonsMap <Object, ICommonsList <IXdmNode>> aIndex)
+                           @NonNull final KeyIndexBuilder aIndex)
   {
     for (final KeyDefinition aDef : aDefs)
     {
@@ -1858,13 +2221,22 @@ public final class Engine
       if (bComposite)
       {
         final ICommonsList <Object> aKey = new CommonsArrayList <> ();
+        boolean bNumeric = false;
         for (final IXdmItem aAtom : aAtoms)
-          aKey.add (_getKeyValue ((XdmAtomic) aAtom, aCollation));
-        _addToIndex (aIndex, aKey, aNode);
+        {
+          final XdmAtomic aValue = (XdmAtomic) aAtom;
+          if (aValue.isNumeric ())
+            bNumeric = true;
+          aKey.add (_getTupleKeyValue (aValue, aCollation));
+        }
+        if (bNumeric)
+          aIndex.addNumericTuple (aKey, aAtoms, aNode);
+        else
+          aIndex.add (aKey, aNode);
       }
       else
         for (final IXdmItem aAtom : aAtoms)
-          _addToIndex (aIndex, _getKeyValue (aAtom, aCollation, bAsStrings), aNode);
+          aIndex.add (_getKeyValue (aAtom, aCollation, bAsStrings), aNode);
     }
   }
 
@@ -2001,20 +2373,6 @@ public final class Engine
   }
 
   /**
-   * Turn the node lists of a key index into the sequences that <code>key()</code> returns, each in
-   * document order without duplicates, so that a lookup of one value returns its sequence without
-   * copying or sorting it.
-   */
-  @NonNull
-  private static ICommonsMap <Object, XdmSequence> _toSequences (@NonNull final ICommonsMap <Object, ICommonsList <IXdmNode>> aIndex)
-  {
-    final ICommonsMap <Object, XdmSequence> ret = new CommonsHashMap <> (aIndex.size ());
-    for (final Map.Entry <Object, ICommonsList <IXdmNode>> aEntry : aIndex.entrySet ())
-      ret.put (aEntry.getKey (), NodeSorter.sortAndDeduplicate (XdmSequence.of (aEntry.getValue ())));
-    return ret;
-  }
-
-  /**
    * Build the index of a key over the whole tree below a root in document order. If the match
    * patterns allow it, only the candidates from the name index of the document are tested
    * ({@link #_getKeyCandidatesFromNames(ICommonsList, IXdmNode)}); otherwise the tree is walked
@@ -2028,17 +2386,16 @@ public final class Engine
    *        The root of the tree.
    * @param aCtx
    *        Context of the fn:key call (not used).
-   * @return The index from lookup key to the sequence of its nodes in document order without
-   *         duplicates.
+   * @return The index.
    * @throws XPathException
    *         if the collation is not known
    */
   @NonNull
-  private ICommonsMap <Object, XdmSequence> _buildKeyIndex (@NonNull final ICommonsList <KeyDefinition> aDefs,
-                                                            @NonNull final IXdmNode aRoot,
-                                                            @NonNull final XsltContext aCtx)
+  private KeyIndex _buildKeyIndex (@NonNull final ICommonsList <KeyDefinition> aDefs,
+                                   @NonNull final IXdmNode aRoot,
+                                   @NonNull final XsltContext aCtx)
   {
-    final ICommonsMap <Object, ICommonsList <IXdmNode>> ret = new CommonsHashMap <> ();
+    final KeyIndexBuilder ret = new KeyIndexBuilder ();
     final String sCollation = aDefs.getFirst ().getCollation ();
     final ICollation aCollation = CollationRegistry.CODEPOINT_URI.equals (sCollation) ? null
                                                                                       : CollationRegistry.getCollationOrThrow (sCollation);
@@ -2053,7 +2410,7 @@ public final class Engine
       KEY_INDEXES_FROM_NAMES.incrementAndGet ();
       for (final IXdmNode aNode : aCandidates)
         _indexNode (aNode, aDefs, aUseCtx, aCollation, bComposite, bAsStrings, ret);
-      return _toSequences (ret);
+      return ret.build ();
     }
     boolean bNamespaces = false;
     for (final KeyDefinition aDef : aDefs)
@@ -2073,7 +2430,7 @@ public final class Engine
       for (int i = aNode.getChildCount () - 1; i >= 0; --i)
         aStack.push (aNode.getChildAtIndex (i));
     }
-    return _toSequences (ret);
+    return ret.build ();
   }
 
   /**
@@ -2135,7 +2492,7 @@ public final class Engine
                                             aName.getEQName () +
                                             " cannot be used over a document that is read as a stream");
     final KeyIndexId aId = new KeyIndexId (aName, aRoot, aUnit);
-    ICommonsMap <Object, XdmSequence> aIndex = m_aKeyIndexes.get (aId);
+    KeyIndex aIndex = m_aKeyIndexes.get (aId);
     if (aIndex == null)
     {
       if (!m_aKeysInProgress.add (aName))
@@ -2202,16 +2559,22 @@ public final class Engine
       m_aRecentKeyLookup1 = m_aRecentKeyLookup0;
       m_aRecentKeyLookup0 = aLookup;
     }
-    final ICommonsMap <Object, XdmSequence> aIndex = aLookup.index ();
+    final KeyIndex aIndex = aLookup.index ();
     final ICollation aCollation = aLookup.collation ();
     final XdmSequence aAtoms = Atomizer.atomize (aValues);
     XdmSequence ret;
     if (aLookup.composite ())
     {
       final ICommonsList <Object> aKey = new CommonsArrayList <> ();
+      boolean bNumeric = false;
       for (final IXdmItem aAtom : aAtoms)
-        aKey.add (_getKeyValue ((XdmAtomic) aAtom, aCollation));
-      ret = aIndex.get (aKey);
+      {
+        final XdmAtomic aValue = (XdmAtomic) aAtom;
+        if (aValue.isNumeric ())
+          bNumeric = true;
+        aKey.add (_getTupleKeyValue (aValue, aCollation));
+      }
+      ret = bNumeric ? aIndex.findNumericTuple (aKey, aAtoms, m_aRootDyn) : aIndex.findTuple (aKey);
     }
     else
     {
@@ -2220,16 +2583,14 @@ public final class Engine
       {
         // Optimisation: the sequence of one value is returned as kept in the index, without a
         // copy and a sort per call (key('k', @a)[1] per node of a group was quadratic)
-        final Object aKey = _getKeyValue (aAtoms.get (0), aCollation, bAsStrings);
-        ret = aKey == NAN_KEY ? null : aIndex.get (aKey);
+        ret = aIndex.find (_getKeyValue (aAtoms.get (0), aCollation, bAsStrings));
       }
       else
       {
         final XdmSequence.Builder aResult = new XdmSequence.Builder ();
         for (final IXdmItem aAtom : aAtoms)
         {
-          final Object aKey = _getKeyValue (aAtom, aCollation, bAsStrings);
-          final XdmSequence aNodes = aKey == NAN_KEY ? null : aIndex.get (aKey);
+          final XdmSequence aNodes = aIndex.find (_getKeyValue (aAtom, aCollation, bAsStrings));
           if (aNodes != null)
             for (final IXdmItem aNode : aNodes)
               aResult.add (aNode);

@@ -16,7 +16,10 @@
  */
 package com.helger.phoxtrot.xslt.instr;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.Locale;
+import java.util.function.Function;
 
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
@@ -53,6 +56,17 @@ import com.helger.phoxtrot.xslt.tree.XsltNames;
 @Immutable
 public final class SortKeyDef
 {
+  // How the xs:decimal (and xs:integer) values of a sort key are compared with each other (XSLT 3.0
+  // section 13.1.2): by their exact values, or as the xs:float or xs:double all values of the key are
+  // promoted to
+  private static final int PROMOTE_NONE = 0;
+  private static final int PROMOTE_FLOAT = 1;
+  private static final int PROMOTE_DOUBLE = 2;
+  // The kinds of numbers among the values of a sort key, as bits
+  private static final int KIND_DECIMAL = 1;
+  private static final int KIND_FLOAT = 2;
+  private static final int KIND_DOUBLE = 4;
+
   private final XslElement m_aElement;
   private final XPathExpr m_aSelect;
   private final SequenceConstructor m_aBody;
@@ -155,10 +169,23 @@ public final class SortKeyDef
                            aEl.isXsl ("sort") && aCtx.isXslt10Behaviour (aEl));
   }
 
-  /** The evaluated attributes of a sort key. */
+  /**
+   * The evaluated attributes of a sort key, and the promotion of its decimal values decided from all
+   * its values (one of the PROMOTE_* constants).
+   */
   @Immutable
-  private record Settings (boolean descending, @Nullable String dataType, int caseOrder, @Nullable ICollation collation)
-  {}
+  private record Settings (boolean descending,
+                           @Nullable String dataType,
+                           int caseOrder,
+                           @Nullable ICollation collation,
+                           int numericPromotion)
+  {
+    @NonNull
+    Settings getWithNumericPromotion (final int nNumericPromotion)
+    {
+      return new Settings (descending, dataType, caseOrder, collation, nNumericPromotion);
+    }
+  }
 
   /**
    * Evaluate the attribute value templates of the sort key once for the
@@ -259,7 +286,7 @@ public final class SortKeyDef
       if (aCollation == null)
         throw new XPathException ("XTDE1035", "The collation '" + sCollation + "' is not supported");
     }
-    return new Settings (bDescending, sDataType, nCaseOrder, aCollation);
+    return new Settings (bDescending, sDataType, nCaseOrder, aCollation, PROMOTE_NONE);
   }
 
   /**
@@ -362,6 +389,53 @@ public final class SortKeyDef
     return Integer.compare (a.length (), b.length ());
   }
 
+  /**
+   * @return The kind of number of a sort key value as one of the KIND_* bits, 0 for an empty key or a
+   *         value that is no number.
+   */
+  private static int _getNumericKind (@Nullable final XdmAtomic a)
+  {
+    if (a == null)
+      return 0;
+    final Object aPayload = a.getValue ();
+    if (aPayload instanceof Double)
+      return KIND_DOUBLE;
+    if (aPayload instanceof Float)
+      return KIND_FLOAT;
+    if (aPayload instanceof BigInteger || aPayload instanceof BigDecimal)
+      return KIND_DECIMAL;
+    return 0;
+  }
+
+  /**
+   * XSLT 3.0 section 13.1.2: all values of a sort key are compared with the lt operator of the most
+   * specific type they can all be promoted to, so decimals among xs:double values are compared as
+   * xs:double, also with each other and with xs:float values, and among xs:float values (without
+   * xs:double) as xs:float. Without decimals the lt operator promotes each pair as the whole key.
+   *
+   * @param nKinds
+   *        The KIND_* bits of all values of the key.
+   * @return The PROMOTE_* constant for the decimals of the key.
+   */
+  private static int _getNumericPromotion (final int nKinds)
+  {
+    if ((nKinds & KIND_DECIMAL) == 0)
+      return PROMOTE_NONE;
+    if ((nKinds & KIND_DOUBLE) != 0)
+      return PROMOTE_DOUBLE;
+    if ((nKinds & KIND_FLOAT) != 0)
+      return PROMOTE_FLOAT;
+    return PROMOTE_NONE;
+  }
+
+  /**
+   * @return The order of two numbers that are no NaN, with negative and positive zero equal.
+   */
+  private static int _compareNumbers (final double a, final double b)
+  {
+    return a < b ? -1 : a > b ? 1 : 0;
+  }
+
   private static boolean _isNaN (@NonNull final XdmAtomic a)
   {
     // Optimisation: only xs:double and xs:float can be NaN; the payload type tells them apart
@@ -377,8 +451,10 @@ public final class SortKeyDef
    * value, NaN values are equal to each other and less than any other value
    * except the empty key. With a case-order, the codepoint collation and two
    * string-like values the strings are compared by
-   * {@link #_compareCase(String, String, int)}; everything else uses the
-   * value comparison for ordering with the collation of the key.
+   * {@link #_compareCase(String, String, int)}. Two numbers of a key with
+   * decimals and xs:double or xs:float values are compared as the values
+   * they are promoted to ({@link #_getNumericPromotion(int)}); everything else
+   * uses the value comparison for ordering with the collation of the key.
    *
    * @param a
    *        First key value or <code>null</code> for an empty key.
@@ -405,6 +481,15 @@ public final class SortKeyDef
       return bNaNA ? bNaNB ? 0 : -1 : 1;
     if (aSettings.caseOrder () != 0 && aSettings.collation () == null && a.isStringLike () && b.isStringLike ())
       return _compareCase (a.getString (), b.getString (), aSettings.caseOrder ());
+    if (aSettings.numericPromotion () != PROMOTE_NONE && _getNumericKind (a) != 0 && _getNumericKind (b) != 0)
+    {
+      // Two numbers are compared as the type of the whole key, not as their own types would be: two
+      // decimals not by their exact values, a decimal and a float of a key with xs:double values as
+      // doubles, not as floats
+      if (aSettings.numericPromotion () == PROMOTE_DOUBLE)
+        return _compareNumbers (a.getAsDouble (), b.getAsDouble ());
+      return _compareNumbers (AtomicCaster.toFloat (a), AtomicCaster.toFloat (b));
+    }
     try
     {
       return AtomicComparator.compareForOrder (a, b, aSettings.collation (), aCtx.getDynamicContext ());
@@ -491,6 +576,41 @@ public final class SortKeyDef
     }
 
     /**
+     * Decide for every key how its decimal values are compared, from the
+     * values of that key of all tuples that are compared with each other
+     * (XSLT 3.0 section 13.1.2, see {@link #_getNumericPromotion(int)}).
+     *
+     * @param aItems
+     *        All items whose key tuples are compared.
+     * @param aKeysOf
+     *        The key tuple of an item, computed with
+     *        {@link #computeKeys(XsltContext)}.
+     * @return These evaluated keys if no key promotes its decimals, otherwise
+     *         a copy with the promotions.
+     */
+    @NonNull
+    public <T> Evaluated getWithNumericPromotion (@NonNull final Iterable <T> aItems,
+                                                  @NonNull final Function <? super T, XdmAtomic []> aKeysOf)
+    {
+      Settings [] aNew = null;
+      for (int k = 0; k < m_aSettings.length; ++k)
+        if (m_aSettings[k].dataType () == null)
+        {
+          int nKinds = 0;
+          for (final T aItem : aItems)
+            nKinds |= _getNumericKind (aKeysOf.apply (aItem)[k]);
+          final int nPromotion = _getNumericPromotion (nKinds);
+          if (nPromotion != PROMOTE_NONE)
+          {
+            if (aNew == null)
+              aNew = m_aSettings.clone ();
+            aNew[k] = aNew[k].getWithNumericPromotion (nPromotion);
+          }
+        }
+      return aNew == null ? this : new Evaluated (m_aKeys, aNew, m_aCtx);
+    }
+
+    /**
      * Check whether a key has the same settings in two evaluated key lists.
      *
      * @param nKey
@@ -570,6 +690,18 @@ public final class SortKeyDef
       for (int k = 0; k < nKeys; ++k)
         aValues[i * nKeys + k] = aKeys.get (k)._computeKey (aItemCtx, aSettings[k]);
     }
+    // One comparison for all values of a key: decimals among xs:double or xs:float values are
+    // compared as those (XSLT 3.0 section 13.1.2); a settings copy only for such a key
+    for (int k = 0; k < nKeys; ++k)
+      if (aSettings[k].dataType () == null)
+      {
+        int nKinds = 0;
+        for (int i = 0; i < nItems; ++i)
+          nKinds |= _getNumericKind (aValues[i * nKeys + k]);
+        final int nPromotion = _getNumericPromotion (nKinds);
+        if (nPromotion != PROMOTE_NONE)
+          aSettings[k] = aSettings[k].getWithNumericPromotion (nPromotion);
+      }
     // The JDK sort (stable TimSort) on boxed positions: it detects runs in the input and needs far
     // fewer calls of the expensive key comparison than CollectionSort.getSortedIndices on sorted,
     // reversed or nearly sorted input

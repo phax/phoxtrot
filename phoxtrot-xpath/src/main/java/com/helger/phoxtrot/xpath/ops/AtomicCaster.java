@@ -521,7 +521,7 @@ public final class AtomicCaster
    *        A numeric value.
    * @return The value converted to xs:float with a single rounding.
    */
-  static float toFloat (@NonNull final XdmAtomic aValue)
+  public static float toFloat (@NonNull final XdmAtomic aValue)
   {
     final Object aPayload = aValue.getValue ();
     if (aPayload instanceof final Float aFloat)
