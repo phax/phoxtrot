@@ -579,6 +579,9 @@ for the architecture). Roadmap: `docs/PLAN.md`.
 - `xsl:map` evaluates its content into a `MapExtension.MapContentOutput`: an `xsl:map-entry` puts its entry into the
   one builder directly (no map per entry), any other map is merged, anything else is XTTE3375, a duplicate key
   XTDE3365, raised when the item arrives.
+- `new-each-time="no"`/`cache="yes"`: `UserFunction._getMemoKey` keys atomic values by type and value, nodes by identity,
+  maps and arrays by their contents (F&O 3.1 section 1.7.4, depth-limited); a function item gives no key. The
+  run-independent values across runs take atomic arguments only.
 - `XsltState.forFunctionCall` keeps the state of a stylesheet function body in the calling state (a volatile field,
   computed once): the calls of a loop share it instead of filtering the slots per call. `forTemplateCall` keeps the
   start state of the templates it invokes the same way, `_filterSlots` recognises a list that loses nothing without
