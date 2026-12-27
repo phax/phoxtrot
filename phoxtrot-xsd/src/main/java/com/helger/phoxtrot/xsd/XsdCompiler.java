@@ -16,6 +16,7 @@
  */
 package com.helger.phoxtrot.xsd;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
 
@@ -1463,6 +1464,20 @@ final class XsdCompiler
         }
       }
     }
+  }
+
+  /**
+   * Record a schema document the compile read from disk in the schema being
+   * compiled (see {@link XsdSchema#isCompiledDocument(String)}).
+   *
+   * @param aPath
+   *        The path it was read from.
+   * @param aData
+   *        Its content.
+   */
+  void noteLoadedDocument (@NonNull final Path aPath, final byte @NonNull [] aData)
+  {
+    m_aSchema.m_aLoadedDocs.putIfAbsent (aPath, new String (aData, StandardCharsets.ISO_8859_1));
   }
 
   /**

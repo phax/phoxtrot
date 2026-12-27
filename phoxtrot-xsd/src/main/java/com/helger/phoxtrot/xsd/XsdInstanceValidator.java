@@ -1892,9 +1892,11 @@ final class XsdInstanceValidator
   /**
    * go-xslt <code>hintDocs</code>: read the schema documents referenced by the
    * document element's xsi:schemaLocation / xsi:noNamespaceSchemaLocation. A
-   * hint that cannot be read is ignored. The locations resolve against the
-   * schema's base directory, or the instance's own directory when the schema
-   * has none (the empty schema set).
+   * hint that cannot be read is ignored, and so is one that names a document
+   * of the compiled set (it adds nothing; a document the compile read is not
+   * read again). The locations resolve against the schema's base directory, or
+   * the instance's own directory when the schema has none (the empty schema
+   * set).
    */
   @NonNull
   private static ICommonsList <XsdSchemaSource> _hintDocs (@NonNull final XsdSchema aSchema,
@@ -1921,10 +1923,16 @@ final class XsdInstanceValidator
       final Path aPath = XsdFileAccess.resolveLocation (aBaseDir, sLocation);
       if (aPath == null)
         continue;
+      // Fast path: a document the compile read itself is part of the compiled
+      // set (not for the empty schema set, where it becomes the entry document)
+      if (aSchema.m_aSourceDocs.isNotEmpty () && aSchema.m_aLoadedDocs.containsKey (aPath))
+        continue;
       final byte [] aBytes = aSchema.m_aFileAccess.readFile (aPath);
       if (aBytes == null)
         continue; // hints are hints
-      ret.add (XsdSchemaSource.ofBytes (aBytes, aPath, aPath.getParent ()));
+      final XsdSchemaSource aSource = XsdSchemaSource.ofBytes (aBytes, aPath, aPath.getParent ());
+      if (!aSchema.isCompiledDocument (aSource.getContentKey ()))
+        ret.add (aSource);
     }
     return ret;
   }
@@ -2119,7 +2127,8 @@ final class XsdInstanceValidator
     // xsi:schemaLocation hints on the document element may supply schema
     // documents beyond the compiled set; they can only add components, and a
     // broken hint never invalidates the instance. Only if asked for: the
-    // instance decides which files they read
+    // instance decides which files they read. Hints that name only documents
+    // of the compiled set cause no second compile (go-xslt withHints)
     final boolean bFollowHints = aOptions != null ? aOptions.isFollowSchemaLocationHints ()
                                                   : XsdValidationOptions.DEFAULT_FOLLOW_SCHEMA_LOCATION_HINTS;
     final ICommonsList <XsdSchemaSource> aHinted = bFollowHints ? _hintDocs (aSchema, aRoot, aInstanceDir)

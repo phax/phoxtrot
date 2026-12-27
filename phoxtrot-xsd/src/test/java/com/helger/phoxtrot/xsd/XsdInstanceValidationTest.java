@@ -551,6 +551,41 @@ public final class XsdInstanceValidationTest
     }
   }
 
+  /**
+   * Hints that name only documents of the compiled set cause no second
+   * compile: a document the compile read is not read again, so a change of the
+   * file since then has no effect (go-xslt e37835e). A hint that names a
+   * further document still adds its components.
+   */
+  @Test
+  public void testSchemaLocationHintOfCompiledSet () throws IOException
+  {
+    final Path aDir = m_aTempFolder.newFolder ().toPath ();
+    final Path aMain = aDir.resolve ("main.xsd");
+    Files.writeString (aMain,
+                       "<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\"><xs:include schemaLocation=\"sub.xsd\"/>" +
+                              "<xs:element name=\"r\"><xs:complexType><xs:sequence><xs:any processContents=\"strict\"/></xs:sequence></xs:complexType></xs:element></xs:schema>");
+    Files.writeString (aDir.resolve ("sub.xsd"),
+                       "<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\"><xs:element name=\"a\" type=\"xs:int\"/></xs:schema>");
+    Files.writeString (aDir.resolve ("more.xsd"),
+                       "<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\"><xs:element name=\"c\" type=\"xs:int\"/></xs:schema>");
+    // A Path is an Iterable of its names: add it, do not pass it to the constructor
+    final ICommonsList <Path> aFiles = new CommonsArrayList <> ();
+    aFiles.add (aMain);
+    final XsdSchema aSchema = XsdSchema.compileFiles (aFiles, EXsdVersion.V10, null);
+    // sub.xsd now declares b too, which the compiled set does not
+    Files.writeString (aDir.resolve ("sub.xsd"),
+                       "<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\"><xs:element name=\"a\" type=\"xs:int\"/>" +
+                                                 "<xs:element name=\"b\" type=\"xs:int\"/></xs:schema>");
+    final XsdValidationOptions aHints = new XsdValidationOptions ().setFollowSchemaLocationHints (true);
+    final String sXsi = "xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"";
+    assertTrue (aSchema.validateText ("<r " + sXsi + " xsi:noNamespaceSchemaLocation=\"sub.xsd\"><a>1</a></r>", aHints).valid ());
+    assertFalse (aSchema.validateText ("<r " + sXsi + " xsi:noNamespaceSchemaLocation=\"sub.xsd\"><b>1</b></r>", aHints).valid ());
+    assertTrue (aSchema.validateText ("<r " + sXsi + " xsi:noNamespaceSchemaLocation=\"main.xsd\"><a>1</a></r>", aHints).valid ());
+    // A further document adds its components
+    assertTrue (aSchema.validateText ("<r " + sXsi + " xsi:noNamespaceSchemaLocation=\"more.xsd\"><c>1</c></r>", aHints).valid ());
+  }
+
   /** XSD 1.0 section 4.3.2: a hint after an element or attribute of its namespace is an error. */
   @Test
   public void testLateSchemaLocationHint ()

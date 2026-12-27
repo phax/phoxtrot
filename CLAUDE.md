@@ -263,6 +263,8 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   `XsltCompileOptions.setReadLocalSchemaFiles` feeds it, and `SchemaImportCompiler._readLocation` reads a
   `schema-location` through the options' resolver when there is one.
   `XsdValidationOptions.setFollowSchemaLocationHints` is off by default (an untrusted instance must not choose files);
+  with it, hints that name only documents of the compiled set (`XsdSchema.m_aLoadedDocs`, `isCompiledDocument`) cause
+  no second compile, and a document the compile read is not read again;
   the W3C harnesses (`NativeXsdTestValidator`, `XsdBridgeDifferentialIT`) switch it on.
 - Schema-awareness has one schema processor, the native validator (`XdmSchemaSupport` loads `XsdSchemaProvider` by
   name if `phoxtrot-xsd` is on the class path; `JdkSchemaProvider` is only used explicitly). Xerces-J is no runtime

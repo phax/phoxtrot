@@ -27,6 +27,7 @@ import org.jspecify.annotations.Nullable;
 import com.helger.annotation.concurrent.ThreadSafe;
 import com.helger.base.enforce.ValueEnforcer;
 import com.helger.collection.commons.CommonsArrayList;
+import com.helger.collection.commons.CommonsHashMap;
 import com.helger.collection.commons.CommonsHashSet;
 import com.helger.collection.commons.CommonsLinkedHashMap;
 import com.helger.collection.commons.ICommonsList;
@@ -61,6 +62,14 @@ public final class XsdSchema
   final XsdFileAccess m_aFileAccess;
   /** The schema documents the compile was given (for hint merges); empty for the empty schema set. */
   final ICommonsList <XsdSchemaSource> m_aSourceDocs = new CommonsArrayList <> ();
+  /**
+   * Every schema document the compile read from disk (includes, imports,
+   * redefines, overrides), by path, with its content key
+   * ({@link XsdSchemaSource#getContentKey()}). Written during compilation only;
+   * used to tell whether the schema location hints of an instance name only
+   * documents of the compiled set.
+   */
+  final ICommonsMap <Path, String> m_aLoadedDocs = new CommonsHashMap <> ();
   final ICommonsOrderedMap <XsdName, XsdElementDecl> m_aElements = new CommonsLinkedHashMap <> ();
   final ICommonsOrderedMap <XsdName, IXsdType> m_aTypes = new CommonsLinkedHashMap <> ();
   final ICommonsOrderedMap <XsdName, XsdAttributeDecl> m_aAttributes = new CommonsLinkedHashMap <> ();
@@ -86,6 +95,27 @@ public final class XsdSchema
     m_eVersion = eVersion;
     m_aBaseDir = aBaseDir;
     m_aFileAccess = aFileAccess;
+  }
+
+  /**
+   * go-xslt <code>holdsDoc</code>: whether a schema document is one this schema
+   * was compiled from. The compiler passes over a further document it has met
+   * before, by its content, so adding such a document gives the same schema
+   * again. The empty schema set is the exception: there a hinted document
+   * becomes the entry document.
+   *
+   * @param sContentKey
+   *        The content key of the document.
+   * @return <code>true</code> if the document is part of the compiled set.
+   */
+  boolean isCompiledDocument (@NonNull final String sContentKey)
+  {
+    if (m_aSourceDocs.isEmpty ())
+      return false;
+    for (final XsdSchemaSource aSource : m_aSourceDocs)
+      if (aSource.getContentKey ().equals (sContentKey))
+        return true;
+    return m_aLoadedDocs.containsValue (sContentKey);
   }
 
   /**

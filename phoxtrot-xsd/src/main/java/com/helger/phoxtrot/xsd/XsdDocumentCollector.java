@@ -349,6 +349,7 @@ final class XsdDocumentCollector
       // Unresolvable location: components simply unavailable
       return;
     }
+    m_aC.noteLoadedDocument (aPath, aData);
     final XsdSchemaSource aSource = XsdSchemaSource.ofBytes (aData, aPath, aPath.getParent ());
     final IXdmNode aSub = XsdNodes.rootElement (XsdCompiler.parseDocument (aSource, "overridden schema " + sLoc));
     if (!XsdCompiler.isSchemaElement (aSub))
@@ -561,6 +562,7 @@ final class XsdDocumentCollector
         // Unresolvable location: skip
         continue;
       }
+      m_aC.noteLoadedDocument (aPath, aData);
       final XsdSchemaSource aSource = XsdSchemaSource.ofBytes (aData, aPath, aPath.getParent ());
       final IXdmNode aSub = XsdNodes.rootElement (XsdCompiler.parseDocument (aSource, "included schema " + sLoc));
       if (!XsdCompiler.isSchemaElement (aSub))
