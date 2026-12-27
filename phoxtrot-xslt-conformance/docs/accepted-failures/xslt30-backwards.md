@@ -1,8 +1,8 @@
 # XSLT 3.0 (`xslt30-test`): failing cases of the backwards compatible run
 
 Processor claiming backwards compatibility, the XSLT 1.0 compatibility feature of XSLT 3.0 section 27.4
-(`-Dxslt30.backwardsCompatible=true`; no schema-awareness or streaming claimed): 8,752 of 8,762 applicable cases pass,
-10 fail. Measured offline, on JDK 21. Stylesheets are compiled with `XsltCompileOptions.setBackwardsCompatibleClaim`, so an
+(`-Dxslt30.backwardsCompatible=true`; no schema-awareness or streaming claimed): 8,754 of 8,762 applicable cases pass,
+8 fail. Measured offline, on JDK 21. Stylesheets are compiled with `XsltCompileOptions.setBackwardsCompatibleClaim`, so an
 element whose effective version is below 2.0 is processed with XSLT 1.0 behaviour (section 3.9.1) instead of raising
 XTDE0160, and `system-property('xsl:supports-backwards-compatibility')` is "yes". The run claims the feature in both
 directions: the cases that need it run, and the cases written for a processor without it (`error-0160a`,
@@ -15,12 +15,8 @@ passes. Status **Open** means winnable later; **Accepted** means a decision not 
 
 ## Failures of the default run
 
-The seven failures of the default run (`xslt30.md`) fail here for the same reasons; none of them involves backwards
+The five failures of the default run (`xslt30.md`) fail here for the same reasons; none of them involves backwards
 compatible processing.
-
-### `collection-006`, `document-2401`, `document-2402`
-**Status:** Accepted (see `xslt30.md`).
-`xsl:strip-space` per package for documents loaded through `fn:collection`, `document()` and `fn:doc`.
 
 ### `unparsed-text-2002`, `unparsed-text-2003`
 **Status:** Accepted (offline only, see `xslt30.md`).
@@ -33,6 +29,10 @@ Needs XInclude.
 ### `copy-1221`
 **Status:** Accepted (see `xslt30.md`).
 `xsl:copy-of` with `copy-namespaces="no"` and the namespace of the original parent.
+
+### `date-018`
+**Status:** Accepted (suite defect, see `xslt30.md`).
+An expired date: the case expects `2026-12-23T13:13:00` to lie in the future.
 
 ## Failures of the backwards compatible run
 

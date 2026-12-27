@@ -1031,12 +1031,19 @@ public final class XsltStreamability
   /**
    * The general streamability rules of section 19.8.1 over the operands of an
    * instruction, plus its use-attribute-sets reference.
+   *
+   * @param bOperandsStated
+   *        <code>true</code> if the operands are exactly those the rule of the
+   *        instruction lists, with the usages it states, so that a verdict of the
+   *        general rules over them (two potentially consuming operands, say) is the
+   *        verdict of the Recommendation and is reported as definite.
    */
   @NonNull
   private PostureSweep _general (@NonNull final XslElement aEl,
                                  @NonNull final ICommonsList <StreamOperand> aOps,
                                  @Nullable final List <XdmQName> aUseSets,
-                                 @NonNull final StreamContext aCtx)
+                                 @NonNull final StreamContext aCtx,
+                                 final boolean bOperandsStated)
   {
     if (aUseSets == null)
       return RF;
@@ -1060,7 +1067,22 @@ public final class XsltStreamability
         return _rejectRec (aCtx,
                            aEl,
                            _what (aEl) + " binds a node of the streamed document, which the navigation usage of its initialiser forbids");
-    return XPathStreamability.applyGeneralRules (aOps);
+    return bOperandsStated ? XPathStreamability.applyGeneralRules (aOps, aCtx) : XPathStreamability.applyGeneralRules (aOps);
+  }
+
+  /**
+   * {@link #_general(XslElement, ICommonsList, List, StreamContext, boolean)} for an instruction
+   * whose operands this analysis may not model exactly as the Recommendation lists them: a verdict
+   * of the general rules is not reported as definite (an <code>xsl:copy</code> with a
+   * <code>select</code> nested in another one, si-copy-028, would else be rejected).
+   */
+  @NonNull
+  private PostureSweep _general (@NonNull final XslElement aEl,
+                                 @NonNull final ICommonsList <StreamOperand> aOps,
+                                 @Nullable final List <XdmQName> aUseSets,
+                                 @NonNull final StreamContext aCtx)
+  {
+    return _general (aEl, aOps, aUseSets, aCtx, false);
   }
 
   /**
@@ -1096,7 +1118,11 @@ public final class XsltStreamability
     for (final Map.Entry <XdmQName, String> aEntry : aEl.getAllAttributes ().entrySet ())
       if (!XsltNames.NS_XSL.equals (aEntry.getKey ().namespaceUri ()))
         _addAvtText (aOps, aEl, aEntry.getValue (), aCtx, ABSORPTION);
-    return _general (aEl, aOps, _getUseAttributeSets (aEl, true), aCtx);
+    // The operands are those section 19.8.4.1 lists: the attribute value
+    // templates (absorption) and the sequence constructor. Two of them
+    // consuming the stream (current-group() read twice, si-fork-951) make the
+    // element roaming and free-ranging by the general rules
+    return _general (aEl, aOps, _getUseAttributeSets (aEl, true), aCtx, true);
   }
 
   /** Section 19.8.4.41: a local xsl:variable. */

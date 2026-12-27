@@ -19,6 +19,7 @@ package com.helger.phoxtrot.xpath.fn;
 import java.nio.charset.Charset;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
@@ -31,6 +32,7 @@ import com.helger.phoxtrot.xdm.IXdmNode;
 import com.helger.phoxtrot.xdm.XdmConstants;
 import com.helger.phoxtrot.xpath.XPathException;
 import com.helger.phoxtrot.xpath.context.DynamicContext;
+import com.helger.phoxtrot.xpath.context.IResourceResolver;
 import com.helger.phoxtrot.xpath.context.ResourceUri;
 import com.helger.phoxtrot.xpath.value.XdmAtomic;
 import com.helger.phoxtrot.xpath.value.XdmSequence;
@@ -109,6 +111,12 @@ public final class FnResource
    *        The dynamic context of the call.
    * @param sHref
    *        The URI reference as given.
+   * @param aResolver
+   *        Gives the resolver of the documents of the call, asked only for a
+   *        document that is not in the run cache yet.
+   * @param sKeyPrefix
+   *        The prefix of the run cache key of a document, followed by its
+   *        absolute URI.
    * @return The document node.
    * @throws XPathException
    *         FODC0005 if the reference is not a valid URI, FODC0002 if a
@@ -116,15 +124,18 @@ public final class FnResource
    *         nothing (and any error the resolver raises itself).
    */
   @NonNull
-  private static IXdmNode _doc (@NonNull final DynamicContext aCtx, @NonNull final String sHref)
+  private static IXdmNode _doc (@NonNull final DynamicContext aCtx,
+                                @NonNull final String sHref,
+                                @NonNull final Function <DynamicContext, IResourceResolver> aResolver,
+                                @NonNull final String sKeyPrefix)
   {
     final String sUri = _resolve (aCtx, sHref, "FODC0005", "FODC0002");
     final Map <String, Object> aCache = aCtx.getRunCache ();
-    final String sKey = RUN_CACHE_DOC + sUri;
+    final String sKey = sKeyPrefix + sUri;
     if (aCache.get (sKey) instanceof final IXdmNode aCached)
       return aCached;
-    final IXdmNode aDoc = aCtx.getResourceResolver ()
-                              .resolveDocument (ResourceUri.of (sUri, sHref, aCtx.getStaticContext ().getBaseUri ()));
+    final IXdmNode aDoc = aResolver.apply (aCtx)
+                                   .resolveDocument (ResourceUri.of (sUri, sHref, aCtx.getStaticContext ().getBaseUri ()));
     if (aDoc == null)
       throw XPathException.of ("FODC0002", "The document '" + sUri + "' cannot be retrieved");
     aCache.put (sKey, aDoc);
@@ -329,21 +340,30 @@ public final class FnResource
    *        The dynamic context of the call.
    * @param aArgs
    *        No argument or the collection URI.
+   * @param aResolver
+   *        Gives the resolver of the collections of the call, asked only for a
+   *        collection that is not in the run cache yet.
+   * @param sKeyPrefix
+   *        The prefix of the run cache key of a collection, followed by its
+   *        absolute URI.
    * @return The items of the collection.
    * @throws XPathException
    *         FODC0004 for an invalid URI, FODC0002 if a relative URI cannot be
    *         resolved or the resolver knows no such collection.
    */
   @NonNull
-  private static XdmSequence _collection (@NonNull final DynamicContext aCtx, @NonNull final List <XdmSequence> aArgs)
+  private static XdmSequence _collection (@NonNull final DynamicContext aCtx,
+                                           @NonNull final List <XdmSequence> aArgs,
+                                           @NonNull final Function <DynamicContext, IResourceResolver> aResolver,
+                                           @NonNull final String sKeyPrefix)
   {
     final ResourceUri aUri = _getCollectionUri (aCtx, aArgs);
     final String sUri = aUri.absoluteUri ();
     final Map <String, Object> aCache = aCtx.getRunCache ();
-    final String sKey = RUN_CACHE_COLLECTION + sUri;
+    final String sKey = sKeyPrefix + sUri;
     if (aCache.get (sKey) instanceof final XdmSequence aCached)
       return aCached;
-    final ICommonsList <? extends IXdmItem> aItems = aCtx.getResourceResolver ().resolveCollection (aUri);
+    final ICommonsList <? extends IXdmItem> aItems = aResolver.apply (aCtx).resolveCollection (aUri);
     if (aItems == null)
       throw XPathException.of ("FODC0002",
                                sUri.isEmpty () ? "There is no default collection"
@@ -394,7 +414,7 @@ public final class FnResource
 
   /**
    * <code>fn:doc-available</code>: <code>true</code> if
-   * {@link #_doc(DynamicContext, String)} succeeds. A successfully loaded
+   * {@link #_doc(DynamicContext, String, Function, String)} succeeds. A successfully loaded
    * document stays in the run cache, so a following <code>fn:doc</code>
    * returns the same node.
    *
@@ -402,16 +422,23 @@ public final class FnResource
    *        The dynamic context of the call.
    * @param sHref
    *        The URI reference, <code>null</code> for the empty sequence.
+   * @param aResolver
+   *        Gives the resolver of the documents of the call.
+   * @param sKeyPrefix
+   *        The prefix of the run cache key of a document.
    * @return <code>false</code> for <code>null</code> or if loading raises any
    *         {@link XPathException}.
    */
-  private static boolean _isDocAvailable (@NonNull final DynamicContext aCtx, @Nullable final String sHref)
+  private static boolean _isDocAvailable (@NonNull final DynamicContext aCtx,
+                                          @Nullable final String sHref,
+                                          @NonNull final Function <DynamicContext, IResourceResolver> aResolver,
+                                          @NonNull final String sKeyPrefix)
   {
     if (sHref == null)
       return false;
     try
     {
-      _doc (aCtx, sHref);
+      _doc (aCtx, sHref, aResolver, sKeyPrefix);
       return true;
     }
     catch (final XPathException ex)
@@ -481,6 +508,48 @@ public final class FnResource
   }
 
   /**
+   * Register <code>fn:doc</code> (empty for an empty argument), <code>fn:doc-available</code> and
+   * <code>fn:collection</code> (arity 0 and 1) with a resolver of their own and their own entries
+   * in the run cache. A host whose code is divided into parts that each see their own available
+   * documents and collections (XSLT packages with their own xsl:strip-space, XSLT 3.0 section 4.4)
+   * registers them in the function library of such a part; {@link #register(FunctionLibrary)}
+   * registers them with the resolver of the dynamic context.
+   *
+   * @param aLib
+   *        The library to register into. May not be <code>null</code>.
+   * @param aResolver
+   *        Gives the resolver of a call from its dynamic context. It is asked only when a document or
+   *        collection is not in the run cache yet. May not be <code>null</code>.
+   * @param sCacheScope
+   *        Distinguishes the run cache entries of these functions from those registered with another
+   *        resolver: empty for those of the dynamic context's resolver, else a string that starts with
+   *        <code>{</code> (no absolute URI does) and differs per resolver. May not be
+   *        <code>null</code>.
+   */
+  public static void registerDocumentFunctions (@NonNull final FunctionLibrary aLib,
+                                                @NonNull final Function <DynamicContext, IResourceResolver> aResolver,
+                                                @NonNull final String sCacheScope)
+  {
+    final String sNS = XdmConstants.NS_FN;
+    final String sDocKeyPrefix = RUN_CACHE_DOC + sCacheScope;
+    final String sCollectionKeyPrefix = RUN_CACHE_COLLECTION + sCacheScope;
+    aLib.register (sNS, "doc", "(xs:string?) as document-node()?", (aCtx, aArgs) -> {
+      final String sHref = _getOptionalString (aArgs.get (0));
+      return sHref == null ? XdmSequence.EMPTY : XdmSequence.of (_doc (aCtx, sHref, aResolver, sDocKeyPrefix));
+    });
+    aLib.register (sNS,
+                   "doc-available",
+                   "(xs:string?) as xs:boolean",
+                   (aCtx, aArgs) -> XdmSequence.of (XdmAtomic.bool (_isDocAvailable (aCtx,
+                                                                                    _getOptionalString (aArgs.get (0)),
+                                                                                    aResolver,
+                                                                                    sDocKeyPrefix))));
+    final IXPathFunction aCollection = (aCtx, aArgs) -> _collection (aCtx, aArgs, aResolver, sCollectionKeyPrefix);
+    aLib.register (sNS, "collection", "() as item()*", aCollection);
+    aLib.register (sNS, "collection", "(xs:string?) as item()*", aCollection);
+  }
+
+  /**
    * Register the resource functions of F&amp;O 3.1 section 14.6:
    * <code>fn:doc</code> (empty for an empty argument),
    * <code>fn:doc-available</code>, <code>fn:unparsed-text</code>,
@@ -498,15 +567,7 @@ public final class FnResource
   public static void register (@NonNull final FunctionLibrary aLib)
   {
     final String sNS = XdmConstants.NS_FN;
-    aLib.register (sNS, "doc", "(xs:string?) as document-node()?", (aCtx, aArgs) -> {
-      final String sHref = _getOptionalString (aArgs.get (0));
-      return sHref == null ? XdmSequence.EMPTY : XdmSequence.of (_doc (aCtx, sHref));
-    });
-    aLib.register (sNS,
-                   "doc-available",
-                   "(xs:string?) as xs:boolean",
-                   (aCtx, aArgs) -> XdmSequence.of (XdmAtomic.bool (_isDocAvailable (aCtx,
-                                                                                    _getOptionalString (aArgs.get (0))))));
+    registerDocumentFunctions (aLib, DynamicContext::getResourceResolver, "");
     aLib.register (sNS, "unparsed-text", "(xs:string?) as xs:string?", FnResource::_unparsedTextCall);
     aLib.register (sNS, "unparsed-text", "(xs:string?, xs:string) as xs:string?", FnResource::_unparsedTextCall);
     aLib.register (sNS, "unparsed-text-lines", "(xs:string?) as xs:string*", FnResource::_unparsedTextLines);
@@ -522,8 +583,6 @@ public final class FnResource
                    "unparsed-text-available",
                    "(xs:string?, xs:string) as xs:boolean",
                    (aCtx, aArgs) -> XdmSequence.of (XdmAtomic.bool (_isUnparsedTextAvailable (aCtx, aArgs))));
-    aLib.register (sNS, "collection", "() as item()*", FnResource::_collection);
-    aLib.register (sNS, "collection", "(xs:string?) as item()*", FnResource::_collection);
     aLib.register (sNS, "uri-collection", "() as xs:anyURI*", FnResource::_uriCollection);
     aLib.register (sNS, "uri-collection", "(xs:string?) as xs:anyURI*", FnResource::_uriCollection);
     aLib.register (sNS, "environment-variable", "(xs:string) as xs:string?", (aCtx, aArgs) -> {

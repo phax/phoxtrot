@@ -17,6 +17,7 @@
 package com.helger.phoxtrot.xslt.ext.sourcedocument;
 
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import com.helger.annotation.concurrent.Immutable;
 import com.helger.collection.commons.ICommonsList;
@@ -37,6 +38,7 @@ import com.helger.phoxtrot.xslt.instr.CompiledInstruction;
 import com.helger.phoxtrot.xslt.instr.IInstruction;
 import com.helger.phoxtrot.xslt.instr.SequenceConstructor;
 import com.helger.phoxtrot.xslt.model.CompiledStylesheet;
+import com.helger.phoxtrot.xslt.model.DocumentScope;
 import com.helger.phoxtrot.xslt.runtime.Engine;
 import com.helger.phoxtrot.xslt.runtime.IXsltOutput;
 import com.helger.phoxtrot.xslt.runtime.NodeCopier;
@@ -74,6 +76,7 @@ public final class SourceDocumentExtension implements IXsltExtension
   private static boolean _runStreamed (@NonNull final XsltContext aCtx,
                                        @NonNull final IXsltOutput aOut,
                                        @NonNull final ResourceUri aUri,
+                                       @Nullable final DocumentScope aScope,
                                        @NonNull final XslElement aConsumer,
                                        @NonNull final SequenceConstructor aBody,
                                        @NonNull final ICommonsList <XdmQName> aAccumulators)
@@ -81,7 +84,7 @@ public final class SourceDocumentExtension implements IXsltExtension
     final Engine aEngine = aCtx.getEngine ();
 
     @SuppressWarnings ("resource")
-    final XdmStreamReader aReader = aEngine.openStreamedDocument (aUri);
+    final XdmStreamReader aReader = aEngine.openStreamedDocument (aUri, aScope);
     if (aReader == null)
       return false;
 
@@ -171,6 +174,8 @@ public final class SourceDocumentExtension implements IXsltExtension
     // known at the end of compilation
     final boolean bStreamCandidate = bStreamable && (aValidation == null || !aValidation.isValidating ());
     final CompiledStylesheet aSheet = aCtx.getStylesheet ();
+    // XSLT 3.0 section 4.4: the whitespace stripping of the package the instruction is written in
+    final DocumentScope aScope = aSheet.getDocumentScope (aSheet.getPackages ().getUnit (aEl));
     return new CompiledInstruction (aEl, (aRtCtx, aRtOut) -> {
       final String sHref = FnUri.iriToUri (aHref.evaluate (aRtCtx).trim ());
       final String sUri;
@@ -193,9 +198,9 @@ public final class SourceDocumentExtension implements IXsltExtension
       if (aConsumer != null &&
           StreamConsumer.isConsumer (aSheet, aConsumer) &&
           AccumulatorExtension.isStreamable (aSheet, aAccumulators) &&
-          _runStreamed (aRtCtx, aRtOut, aUri, aConsumer, aBody, aAccumulators))
+          _runStreamed (aRtCtx, aRtOut, aUri, aScope, aConsumer, aBody, aAccumulators))
         return;
-      IXdmNode aNode = aEngine.getDocument (aRtCtx, aUri);
+      IXdmNode aNode = aEngine.getDocument (aRtCtx, aUri, aScope);
       if (aNode == null)
         throw new XPathException ("FODC0002", "The document '" + sUri + "' has no element with the given ID");
       if (aValidation != null && !aValidation.isPreserve ())

@@ -61,6 +61,7 @@ import com.helger.phoxtrot.xslt.compile.XPathExpr;
 import com.helger.phoxtrot.xslt.pkg.PackageModel;
 import com.helger.phoxtrot.xslt.pkg.PackageUnit;
 import com.helger.phoxtrot.xslt.runtime.XsltTransformer;
+import com.helger.phoxtrot.xslt.schema.HostSchemaSets;
 import com.helger.phoxtrot.xslt.stream.StreamVerdicts;
 import com.helger.phoxtrot.xslt.tree.XslElement;
 import com.helger.phoxtrot.xslt.tree.XslModule;
@@ -130,11 +131,13 @@ public final class CompiledStylesheet implements XsltExecutable
   private final ICommonsMap <XdmQName, OutputDefinition> m_aNamedOutputs = new CommonsHashMap <> ();
   private final ICommonsMap <XdmQName, AttributeSet> m_aAttributeSets = new CommonsHashMap <> ();
   private final SpaceRules m_aSpaceRules = new SpaceRules ();
+  private final ICommonsMap <PackageUnit, DocumentScope> m_aDocumentScopes = new CommonsHashMap <> ();
   private GlobalContextItem m_aGlobalContextItem;
   private final ICommonsMap <Object, Object> m_aExtensionData = new CommonsHashMap <> ();
   private final ICommonsList <XslModule> m_aModules = new CommonsArrayList <> ();
   private boolean m_bPackage;
   private IXdmSchemaSet m_aSchemaSet;
+  private HostSchemaSets m_aHostSchemaSets;
   private boolean m_bStripInputTypeAnnotations;
   private final ICommonsSet <XdmQName> m_aExposedTemplates = new CommonsHashSet <> ();
   private final ICommonsSet <XdmQName> m_aPrivateModes = new CommonsHashSet <> ();
@@ -219,6 +222,29 @@ public final class CompiledStylesheet implements XsltExecutable
   public void setSchemaSet (@Nullable final IXdmSchemaSet aSchemaSet)
   {
     m_aSchemaSet = aSchemaSet;
+  }
+
+  /**
+   * Get the schemas the host offers for validation beyond the imported ones.
+   *
+   * @return The host schemas, or <code>null</code> if the stylesheet is not
+   *         schema-aware or the host offers none.
+   */
+  @Nullable
+  public HostSchemaSets getHostSchemaSets ()
+  {
+    return m_aHostSchemaSets;
+  }
+
+  /**
+   * Set the schemas the host offers for validation beyond the imported ones.
+   *
+   * @param aHostSchemaSets
+   *        The host schemas, or <code>null</code> for none.
+   */
+  public void setHostSchemaSets (@Nullable final HostSchemaSets aHostSchemaSets)
+  {
+    m_aHostSchemaSets = aHostSchemaSets;
   }
 
   /**
@@ -754,7 +780,10 @@ public final class CompiledStylesheet implements XsltExecutable
 
   /**
    * Get the whitespace stripping rules (xsl:strip-space and
-   * xsl:preserve-space).
+   * xsl:preserve-space) of the top-level package. They apply to the global
+   * context item, the initial match selection and the documents read by the
+   * code of the top-level package and of every library package without a
+   * {@link DocumentScope}.
    *
    * @return The space rules, never <code>null</code>.
    */
@@ -762,6 +791,35 @@ public final class CompiledStylesheet implements XsltExecutable
   public SpaceRules getSpaceRules ()
   {
     return m_aSpaceRules;
+  }
+
+  /**
+   * Get the document scopes of the library packages that strip whitespace
+   * differently from the top-level package (XSLT 3.0 section 4.4), filled
+   * during compilation.
+   *
+   * @return The mutable map by package, empty for a stylesheet with one package
+   *         or with packages that all strip alike.
+   */
+  @NonNull
+  public ICommonsMap <PackageUnit, DocumentScope> documentScopes ()
+  {
+    return m_aDocumentScopes;
+  }
+
+  /**
+   * Get the document scope of a package.
+   *
+   * @param aUnit
+   *        The package. May not be <code>null</code>.
+   * @return The scope, or <code>null</code> if the package reads its documents
+   *         as the top-level package does.
+   */
+  @Nullable
+  public DocumentScope getDocumentScope (@NonNull final PackageUnit aUnit)
+  {
+    // Optimisation: no lookup in the common case of a single package
+    return m_aDocumentScopes.isEmpty () ? null : m_aDocumentScopes.get (aUnit);
   }
 
   /**
