@@ -680,4 +680,21 @@ public final class FnFormatTest
                                    Integer.parseInt (s.substring (nHash + 1))) != null);
     }
   }
+
+  /**
+   * Picture corrections (F&amp;O 3.1 section 9.8.4.1): a lone bracket, the second presentation
+   * modifier after any first one, a name without number for the AM/PM marker. Ported from go-xslt
+   * (TestDatePictureCorrections and TestFormatAndJSONCorrections, v0.5.2), Apache 2.0.
+   */
+  @Test
+  public void testPictureCorrections ()
+  {
+    final String sDT = "xs:dateTime('2024-02-29T23:59:59.567Z')";
+    FnTestHelper.assertXPathError ("FOFD1340", "format-date(xs:date('2024-02-29'), ']')");
+    FnTestHelper.assertLex ("[29]", "format-date(xs:date('2024-02-29'), '[[[D]]]')");
+    FnTestHelper.assertLex ("pm|PM|Pm|pm|pm|pm|PM", "format-dateTime(" + sDT + ", '[P]|[PN]|[PNn]|[P1]|[P01]|[PW]|[PNo]')");
+    FnTestHelper.assertLex ("567|567|567", "format-dateTime(" + sDT + ", '[f1o]|[f001c]|[f1]')");
+    FnTestHelper.assertLex ("twelve XII TWELVE l 12", "format-time(xs:time('00:00:00'), '[hwa] [hIa] [hWa] [haa] [hNna]')");
+    FnTestHelper.assertLex ("DECEMBER MMXXIV", "format-date(xs:date('2024-12-30'), '[MNa] [YIa]')");
+  }
 }

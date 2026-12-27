@@ -494,21 +494,16 @@ public final class FormatDateTime
     if (nLen > 1)
     {
       final char cLast = sMod.charAt (nLen - 1);
+      // F&O 3.1 section 9.8.4.1: the last character of a modifier of more than
+      // one character is the second presentation modifier if it is one
       if (cLast == 'o')
       {
         bOrdinal = true;
         sMod = sMod.substring (0, nLen - 1);
       }
       else
-        if (cLast == 't' || cLast == 'c')
+        if (cLast == 't' || cLast == 'c' || cLast == 'a')
           sMod = sMod.substring (0, nLen - 1);
-        else
-          if (cLast == 'a')
-          {
-            final char p = sMod.charAt (nLen - 2);
-            if (p == '#' || (p >= '0' && p <= '9'))
-              sMod = sMod.substring (0, nLen - 1);
-          }
     }
     long nValue = nNum;
     // A maximum width on the year keeps its low-order digits whatever the
@@ -907,7 +902,9 @@ public final class FormatDateTime
         break;
       case 'P':
         sName = aValue.getHour () >= 12 ? "pm" : "am";
-        if (sMod.isEmpty ())
+        // The marker has no numeric value: a numbering token is not supported
+        // and gives the default presentation n (F&O 3.1 section 9.8.4.1)
+        if (sMod.indexOf ('N') < 0 && sMod.indexOf ('n') < 0)
           sMod = "n";
         break;
       case 'm':
@@ -921,6 +918,10 @@ public final class FormatDateTime
           sMod = "01";
         break;
       case 'f':
+        // A second presentation modifier (F&O 3.1 section 9.8.4.1) does not
+        // change the digits of the fractional seconds
+        if (sMod.length () > 1 && "atco".indexOf (sMod.charAt (sMod.length () - 1)) >= 0)
+          sMod = sMod.substring (0, sMod.length () - 1);
         return _formatFractional (aValue.getSecond (), sMod, nWMin, nWMax);
       case 'Z':
       case 'z':
@@ -986,7 +987,8 @@ public final class FormatDateTime
    * literal text as it is, <code>[[</code> and <code>]]</code> as single
    * brackets, and every <code>[...]</code> marker through
    * {@link #_formatComponent(XdmDateTimeValue, EAtomicType, String, Options)}.
-   * A lone <code>]</code> is copied as it is. If the language fell back to
+   * A lone <code>]</code> is FOFD1340 (F&amp;O 3.1 section 9.8.4.1: a bracket in a
+   * literal substring must be doubled). If the language fell back to
    * English and some name, word or ordinal was used, the result starts with
    * "[Language: en]".
    *
@@ -1000,7 +1002,7 @@ public final class FormatDateTime
    *        The options of the call.
    * @return The formatted string.
    * @throws XPathException
-   *         FOFD1340 for an unclosed <code>[</code> or an invalid marker,
+   *         FOFD1340 for an unclosed <code>[</code>, a lone <code>]</code> or an invalid marker,
    *         FOFD1350 for a component the type does not have.
    */
   @NonNull
@@ -1039,8 +1041,7 @@ public final class FormatDateTime
             i += 2;
             continue;
           }
-          aSB.append (']');
-          i++;
+          throw _err ("A ']' in a literal substring must be doubled in date/time picture '" + sPicture + "'");
         }
         else
         {
