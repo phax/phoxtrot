@@ -90,6 +90,50 @@ final class XsdIdentityPath
         return false;
       return m_sLocalName == null || m_sLocalName.equals (aName.localName ());
     }
+
+    /**
+     * @return <code>true</code> if the expanded name passes the name test of
+     *         this step.
+     */
+    boolean matchesName (@NonNull final XsdName aName)
+    {
+      if (m_sNamespaceUri != null && !m_sNamespaceUri.equals (aName.space ()))
+        return false;
+      return m_sLocalName == null || m_sLocalName.equals (aName.local ());
+    }
+  }
+
+  /**
+   * An element from which a field would select attributes, with the name test
+   * of the attribute step.
+   */
+  @Immutable
+  static final class AttributeOwner
+  {
+    private final IXdmNode m_aElement;
+    private final Step m_aTest;
+
+    AttributeOwner (@NonNull final IXdmNode aElement, @NonNull final Step aTest)
+    {
+      m_aElement = aElement;
+      m_aTest = aTest;
+    }
+
+    /** @return The element node. */
+    @NonNull
+    IXdmNode getElement ()
+    {
+      return m_aElement;
+    }
+
+    /**
+     * @return <code>true</code> if the attribute step selects an attribute of
+     *         this name.
+     */
+    boolean matchesName (@NonNull final XsdName aName)
+    {
+      return m_aTest.matchesName (aName);
+    }
   }
 
   /** One alternative of the union: an optional <code>.//</code> and its steps. */
@@ -99,11 +143,27 @@ final class XsdIdentityPath
     private final boolean m_bDescendant;
     private final ICommonsList <Step> m_aSteps;
     private final boolean m_bOrdered;
+    /**
+     * For an alternative that ends in an attribute step: the alternative that
+     * selects the elements the attributes are taken from (the steps before
+     * it, or <code>.</code> if there are none), otherwise <code>null</code>.
+     */
+    private final Alternative m_aOwners;
 
     Alternative (final boolean bDescendant, @NonNull final ICommonsList <Step> aSteps)
     {
       m_bDescendant = bDescendant;
       m_aSteps = aSteps;
+      final Step aLast = aSteps.getLastOrNull ();
+      if (aLast != null && aLast.m_eKind == EStepKind.ATTRIBUTE)
+      {
+        final ICommonsList <Step> aOwnerSteps = new CommonsArrayList <> (aSteps.subList (0, aSteps.size () - 1));
+        if (aOwnerSteps.isEmpty ())
+          aOwnerSteps.add (new Step (EStepKind.SELF, null, null));
+        m_aOwners = new Alternative (bDescendant, aOwnerSteps);
+      }
+      else
+        m_aOwners = null;
       // Ordered: the nodes come in document order; flat: no node of the set is
       // an ancestor of another. A leading .// gives an ordered set that is not
       // flat. A child step from a flat ordered set keeps both properties, a
@@ -129,10 +189,26 @@ final class XsdIdentityPath
   }
 
   private final ICommonsList <Alternative> m_aAlternatives;
+  private final boolean m_bOwnAttribute;
 
   private XsdIdentityPath (@NonNull final ICommonsList <Alternative> aAlternatives)
   {
     m_aAlternatives = aAlternatives;
+    // One alternative of self steps and an attribute step with an exact name
+    boolean bOwnAttribute = false;
+    if (aAlternatives.size () == 1)
+    {
+      final Alternative aAlt = aAlternatives.getFirstOrNull ();
+      final Step aLast = aAlt.m_aSteps.getLastOrNull ();
+      bOwnAttribute = !aAlt.m_bDescendant &&
+                      aLast.m_eKind == EStepKind.ATTRIBUTE &&
+                      aLast.m_sNamespaceUri != null &&
+                      aLast.m_sLocalName != null;
+      for (int i = 0; i < aAlt.m_aSteps.size () - 1; i++)
+        if (aAlt.m_aSteps.get (i).m_eKind != EStepKind.SELF)
+          bOwnAttribute = false;
+    }
+    m_bOwnAttribute = bOwnAttribute;
   }
 
   /**
@@ -369,5 +445,40 @@ final class XsdIdentityPath
         aPrev = aNode;
       }
     return aUnique;
+  }
+
+  /**
+   * @return <code>true</code> if the path selects at most one attribute with
+   *         an exact name of the context node itself (<code>@a</code>), so that
+   *         a present attribute is the only node it can select.
+   */
+  boolean isOwnAttribute ()
+  {
+    return m_bOwnAttribute;
+  }
+
+  /**
+   * The elements from which the alternatives that end in an attribute step
+   * take their attributes, each with the name test of that step: what an
+   * absent attribute with a default or fixed value would be selected from.
+   *
+   * @param aContext
+   *        The context node (a target node of the constraint).
+   * @return The owners; an element of several alternatives is listed once per
+   *         alternative. Never <code>null</code>.
+   */
+  @NonNull
+  ICommonsList <AttributeOwner> getAttributeOwners (@NonNull final IXdmNode aContext)
+  {
+    final ICommonsList <AttributeOwner> ret = new CommonsArrayList <> ();
+    for (final Alternative aAlt : m_aAlternatives)
+      if (aAlt.m_aOwners != null)
+      {
+        final Step aTest = aAlt.m_aSteps.getLastOrNull ();
+        for (final IXdmNode aOwner : _evaluateAlternative (aAlt.m_aOwners, aContext))
+          if (aOwner.isElement ())
+            ret.add (new AttributeOwner (aOwner, aTest));
+      }
+    return ret;
   }
 }

@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+
+    Copyright (C) 2026 Philip Helger (www.helger.com)
+    philip[at]helger[dot]com
+
+    Licensed under the Apache License, Version 2.0 (the "License");
+    you may not use this file except in compliance with the License.
+    You may obtain a copy of the License at
+
+            http://www.apache.org/licenses/LICENSE-2.0
+
+    Unless required by applicable law or agreed to in writing, software
+    distributed under the License is distributed on an "AS IS" BASIS,
+    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+    See the License for the specific language governing permissions and
+    limitations under the License.
+
+-->
+<!-- Origin: go-xslt (Tim Riep, Apache License 2.0), test/conformance/localtests/xsd/identity/key-values.testSet of v0.5.2. -->
+<testSet xmlns="http://www.w3.org/XML/2004/xml-schema-test-suite/" xmlns:xlink="http://www.w3.org/1999/xlink" contributor="go-xslt" name="key-values">
+  <annotation><documentation>Key-sequences are compared by value: a value of a union is one of the member type that takes it, a list with one item equals that item, and the two zeros are equal (Part 1, 3.11.4; Part 2, 2.2.2).</documentation></annotation>
+  <testGroup name="local-key-values">
+    <annotation><documentation>Union, list and double.</documentation></annotation>
+    <schemaTest name="local-key-values.s">
+      <schemaDocument xlink:href="key-values.xsd"/>
+      <expected validity="valid"/>
+    </schemaTest>
+    <instanceTest name="local-key-values.v1">
+      <instanceDocument xlink:href="key-values.v1.xml"/>
+      <expected validity="valid"/>
+    </instanceTest>
+    <instanceTest name="local-key-values.v2">
+      <instanceDocument xlink:href="key-values.v2.xml"/>
+      <expected validity="valid"/>
+    </instanceTest>
+    <instanceTest name="local-key-values.v3">
+      <instanceDocument xlink:href="key-values.v3.xml"/>
+      <expected validity="valid"/>
+    </instanceTest>
+    <instanceTest name="local-key-values.v4">
+      <instanceDocument xlink:href="key-values.v4.xml"/>
+      <expected validity="valid"/>
+    </instanceTest>
+    <instanceTest name="local-key-values.i1">
+      <instanceDocument xlink:href="key-values.i1.xml"/>
+      <expected validity="invalid"/>
+    </instanceTest>
+    <instanceTest name="local-key-values.i2">
+      <instanceDocument xlink:href="key-values.i2.xml"/>
+      <expected validity="invalid"/>
+    </instanceTest>
+    <instanceTest name="local-key-values.i3">
+      <instanceDocument xlink:href="key-values.i3.xml"/>
+      <expected validity="invalid"/>
+    </instanceTest>
+    <instanceTest name="local-key-values.i4">
+      <instanceDocument xlink:href="key-values.i4.xml"/>
+      <expected validity="invalid"/>
+    </instanceTest>
+    <instanceTest name="local-key-values.i5">
+      <instanceDocument xlink:href="key-values.i5.xml"/>
+      <expected validity="invalid"/>
+    </instanceTest>
+    <instanceTest name="local-key-values.i6">
+      <instanceDocument xlink:href="key-values.i6.xml"/>
+      <expected validity="invalid"/>
+    </instanceTest>
+  </testGroup>
+</testSet>

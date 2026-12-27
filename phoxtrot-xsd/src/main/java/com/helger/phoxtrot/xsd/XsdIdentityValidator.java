@@ -23,6 +23,7 @@ import com.helger.annotation.concurrent.Immutable;
 import com.helger.annotation.concurrent.NotThreadSafe;
 import com.helger.annotation.style.PresentForCodeCoverage;
 import com.helger.collection.commons.CommonsArrayList;
+import com.helger.collection.commons.CommonsHashMap;
 import com.helger.collection.commons.CommonsHashSet;
 import com.helger.collection.commons.ICommonsList;
 import com.helger.collection.commons.ICommonsMap;
@@ -32,6 +33,7 @@ import com.helger.phoxtrot.xdm.IXdmNode;
 import com.helger.phoxtrot.xpath.CompiledXPath;
 import com.helger.phoxtrot.xpath.XPathException;
 import com.helger.phoxtrot.xpath.context.DynamicContext;
+import com.helger.phoxtrot.xpath.context.EXsdVersion;
 import com.helger.phoxtrot.xpath.value.EAtomicType;
 import com.helger.phoxtrot.xpath.value.XdmAtomic;
 import com.helger.phoxtrot.xpath.value.XdmDateTimeValue;
@@ -50,6 +52,10 @@ import com.helger.phoxtrot.xsd.XsdValidationRun.ChildModel;
 final class XsdIdentityValidator
 {
   private static final String TUPLE_SEP = "\u0000";
+  // Starts every item key of a list key that does not have exactly one item;
+  // no XML character
+  private static final String LIST_SEP = "\u0001";
+  private static final int MAX_DEPTH = 64;
   // The key prefix of each primitive type ("STRING:"), by ordinal, so that it is
   // not concatenated again for every field value
   private static final String [] PRIM_PREFIXES = new String [EAtomicType.values ().length];
@@ -95,6 +101,13 @@ final class XsdIdentityValidator
     {
       return m_aTuples.add (sTuple);
     }
+
+    /** @return The tuples of the table, not to be changed. */
+    @NonNull
+    Iterable <String> tuples ()
+    {
+      return m_aTuples;
+    }
   }
 
   /**
@@ -134,37 +147,61 @@ final class XsdIdentityValidator
   }
 
   /**
-   * go-xslt <code>absentAttrDefault</code>: resolve a field of the simple form
-   * "@name" against the target element's declared type: an absent attribute
-   * whose use carries a default or fixed value contributes that value to the
-   * key sequence.
-   *
-   * @return The attribute use whose default or fixed value applies, or
-   *         <code>null</code> if there is none.
+   * An attribute that a field selects although the instance does not have it:
+   * the element and the attribute use whose default or fixed value supplies
+   * it.
    */
-  @Nullable
-  private static XsdAttributeUse _absentAttrDefault (@NonNull final XsdValidationRun aRun,
-                                                     @NonNull final String sRaw,
-                                                     @NonNull final IXdmNode aTarget)
+  @Immutable
+  private record DefaultedAttribute (@NonNull IXdmNode owner, @NonNull XsdAttributeUse use)
+  {}
+
+  /**
+   * go-xslt <code>defaultedAttrs</code>: the absent attributes with a default
+   * or fixed value that a field selects. The post-schema-validation infoset
+   * has them (XSD 1.1 section 3.11.4, its Note: the attributes supplied by
+   * default are part of it), so they count for every kind of constraint like
+   * present ones, from every alternative of the field that ends in an
+   * attribute step. A field the parsed path subset does not cover is
+   * evaluated by the XPath engine and gets none.
+   *
+   * @param aRun
+   *        The validation run.
+   * @param aPath
+   *        The parsed field; may be <code>null</code>.
+   * @param aTarget
+   *        The target node the field is evaluated from.
+   * @return The defaulted attributes, each element and use once. Never
+   *         <code>null</code>.
+   */
+  @NonNull
+  private static ICommonsList <DefaultedAttribute> _absentAttrDefaults (@NonNull final XsdValidationRun aRun,
+                                                                        @Nullable final XsdIdentityPath aPath,
+                                                                        @NonNull final IXdmNode aTarget)
   {
-    if (!sRaw.startsWith ("@"))
-      return null;
-    final String sName = sRaw.substring (1).strip ();
-    if (sName.isEmpty ())
-      return null;
-    for (int i = 0; i < sName.length (); i++)
-      if ("/|[]:*".indexOf (sName.charAt (i)) >= 0)
-        return null; // only the plain unprefixed @NCName form
-    if (!(aRun.elementTypeOf (aTarget) instanceof final XsdComplexType aCT))
-      return null;
-    for (final XsdAttributeUse aUse : aRun.getSchema ().effectiveAttrs (aCT).uses ())
+    final ICommonsList <DefaultedAttribute> ret = new CommonsArrayList <> ();
+    if (aPath == null)
+      return ret;
+    for (final XsdIdentityPath.AttributeOwner aOwner : aPath.getAttributeOwners (aTarget))
     {
-      if (!aUse.m_aDecl.m_aName.local ().equals (sName) || !aUse.m_aDecl.m_aName.space ().isEmpty ())
+      final IXdmNode aElement = aOwner.getElement ();
+      if (!(aRun.elementTypeOf (aElement) instanceof final XsdComplexType aCT) || !aRun.isICNodeVisible (aElement))
         continue;
-      if (aUse.m_bHasDefault || aUse.m_bHasFixed)
-        return aUse;
+      for (final XsdAttributeUse aUse : aRun.getSchema ().effectiveAttrs (aCT).uses ())
+      {
+        if (aUse.m_bProhibited || !(aUse.m_bHasDefault || aUse.m_bHasFixed))
+          continue;
+        final XsdName aName = aUse.m_aDecl.m_aName;
+        if (!aOwner.matchesName (aName) || aElement.getAttribute (aName.space (), aName.local ()) != null)
+          continue;
+        boolean bSeen = false;
+        for (final DefaultedAttribute aPrev : ret)
+          if (aPrev.owner () == aElement && aPrev.use () == aUse)
+            bSeen = true;
+        if (!bSeen)
+          ret.add (new DefaultedAttribute (aElement, aUse));
+      }
     }
-    return null;
+    return ret;
   }
 
   /**
@@ -307,6 +344,10 @@ final class XsdIdentityValidator
         return sPrefix + "Z:" + aDT.getEpochSeconds (0).stripTrailingZeros ().toPlainString ();
       return sPrefix + "-:" + aAtomic.getLexical ();
     }
+    // The two zeros of xs:float and xs:double are equal (Datatypes 1.1
+    // section 3.3.5; identical in 1.0)
+    if ((ePrim == EAtomicType.DOUBLE || ePrim == EAtomicType.FLOAT) && aAtomic.getAsDouble () == 0)
+      return sPrefix + "0";
     return sPrefix + aAtomic.getLexical ();
   }
 
@@ -322,10 +363,13 @@ final class XsdIdentityValidator
   /**
    * go-xslt <code>fieldKeyValue</code>: the comparison key for one
    * identity-constraint field value. Values are compared in their type's value
-   * space, so the value is canonicalised and prefixed with the type: boolean
-   * "1" and decimal "1" are distinct keys, while decimal "1.0" and "1.00" are
-   * the same one. Without a determinable type it falls back to the collapsed
-   * lexical string.
+   * space (Datatypes 1.1 section 2.2.2), so the value is canonicalised and
+   * prefixed with the type: boolean "1" and decimal "1" are distinct keys, while
+   * decimal "1.0" and "1.00" are the same one. A union value is the value of
+   * the first member that accepts it (with that member's whiteSpace), a list
+   * with one item equals that item, and a list of any other length is the keys
+   * of its items, each after {@link #LIST_SEP}. Without a determinable type it
+   * falls back to the collapsed lexical string.
    *
    * @param aType
    *        The simple type of the field value; may be <code>null</code>.
@@ -334,11 +378,18 @@ final class XsdIdentityValidator
    *        with (for an attribute, its element).
    * @param sValue
    *        The field value as written.
+   * @param eVersion
+   *        The XSD version of the schema.
+   * @param nDepth
+   *        The nesting depth of unions and lists; beyond {@link #MAX_DEPTH}
+   *        the value is taken as written.
    */
   @NonNull
-  private static String _fieldKeyValue (@Nullable final XsdSimpleType aType,
-                                        @NonNull final IXdmNode aScope,
-                                        @NonNull final String sValue)
+  private static String _fieldKeyValueRecursive (@Nullable final XsdSimpleType aType,
+                                                 @NonNull final IXdmNode aScope,
+                                                 @NonNull final String sValue,
+                                                 @NonNull final EXsdVersion eVersion,
+                                                 final int nDepth)
   {
     if (aType == null)
       return XsdWhiteSpace.collapse (sValue);
@@ -346,6 +397,8 @@ final class XsdIdentityValidator
     // whiteSpace processing - xs:string preserves, so "  test  " and " test "
     // are distinct keys
     final String sRaw = XsdWhiteSpace.apply (aType.effectiveWhiteSpace (), sValue);
+    if (nDepth > MAX_DEPTH)
+      return sRaw;
     switch (aType.m_eVariety)
     {
       case ATOMIC:
@@ -357,29 +410,47 @@ final class XsdIdentityValidator
       }
       case LIST:
       {
-        // A list's key is its items' canonical forms joined - which makes a
-        // singleton list equal to the same value held atomically, as XSD
-        // requires
-        if (aType.m_aItem == null || aType.m_aItem.m_eVariety != EXsdVariety.ATOMIC)
+        if (aType.m_aItem == null)
           break;
-        final String sPrim = XsdComponentChecks.xsdPrimitiveOf (aType.m_aItem.resolvePrim ()).name () + ":";
         final ICommonsList <String> aItems = XsdLexHelper.xmlFields (sRaw);
+        // A list of length one equals its item (Datatypes 1.1 section 2.2.2)
+        if (aItems.size () == 1)
+          return _fieldKeyValueRecursive (aType.m_aItem, aScope, aItems.getFirstOrNull (), eVersion, nDepth + 1);
+        // The empty list is the separator alone
+        if (aItems.isEmpty ())
+          return LIST_SEP;
         final StringBuilder aSB = new StringBuilder ();
-        for (int i = 0; i < aItems.size (); i++)
-        {
-          final String sCanon = _canonAtomic (aType.m_aItem, aScope, aItems.get (i));
-          if (sCanon == null)
-            return sRaw;
-          if (i > 0)
-            aSB.append (' ');
-          aSB.append (sCanon.startsWith (sPrim) ? sCanon.substring (sPrim.length ()) : sCanon);
-        }
-        return sPrim + aSB;
+        for (final String sItem : aItems)
+          aSB.append (LIST_SEP).append (_fieldKeyValueRecursive (aType.m_aItem, aScope, sItem, eVersion, nDepth + 1));
+        return aSB.toString ();
+      }
+      case UNION:
+      {
+        // The value of a union is that of the first member that accepts it
+        // (Datatypes 1.1 section 2.4.1.3), read with that member's whiteSpace
+        final IXdmNode aAt = aScope.isAttribute () && aScope.getParent () != null ? aScope.getParent () : aScope;
+        final XsdSimpleType aMember = XsdTypeDefinition.acceptingMember (aType, sValue, aAt, eVersion);
+        if (aMember != null)
+          return _fieldKeyValueRecursive (aMember, aScope, sValue, eVersion, nDepth + 1);
+        break;
       }
       default:
         break;
     }
     return sRaw;
+  }
+
+  /**
+   * {@link #_fieldKeyValueRecursive} from the top, with the version of the
+   * run's schema.
+   */
+  @NonNull
+  private static String _fieldKeyValue (@NonNull final XsdValidationRun aRun,
+                                        @Nullable final XsdSimpleType aType,
+                                        @NonNull final IXdmNode aScope,
+                                        @NonNull final String sValue)
+  {
+    return _fieldKeyValueRecursive (aType, aScope, sValue, aRun.getSchema ().m_eVersion, 0);
   }
 
   /**
@@ -410,7 +481,7 @@ final class XsdIdentityValidator
       return null;
     final String sValue = aDecl.m_bHasFixed ? aDecl.m_sFixed : aDecl.m_sDefault;
     final IXdmNode aScope = aDecl.m_aValueConstraintScope != null ? aDecl.m_aValueConstraintScope : aNode;
-    return _fieldKeyValue (aType, aScope, sValue);
+    return _fieldKeyValue (aRun, aType, aScope, sValue);
   }
 
   /**
@@ -458,9 +529,10 @@ final class XsdIdentityValidator
    * nilled. Key tables are built before the subtree is validated, so the
    * declaration comes from {@link XsdValidationRun#elementDeclOf}; where it is
    * open which one governs (the particle cannot be told, a wildcard of the
-   * model may admit the child, an XSD 1.1 type alternative of an ancestor
-   * selects another type), the answer is yes only if every candidate is
-   * nillable: a valid document must not be rejected on a guess.
+   * model may admit the child), the answer is yes only if every candidate is
+   * nillable: a valid document must not be rejected on a guess. The types of
+   * the ancestors are those type alternatives select
+   * ({@link XsdValidationRun#elementTypeOf}).
    */
   private static boolean _isFieldOnNillable (@NonNull final XsdValidationRun aRun, @NonNull final IXdmNode aNode)
   {
@@ -496,31 +568,6 @@ final class XsdIdentityValidator
           if (aGlobal == null || !aGlobal.m_bNillable)
             return false;
         }
-      }
-    }
-    if (aRun.isXsd11 ())
-    {
-      // elementTypeOf does not apply type alternatives: below an element whose
-      // alternative selects another type, the declaration found may not be
-      // the governing one
-      for (IXdmNode aCur = aParent; aCur != null && aCur.isElement (); aCur = aCur.getParent ())
-      {
-        final XsdElementDecl aCurDecl = aRun.elementDeclOf (aCur);
-        if (aCurDecl == null || aCurDecl.m_aAlternatives.isEmpty ())
-          continue;
-        if (XsdNodes.attrNS (aCur, XsdConstants.NS_XSI, "type") != null)
-          continue; // xsi:type wins over the alternatives
-        final IXsdType aAlternative;
-        try
-        {
-          aAlternative = XsdAssertions.selectAlternativeType (aRun, aCurDecl, aCur);
-        }
-        catch (final XsdInvalidException | XsdUnsupportedException ex)
-        {
-          return false;
-        }
-        if (aAlternative != null && aAlternative != aCurDecl.m_aType)
-          return false;
       }
     }
     return true;
@@ -588,50 +635,45 @@ final class XsdIdentityValidator
     // TUPLE_SEP; the builder is created for the second key only
     String sFirst = "";
     StringBuilder aSB = null;
+    // Set once a field gives no value: the target is not in the qualified
+    // node set, but clause 3 still holds for the remaining fields
+    boolean bMissing = false;
     for (int nField = 0; nField < aConstraint.m_aFields.size (); nField++)
     {
+      final XsdIdentityPath aFieldPath = aConstraint.m_aFieldPaths.get (nField);
+      final ICommonsList <IXdmNode> aNodes = _evalNodes (aConstraint.m_aFields.get (nField), aFieldPath, aTarget);
+      // A present attribute is the only node "@a" can select, so the absent
+      // ones need no lookup then
+      final ICommonsList <DefaultedAttribute> aDefaulted = aFieldPath != null &&
+                                                           aFieldPath.isOwnAttribute () &&
+                                                           aNodes.isNotEmpty () ? new CommonsArrayList <> ()
+                                                                                : _absentAttrDefaults (aRun,
+                                                                                                       aFieldPath,
+                                                                                                       aTarget);
+      if (aNodes.size () + aDefaulted.size () > 1)
+        throw XsdCompiler.invalid ("cvc-identity-constraint.3", "field selects more than one node");
+      if (aNodes.isNotEmpty ())
+        _fieldTypeOK (aRun, aNodes.getFirstOrNull ());
+      if (bMissing)
+        continue;
       final String sKey;
-      final ICommonsList <IXdmNode> aNodes = _evalNodes (aConstraint.m_aFields.get (nField),
-                                                         aConstraint.m_aFieldPaths.get (nField),
-                                                         aTarget);
       if (aNodes.isEmpty ())
       {
-        // An absent attribute with a default/fixed value still contributes to
-        // a key/unique key-sequence - but a keyref must not resolve through a
-        // supplied default
-        if (!"keyref".equals (aConstraint.m_sKind) && nField < aConstraint.m_aFieldRaw.size ())
+        if (aDefaulted.isEmpty ())
         {
-          final XsdAttributeUse aUse = _absentAttrDefault (aRun, aConstraint.m_aFieldRaw.get (nField), aTarget);
-          if (aUse != null)
-          {
-            final String sValue = aUse.m_bHasDefault ? aUse.m_sDefault : aUse.m_sFixed;
-            final XsdSimpleType aType = aUse.m_aDecl.m_aType;
-            // The supplied value must take the same canonical key form as an
-            // explicit one (fieldKeyValue), or "test" and the defaulted
-            // "test" would never collide
-            String sDefaultKey = sValue;
-            if (aType != null && aType.m_eVariety == EXsdVariety.ATOMIC)
-            {
-              final String sCanon = _canonAtomic (aType,
-                                                  aTarget,
-                                                  XsdWhiteSpace.apply (aType.effectiveWhiteSpace (), sValue));
-              if (sCanon != null)
-                sDefaultKey = sCanon;
-            }
-            sKey = sDefaultKey;
-          }
-          else
-            return Tuple.MISSING;
+          bMissing = true;
+          continue;
         }
-        else
-          return Tuple.MISSING;
+        // The supplied value takes the same key form as an explicit one, or
+        // "test" and the defaulted "test" would never collide
+        final DefaultedAttribute aDefault = aDefaulted.getFirstOrNull ();
+        final XsdAttributeUse aUse = aDefault.use ();
+        final String sValue = aUse.m_bHasDefault ? aUse.m_sDefault : aUse.m_sFixed;
+        sKey = _fieldKeyValue (aRun, aUse.m_aDecl.m_aType, aDefault.owner (), sValue);
       }
       else
       {
-        if (aNodes.size () > 1)
-          throw XsdCompiler.invalid ("cvc-identity-constraint.3", "field selects more than one node");
-        final IXdmNode aNode = aNodes.get (0);
-        _fieldTypeOK (aRun, aNode);
+        final IXdmNode aNode = aNodes.getFirstOrNull ();
         if (_isFieldNilled (aRun, aNode))
         {
           // The remaining fields are still evaluated: clause 3 holds for each
@@ -643,7 +685,7 @@ final class XsdIdentityValidator
           aNillable = aNode;
         final XsdSimpleType aType = _declaredTypeOf (aRun, aNode);
         final String sDefaulted = _defaultedContentKey (aRun, aNode, aType);
-        sKey = sDefaulted != null ? sDefaulted : _fieldKeyValue (aType, aNode, _nodeStringValue (aNode));
+        sKey = sDefaulted != null ? sDefaulted : _fieldKeyValue (aRun, aType, aNode, _nodeStringValue (aNode));
       }
       if (nField == 0)
         sFirst = sKey;
@@ -654,6 +696,8 @@ final class XsdIdentityValidator
         aSB.append (TUPLE_SEP).append (sKey);
       }
     }
+    if (bMissing)
+      return Tuple.MISSING;
     if (eState == ETupleState.NILLED)
       return aRun.isXsd11 () ? Tuple.MISSING : Tuple.NILLED;
     // Reported only for a complete tuple: the clause is about the members of
@@ -717,8 +761,69 @@ final class XsdIdentityValidator
   }
 
   /**
+   * Whether the node table of a keyref's scope element has an entry for a
+   * key-sequence that its own table of the referenced constraint does not
+   * hold, from the tables of the scope elements below it (XSD 1.1 section
+   * 3.11.5, the same in 1.0). The table of an element holds its own entries
+   * and those of the tables of its children whose key-sequence no other child
+   * and no own entry has: an entry of a child conflicts with that of another
+   * child, and only an own entry survives a conflict. So an element has an
+   * entry if its own table holds the key-sequence or exactly one child has
+   * one. Decided bottom-up over the elements between the scope elements and
+   * the keyref's scope element, deepest first, iteratively.
+   *
+   * @param aScope
+   *        The keyref's scope element.
+   * @param aHosts
+   *        The scope elements below it whose own table holds the
+   *        key-sequence, each once.
+   * @return <code>true</code> if the node table of the scope element has an
+   *         entry for it.
+   */
+  private static boolean _isHandedUp (@NonNull final IXdmNode aScope, @NonNull final ICommonsList <IXdmNode> aHosts)
+  {
+    // One table with the key-sequence: nothing it could conflict with
+    if (aHosts.size () == 1)
+      return true;
+    final ICommonsSet <IXdmNode> aOwn = new CommonsHashSet <> (aHosts);
+    // The elements on the paths from the hosts up to the scope element (which
+    // is left out), with their depth below it
+    final ICommonsMap <IXdmNode, Integer> aDepths = new CommonsHashMap <> ();
+    for (final IXdmNode aHost : aHosts)
+    {
+      int nLength = 0;
+      for (IXdmNode aCur = aHost; aCur != null && aCur != aScope; aCur = aCur.getParent ())
+        nLength++;
+      int nDepth = nLength;
+      for (IXdmNode aCur = aHost; aCur != null && aCur != aScope && !aDepths.containsKey (aCur); aCur = aCur.getParent ())
+        aDepths.put (aCur, Integer.valueOf (nDepth--));
+    }
+    final ICommonsList <IXdmNode> aNodes = new CommonsArrayList <> (aDepths.keySet ());
+    aNodes.sort ( (a, b) -> Integer.compare (aDepths.get (b).intValue (), aDepths.get (a).intValue ()));
+    // The number of children with an entry, per element
+    final ICommonsMap <IXdmNode, int []> aCounts = new CommonsHashMap <> ();
+    int nScopeCount = 0;
+    for (final IXdmNode aNode : aNodes)
+    {
+      final int [] aCount = aCounts.get (aNode);
+      if (aOwn.contains (aNode) || (aCount != null && aCount[0] == 1))
+      {
+        final IXdmNode aParent = aNode.getParent ();
+        if (aParent == aScope)
+          nScopeCount++;
+        else
+          if (aParent != null)
+            aCounts.computeIfAbsent (aParent, k -> new int [1])[0]++;
+      }
+    }
+    return nScopeCount == 1;
+  }
+
+  /**
    * go-xslt <code>checkKeyref</code>: verify that each complete keyref tuple
-   * exists in the referenced key/unique table.
+   * has an entry in the node table of the referenced key/unique constraint at
+   * the scope element (cvc-identity-constraint.4.3): its own table, or one
+   * handed up from the scope elements of the constraint below it.
    *
    * @param aRun
    *        The validation run.
@@ -729,18 +834,26 @@ final class XsdIdentityValidator
    * @param aScopes
    *        The tables of the key/unique constraints whose scope is this
    *        element.
+   * @param nFirstRecorded
+   *        The index {@link XsdValidationRun#openKeyrefHost} returned when the
+   *        element was entered: the tables recorded from it on are those of
+   *        its subtree.
    * @throws XsdInvalidException
    *         if a tuple has no matching key
    */
   static void checkKeyref (@NonNull final XsdValidationRun aRun,
                            @NonNull final XsdIdentityConstraint aConstraint,
                            @NonNull final IXdmNode aScope,
-                           @NonNull final ICommonsMap <XsdName, KeyTable> aScopes)
+                           @NonNull final ICommonsMap <XsdName, KeyTable> aScopes,
+                           final int nFirstRecorded)
   {
     final KeyTable aRef = aScopes.get (aConstraint.m_aRefer);
     final ICommonsList <IXdmNode> aTargets = aRun.icFilter (_evalNodes (aConstraint.m_aSelector,
                                                                         aConstraint.m_aSelectorPath,
                                                                         aScope));
+    // The scope elements below with a table holding each key-sequence, built
+    // on the first tuple the own table does not hold
+    ICommonsMap <String, ICommonsList <IXdmNode>> aBelow = null;
     for (final IXdmNode aTarget : aTargets)
     {
       final Tuple aTuple = _tupleFor (aRun, aConstraint, aTarget);
@@ -748,7 +861,32 @@ final class XsdIdentityValidator
         continue;
       // A nilled field (1.0) leaves the target in the qualified node set with
       // a key-sequence that no entry of the table equals
-      if (aTuple.state () == ETupleState.NILLED || aRef == null || !aRef.contains (aTuple.tuple ()))
+      boolean bFound = false;
+      if (aTuple.state () == ETupleState.COMPLETE)
+      {
+        if (aRef != null && aRef.contains (aTuple.tuple ()))
+          bFound = true;
+        else
+        {
+          if (aBelow == null)
+          {
+            aBelow = new CommonsHashMap <> ();
+            for (final XsdValidationRun.RecordedTable aRecorded : aRun.getRecordedKeyTables (aConstraint.m_aRefer,
+                                                                                               nFirstRecorded))
+              if (aRecorded.host () != aScope)
+                for (final String sTuple : aRecorded.table ().tuples ())
+                {
+                  final ICommonsList <IXdmNode> aHosts = aBelow.computeIfAbsent (sTuple, k -> new CommonsArrayList <> ());
+                  // An element validated twice has one table
+                  if (!aHosts.contains (aRecorded.host ()))
+                    aHosts.add (aRecorded.host ());
+                }
+          }
+          final ICommonsList <IXdmNode> aHosts = aBelow.get (aTuple.tuple ());
+          bFound = aHosts != null && _isHandedUp (aScope, aHosts);
+        }
+      }
+      if (!bFound)
         throw XsdCompiler.invalid ("cvc-identity-constraint.4.3", "keyref " + aConstraint.m_aName + " has no matching key");
     }
   }

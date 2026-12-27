@@ -53,12 +53,22 @@ final class XsdSimpleType implements IXsdType
    *        <code>true</code> if a value of the type can carry an ID, IDREF or
    *        ENTITY: an atomic type with one of these primitives, or a list or
    *        union.
+   * @param primitiveLexical
+   *        <code>true</code> if the type is atomic and its base chain consists
+   *        of atomic types up to the built-in primitive, so that a value
+   *        outside the primitive's lexical space is refused before any facet
+   *        ({@link XsdSimpleTypeValidator#isLexicallyRefused}).
+   * @param bounds
+   *        The bounding facets of the type's own facets cast to
+   *        <code>prim</code>; <code>null</code> if it sets none.
    */
   @Immutable
   record ValidationCache (@NonNull EAtomicType prim,
                           @NonNull String whiteSpace,
                           boolean acceptsEveryString,
-                          boolean idLike)
+                          boolean idLike,
+                          boolean primitiveLexical,
+                          XsdFacetValidator.@Nullable BoundValues bounds)
   {}
 
   /**
@@ -223,6 +233,29 @@ final class XsdSimpleType implements IXsdType
   }
 
   /**
+   * @return <code>true</code> if this type is atomic and every type of its base
+   *         chain up to the end is atomic too (no absent type, no xs:error, no
+   *         other variety), the chain bounded by
+   *         {@link XsdSimpleTypeValidator#MAX_CHAIN}.
+   */
+  private boolean _isAtomicUpToPrimitive ()
+  {
+    if (this == ABSENT || this == ERROR || m_eVariety != EXsdVariety.ATOMIC)
+      return false;
+    XsdSimpleType s = this;
+    for (int n = 0; n <= XsdSimpleTypeValidator.MAX_CHAIN; n++)
+    {
+      final XsdSimpleType aBase = s.m_aBase;
+      if (aBase == null)
+        return true;
+      if (aBase == ABSENT || aBase == ERROR || aBase.m_eVariety != EXsdVariety.ATOMIC)
+        return false;
+      s = aBase;
+    }
+    return false;
+  }
+
+  /**
    * Compute {@link #m_aValidationCache} from the compiled type. Called only by
    * the compiler, at the end of compilation, when the type and its base chain
    * no longer change.
@@ -237,7 +270,11 @@ final class XsdSimpleType implements IXsdType
     m_aValidationCache = new ValidationCache (ePrim,
                                               effectiveWhiteSpace (),
                                               XsdSimpleTypeValidator.isEveryStringAccepted (this),
-                                              bIDLike);
+                                              bIDLike,
+                                              _isAtomicUpToPrimitive (),
+                                              m_eVariety == EXsdVariety.ATOMIC ? XsdFacetValidator.BoundValues.of (m_aFacets,
+                                                                                                                  ePrim)
+                                                                               : null);
   }
 
   /**

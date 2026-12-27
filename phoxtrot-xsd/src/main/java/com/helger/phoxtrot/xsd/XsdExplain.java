@@ -330,11 +330,13 @@ final class XsdExplain
             if (aMG.m_eCompositor == EXsdCompositor.CHOICE)
             {
               for (final XsdParticle aSub : aMG.m_aParticles)
-              {
-                final int [] aFrag = particle (aSub);
-                epsEdge (nIn, aFrag[0]);
-                epsEdge (aFrag[1], nOut);
-              }
+                // A branch with maxOccurs="0" is no component
+                if (aSub.m_nMax != 0)
+                {
+                  final int [] aFrag = particle (aSub);
+                  epsEdge (nIn, aFrag[0]);
+                  epsEdge (aFrag[1], nOut);
+                }
             }
             else
             {
@@ -402,6 +404,71 @@ final class XsdExplain
   static Nfa buildAttributionNfa (@Nullable final XsdParticle aParticle)
   {
     return aParticle == null ? null : _buildNfa (aParticle, true);
+  }
+
+  /**
+   * Build the automaton {@link #hasValidationPath} follows the children
+   * through: the exact one, since a loop for large bounds would let an element
+   * particle take a child that the model gives to a wildcard.
+   *
+   * @param aParticle
+   *        The content model.
+   * @return The automaton, or <code>null</code> if the model cannot be
+   *         expressed (see {@link #_buildNfa(XsdParticle)}).
+   */
+  @Nullable
+  static Nfa buildValidationPathNfa (@NonNull final XsdParticle aParticle)
+  {
+    return _buildNfa (aParticle, false);
+  }
+
+  /**
+   * Whether a sequence of children has a validation-path in a content model
+   * (XSD 1.1 section 3.8.4.2): a path that takes a child with a wildcard
+   * particle only where no path of the children before it, the same up to
+   * there, takes it with an element particle. Followed through the automaton
+   * of the model as a set of states: where an element edge accepts a child,
+   * the wildcard edges that accept it are not followed. In a model that
+   * satisfies Unique Particle Attribution only an element particle and a
+   * wildcard particle can compete, so the states left after each child are
+   * those of one path, and the set decides exactly. The sequence must also be
+   * in the language of the model, which the caller checks first.
+   *
+   * @param aSchema
+   *        The schema (substitution groups).
+   * @param aNfa
+   *        The automaton of {@link #buildValidationPathNfa}.
+   * @param aNames
+   *        The names of the children, in order.
+   * @return <code>true</code> if the children have a validation-path.
+   */
+  static boolean hasValidationPath (@NonNull final XsdSchema aSchema,
+                                    @NonNull final Nfa aNfa,
+                                    @NonNull final XsdName [] aNames)
+  {
+    final BitSet aStart = new BitSet ();
+    aStart.set (aNfa.m_nStart);
+    BitSet aCur = aNfa.closure (aStart);
+    for (final XsdName aName : aNames)
+    {
+      final BitSet aByElement = new BitSet ();
+      final BitSet aByWildcard = new BitSet ();
+      for (int q = aCur.nextSetBit (0); q >= 0; q = aCur.nextSetBit (q + 1))
+        for (final Edge aEdge : aNfa.m_aOut.get (q))
+          if (labelMatches (aSchema, aEdge.label (), aName))
+          {
+            if (aEdge.label ().m_aDecl != null)
+              aByElement.set (aEdge.to ());
+            else
+              aByWildcard.set (aEdge.to ());
+          }
+      // An element particle goes before a competing wildcard
+      final BitSet aNext = aByElement.isEmpty () ? aByWildcard : aByElement;
+      if (aNext.isEmpty ())
+        return false;
+      aCur = aNfa.closure (aNext);
+    }
+    return aCur.get (aNfa.m_nAccept);
   }
 
   /**

@@ -226,7 +226,8 @@ final class XsdContentMatcher
         if (aMG.m_eCompositor == EXsdCompositor.CHOICE)
         {
           for (final XsdParticle aSub : aMG.m_aParticles)
-            if (_partNullable (aSub, aSeen, nDepth + 1))
+            // A branch with maxOccurs="0" is no component
+            if (aSub.m_nMax != 0 && _partNullable (aSub, aSeen, nDepth + 1))
               return true;
           // An empty choice matches nothing, not even the empty sequence, so a
           // required empty choice is unsatisfiable (complex022)
@@ -419,7 +420,10 @@ final class XsdContentMatcher
         {
           final BitSet aOut = new BitSet ();
           for (final XsdParticle aSub : aMG.m_aParticles)
-            aOut.or (particle (aSub, nPos));
+            // A particle with maxOccurs="0" is no component (XSD 1.1 section
+            // 3.9.2): no branch, not even an empty one
+            if (aSub.m_nMax != 0)
+              aOut.or (particle (aSub, nPos));
           return aOut;
         }
         case ALL:

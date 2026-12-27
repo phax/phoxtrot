@@ -32,7 +32,7 @@ import com.helger.phoxtrot.xpath.context.EXsdVersion;
 
 /**
  * go-xslt's own XSD conformance cases (<code>test/conformance/localtests/xsd</code>
- * of go-xslt 0.5.1, by Tim Riep, Apache License 2.0, copied to the test
+ * of go-xslt 0.5.1 and 0.5.2, by Tim Riep, Apache License 2.0, copied to the test
  * resources <code>go-xslt-local/xsd</code>): rules of the specification that no
  * case of the W3C suite covers, in the catalog format of the W3C suite. Every
  * case runs under XSD 1.0 and 1.1 unless its test group names the versions,

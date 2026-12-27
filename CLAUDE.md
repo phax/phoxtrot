@@ -302,19 +302,31 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   versions (`+INF`, year 0000) belong in `checkPrimitiveLexical`, so list items, union members and facet values get
   them too. Value equality (enumeration, fixed values) goes through `XsdSimpleTypeValidator._valuesEqualRecursive`
   and `XsdValueCompare.isEqual` (first accepting union member, never lexical except for patterns; date/time with
-  and without timezone never equal); `compare` is for the ordered facets only. `XsdNativeIT` gates both versions (`phoxtrot-xsd-conformance/target/xsd-native-fails.txt`, `xsd-native11-fails.txt`).
+  and without timezone never equal; QName/NOTATION as expanded names where both sides have a node: the instance node
+  and `XsdFacetSet.m_aEnumScope`, the namespaces of each enumeration facet); `compare` is for the ordered facets only. `XsdNativeIT` gates both versions (`phoxtrot-xsd-conformance/target/xsd-native-fails.txt`, `xsd-native11-fails.txt`).
+- XSD content models: under 1.1 a child sequence also needs a validation-path (Structures 1.1 section 3.8.4.2,
+  `XsdInstanceValidator._hasValidationPath`, models with element and wildcard particles and without open content):
+  element edges beat wildcard edges in `XsdExplain.hasValidationPath`. A particle with maxOccurs="0" is no
+  component: choices never become emptiable through it (`XsdContentMatcher`, `XsdBigMatch`, `XsdUpa._nullableSeen`,
+  `XsdExplain`).
 - XSD: `XsdSchema.assessText` exposes the governing types the validator records (`XsdValidationRun.noteNodeType`,
   otherwise only used by `XsdBridge`) as `XsdNodeType` (0-based element-only position path + attribute name + view).
   It is the public API XMLPerm (`../xmlperm`) uses to derive facets per instance node - keep it stable.
   A run claims the version tokens of `XsdSuiteRules.getClaimedTokens` (the version, and for 1.1 the CTA XPath subset of
   the validator: the native one claims `full-xpath-in-CTA`); a queried schema test whose compilation crashes counts as
   queried, not as fail. Identity-constraint selectors and fields are walked on the tree by `XsdIdentityPath` (parsed at
-  compile time); the compiled XPath of the constraint is only evaluated for a form it does not parse. The types that
+  compile time); the compiled XPath of the constraint is only evaluated for a form it does not parse. A keyref also
+  sees the key tables of descendants handed up to its element (1.1 section 3.11.5: recorded by
+  `XsdValidationRun.recordKeyTable` only while a keyref of that name is open, `XsdIdentityValidator.checkKeyref`);
+  absent attributes with a default or fixed value count in fields (`_absentAttrDefaults`); key values compare by value
+  (`_fieldKeyValueRecursive`: union by first accepting member, a list of one item equals the item, 0 = -0).
+  `XsdValidationRun.elementTypeOf` applies the 1.1 type alternatives. The types that
   XSD 1.1 assertions read (`XsdValidationRun.annotateAssertType`/`getAssertType`) are emptied whenever no element with
   assertions is open (`enterAssertedElement`/`leaveComplexElement` around `_validateComplexContent` and, for a nilled element, around
   its attribute assessment and assertions in `_assessNilledComplex`): a new reader may
   only read them for the subtree of an open asserted element.
-- XSD simple types carry a `ValidationCache` (primitive, effective whiteSpace, `acceptsEveryString`, `idLike`), filled by
+- XSD simple types carry a `ValidationCache` (primitive, effective whiteSpace, `acceptsEveryString`, `idLike`,
+  `primitiveLexical`, the bounding facets cast once as `XsdFacetValidator.BoundValues`), filled by
   `XsdCompiler._createValidationCaches` at the end of `compile` and never written afterwards; a type without one
   (created later, `ABSENT`, `ERROR`) takes the general path. `acceptsEveryString`
   (`XsdSimpleTypeValidator.isEveryStringAccepted`) must mirror `_checkAtomicRecursive`: a new check in that walk that
@@ -323,6 +335,10 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   decides the common `xs:date`/`xs:dateTime` forms with `XsdLexScan.getDateLexFast` (after the 1.0 year-0000 check,
   verdict of the cast; `XsdDateLexFastPropertyTest`). `annotateAssertType` records nothing while no asserted element
   is open. Instance white space (element-only, empty, nilled content) is XML white space only (`XmlWhitespace`).
+  Union member loops (`_checkUnionRecursive`, `_firstMember`, `XsdTypeDefinition.acceptingMember`,
+  `XsdValidationRun._noteIDValues`) skip a member that `XsdSimpleTypeValidator.isLexicallyRefused` refuses (atomic
+  up to its primitive, lexical outside it) without the exception of its validation; it must only answer `true` where
+  `_checkAtomicRecursive` refuses (`testUnionMembersMatchGeneralPath`).
 - Streaming (plan: `docs/PLAN.md`, "Streaming"): `-Dxslt30.streaming=true` claims it in the XSLT30 harness (out dir
   `phoxtrot-xslt-conformance/target/streaming`, accepted file `xslt30-streaming.md`); with `-Dxslt30.schemaAware=true` as well
   it writes to `target/schema-aware-streaming` and is no gate (`checkAccepted` off by default). The engine switches are

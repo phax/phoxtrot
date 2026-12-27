@@ -37,9 +37,10 @@ import com.helger.unittest.property.PropertyChecker;
 /**
  * The validation cache of simple types ({@link XsdSimpleType.ValidationCache}, go-xslt
  * <code>cacheSimpleTypes</code> and <code>allValid</code>): a type whose chain accepts every string
- * skips the validation, and the cached primitive and whiteSpace replace the walk up the chain. The
- * differential property compares every verdict with the one of the same type in a second compilation
- * of the schema whose caches are removed, which takes the general path.
+ * skips the validation, the cached primitive and whiteSpace replace the walk up the chain, the
+ * bounding facets are cast once, and a union member whose primitive refuses a lexical is skipped
+ * without validating it. The differential properties compare every verdict with the one of the same
+ * type in a second compilation of the schema whose caches are removed, which takes the general path.
  *
  * @author Philip Helger
  */
@@ -69,9 +70,49 @@ public final class XsdValidationCachePropertyTest
                                             "<xs:pattern value=\"[a-z0-9 ]*\"/>",
                                             "<xs:enumeration value=\"a\"/><xs:enumeration value=\"1\"/>",
                                             "<xs:assertion test=\"string-length(string($value)) lt 4\"/>",
-                                            "<xs:explicitTimezone value=\"required\"/>" };
+                                            "<xs:explicitTimezone value=\"required\"/>",
+                                            "<xs:minInclusive value=\" 1 \"/>",
+                                            "<xs:maxExclusive value=\"5\"/>",
+                                            "<xs:minExclusive value=\"2000-01-01\"/>" };
   /** The characters of the generated values: XML white space, other white space, markup. */
   private static final String VALUE_CHARS = "a1 \t\n\r-:.Z\u00A0\u00E9&";
+
+  /** The member types of the generated unions: built-ins and restrictions with facets. */
+  private static final String [] MEMBERS = { "xs:int",
+                                             "xs:decimal",
+                                             "xs:double",
+                                             "xs:boolean",
+                                             "xs:date",
+                                             "xs:NCName",
+                                             "xs:token",
+                                             "xs:hexBinary",
+                                             "small",
+                                             "early",
+                                             "letters",
+                                             "nums" };
+  /** The characters of the generated union values. */
+  private static final String UNION_VALUE_CHARS = "a1 5-.0eEINF+Z:";
+
+  /**
+   * @return The schema with the union type <code>u</code> of the given members, and the restrictions
+   *         among them.
+   */
+  @NonNull
+  private static String _unionSchema (@NonNull final List <Integer> aMembers)
+  {
+    final StringBuilder aSB = new StringBuilder (XsdPropertyTestHelper.SCHEMA_START);
+    aSB.append ("<xs:simpleType name=\"small\"><xs:restriction base=\"xs:integer\"><xs:minInclusive value=\" -3 \"/>")
+       .append ("<xs:maxExclusive value=\"50\"/></xs:restriction></xs:simpleType>")
+       .append ("<xs:simpleType name=\"early\"><xs:restriction base=\"xs:date\"><xs:maxInclusive value=\"2000-01-01Z\"/>")
+       .append ("</xs:restriction></xs:simpleType>")
+       .append ("<xs:simpleType name=\"letters\"><xs:restriction base=\"xs:string\"><xs:pattern value=\"[a-z]+\"/>")
+       .append ("</xs:restriction></xs:simpleType>")
+       .append ("<xs:simpleType name=\"nums\"><xs:list itemType=\"xs:int\"/></xs:simpleType>")
+       .append ("<xs:simpleType name=\"u\"><xs:union memberTypes=\"");
+    for (int i = 0; i < aMembers.size (); i++)
+      aSB.append (i == 0 ? "" : " ").append (MEMBERS[aMembers.get (i).intValue ()]);
+    return aSB.append ("\"/></xs:simpleType>").append (XsdPropertyTestHelper.SCHEMA_END).toString ();
+  }
 
   /**
    * @return The schema with the simple types <code>t0</code> to <code>t(n-1)</code>, each restricting
@@ -265,5 +306,59 @@ public final class XsdValidationCachePropertyTest
       }
     }
     assertEquals (14 + 14 + 3, nSeen);
+  }
+
+  /**
+   * Differential property: a union of two or three members (built-ins, bounded restrictions, a
+   * pattern restriction and a list) gives every value the same verdict and the same accepting member
+   * ({@link XsdTypeDefinition#acceptingMember}) with the caches (members refused by their primitive
+   * skipped without an exception, bounds cast once) as without them, where every member is validated
+   * and a refusal is an exception.
+   */
+  @Test
+  public void testUnionMembersMatchGeneralPath ()
+  {
+    final ICommonsMap <String, XsdSchema []> aSchemas = new CommonsHashMap <> ();
+    final AtomicInteger aRefused = new AtomicInteger ();
+    final XsdName aName = new XsdName ("", "u");
+    new PropertyChecker ().setTries (3000)
+                          .forAll (Generators.lists (Generators.ints (0, MEMBERS.length - 1), 2, 3),
+                                   Generators.booleans (),
+                                   Generators.strings (UNION_VALUE_CHARS, 0, 8),
+                                   (aMembers, aV11, sRaw) -> {
+                                     final EXsdVersion eVersion = aV11.booleanValue () ? EXsdVersion.V11
+                                                                                       : EXsdVersion.V10;
+                                     final String sSchema = _unionSchema (aMembers);
+                                     final XsdSchema [] aPair = aSchemas.computeIfAbsent (eVersion.getID () + sSchema, k -> {
+                                       final Compiled aCompiled = XsdTestSupport.compile (sSchema, null, eVersion);
+                                       assertEquals (aCompiled.message (), EVerdict.VALID, aCompiled.verdict ());
+                                       final XsdSchema aPlain = XsdTestSupport.compile (sSchema, null, eVersion).schema ();
+                                       _clearCaches (aPlain);
+                                       return new XsdSchema [] { aCompiled.schema (), aPlain };
+                                     });
+                                     final XsdSimpleType aCached = (XsdSimpleType) aPair[0].m_aTypes.get (aName);
+                                     final XsdSimpleType aPlain = (XsdSimpleType) aPair[1].m_aTypes.get (aName);
+                                     final String sMsg = sSchema + " '" + sRaw + "' " + eVersion.getID ();
+                                     assertEquals (sMsg, _verdict (aPlain, sRaw, eVersion), _verdict (aCached, sRaw, eVersion));
+                                     final XsdSimpleType aMemberCached = XsdTypeDefinition.acceptingMember (aCached,
+                                                                                                           sRaw,
+                                                                                                           null,
+                                                                                                           eVersion);
+                                     final XsdSimpleType aMemberPlain = XsdTypeDefinition.acceptingMember (aPlain,
+                                                                                                          sRaw,
+                                                                                                          null,
+                                                                                                          eVersion);
+                                     assertEquals (sMsg,
+                                                   aMemberPlain == null ? null : aMemberPlain.m_aName,
+                                                   aMemberCached == null ? null : aMemberCached.m_aName);
+                                     for (final XsdSimpleType aMember : aCached.m_aMembers)
+                                       if (XsdSimpleTypeValidator.isLexicallyRefused (aMember, sRaw, eVersion))
+                                       {
+                                         // A refusal without an exception is always a refusal
+                                         aRefused.incrementAndGet ();
+                                         assertTrue (sMsg, _verdict (aMember, sRaw, eVersion).length () > 0);
+                                       }
+                                   });
+    assertTrue ("no member refused a value by its primitive", aRefused.get () > 0);
   }
 }

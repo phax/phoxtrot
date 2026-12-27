@@ -105,8 +105,10 @@ final class XsdDerivation
           return true;
       return false;
     }
-    // The atomic-hierarchy fallback applies only to a built-in base
-    if (aBase.m_bBaseBuiltin && aBase.m_aName.isZero ())
+    // The atomic-hierarchy fallback applies only to a reference to a built-in
+    // type, not to a type declared with facets on a built-in base (no member
+    // of a union that restricts xs:decimal takes xs:int)
+    if (aBase.m_bBaseBuiltin && aBase.m_aBase == null && aBase.m_aName.isZero () && !aBase.m_bDeclared)
     {
       final EAtomicType eBasePrim = aBase.resolvePrim ();
       if (eBasePrim == EAtomicType.ANY_ATOMIC_TYPE)

@@ -17,9 +17,15 @@
     limitations under the License.
 
 -->
-<!-- Origin: go-xslt (Tim Riep, Apache License 2.0), test/conformance/localtests/xsd/suite.xml of v0.5.1. -->
+<!-- Origin: go-xslt (Tim Riep, Apache License 2.0), test/conformance/localtests/xsd/suite.xml of v0.5.2 (the test sets copied here). -->
 <!-- go-xslt's own XSD cases, in the catalog format of the W3C suite (xsdtests)
      and run by the same code; see test/conformance/README.md. -->
-<testSuite xmlns="http://www.w3.org/XML/2004/xml-schema-test-suite/" xmlns:xlink="http://www.w3.org/1999/xlink" name="go-xslt local" releaseDate="2026-12-25" schemaVersion="1.0 1.1">
+<testSuite xmlns="http://www.w3.org/XML/2004/xml-schema-test-suite/" xmlns:xlink="http://www.w3.org/1999/xlink" name="go-xslt local" releaseDate="2026-12-26" schemaVersion="1.0 1.1">
   <testSetRef xlink:type="simple" xlink:href="identity/key-nillable.testSet"/>
+  <testSetRef xlink:type="simple" xlink:href="identity/key-alternative.testSet"/>
+  <testSetRef xlink:type="simple" xlink:href="identity/key-values.testSet"/>
+  <testSetRef xlink:type="simple" xlink:href="identity/key-defaults.testSet"/>
+  <testSetRef xlink:type="simple" xlink:href="identity/key-tables.testSet"/>
+  <testSetRef xlink:type="simple" xlink:href="content/validation-path.testSet"/>
+  <testSetRef xlink:type="simple" xlink:href="datatypes/instance-type.testSet"/>
 </testSuite>

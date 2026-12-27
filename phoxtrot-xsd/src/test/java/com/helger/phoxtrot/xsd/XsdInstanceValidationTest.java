@@ -836,4 +836,152 @@ public final class XsdInstanceValidationTest
                                             XsdTestSupport.VER_10,
                                             new DocCheck (sSelfRef, false));
   }
+
+  /** The schema body of go-xslt's instance rules: the root element r with the content model. */
+  private static String _instanceRulesModel (final String sModel)
+  {
+    return "<xs:element name=\"r\"><xs:complexType>" + sModel + "</xs:complexType></xs:element>";
+  }
+
+  /**
+   * Rules for instances that no case of the W3C suite covers (go-xslt 0.5.2
+   * <code>TestInstanceRules</code>, by Tim Riep, Apache License 2.0): the
+   * validation-path, xsi:type on an element without a declaration and on a
+   * union, enumerations of QNames in unions and lists, and a choice with a
+   * branch of maxOccurs="0".
+   */
+  @Test
+  public void testInstanceRules ()
+  {
+    final String sHead = "<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xmlns=\"t\" targetNamespace=\"t\" xmlns:u=\"u\">";
+    final String sXsi = "xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\"";
+    final String sAnyOpt = "<xs:any processContents=\"skip\" minOccurs=\"0\"/>";
+    final String sElA = "<xs:element name=\"a\" type=\"xs:string\"/>";
+    final String sElB = "<xs:element name=\"b\" type=\"xs:string\"/>";
+    final String sUnion = "<xs:element name=\"r\" type=\"U\"/><xs:simpleType name=\"U\"><xs:union memberTypes=\"xs:negativeInteger\">" +
+                          "<xs:simpleType><xs:restriction base=\"xs:decimal\"><xs:minExclusive value=\"3\"/></xs:restriction></xs:simpleType>" +
+                          "</xs:union></xs:simpleType>";
+    final String sBounded = "<xs:element name=\"r\"><xs:simpleType><xs:restriction base=\"xs:decimal\"><xs:minExclusive value=\"3\"/>" +
+                            "</xs:restriction></xs:simpleType></xs:element>";
+    final String sQNames = "<xs:element name=\"r\" type=\"E\"/><xs:simpleType name=\"Q\"><xs:union><xs:simpleType>" +
+                           "<xs:union memberTypes=\"xs:QName xs:gYear\"/></xs:simpleType></xs:union></xs:simpleType>" +
+                           "<xs:simpleType name=\"E\"><xs:restriction base=\"Q\"><xs:enumeration value=\"u:a\"/></xs:restriction></xs:simpleType>";
+    final String sQNameList = "<xs:element name=\"r\" type=\"E\"/><xs:simpleType name=\"Q\"><xs:list itemType=\"xs:QName\"/></xs:simpleType>" +
+                              "<xs:simpleType name=\"E\"><xs:restriction base=\"Q\"><xs:enumeration value=\"u:a u:b\"/></xs:restriction></xs:simpleType>";
+    final String sLax = _instanceRulesModel ("<xs:sequence><xs:any processContents=\"lax\"/></xs:sequence>");
+    final String sStrict = _instanceRulesModel ("<xs:sequence><xs:any processContents=\"strict\"/></xs:sequence>");
+    final String sChoice = _instanceRulesModel ("<xs:choice><xs:element name=\"b\" minOccurs=\"0\" maxOccurs=\"0\"/>" + sElA + "</xs:choice>");
+    final String sOpen = "<xs:sequence>" + sElA + sElB + "</xs:sequence>";
+    final Object [] [] aCases = { { "any-then-element",
+                                    Integer.valueOf (XsdTestSupport.VER_11),
+                                    _instanceRulesModel ("<xs:sequence>" + sAnyOpt + sElA + "</xs:sequence>"),
+                                    "<t:r xmlns:t=\"t\"><b/><a/></t:r>",
+                                    Boolean.TRUE },
+                                  { "any-then-element-twice",
+                                    Integer.valueOf (XsdTestSupport.VER_11),
+                                    _instanceRulesModel ("<xs:sequence>" + sAnyOpt + sElA + "</xs:sequence>"),
+                                    "<t:r xmlns:t=\"t\"><a/><a/></t:r>",
+                                    Boolean.FALSE },
+                                  { "all-any-element",
+                                    Integer.valueOf (XsdTestSupport.VER_11),
+                                    _instanceRulesModel ("<xs:all>" + sAnyOpt + sElA + "</xs:all>"),
+                                    "<t:r xmlns:t=\"t\"><a/><a/></t:r>",
+                                    Boolean.TRUE },
+                                  { "open-interleave",
+                                    Integer.valueOf (XsdTestSupport.VER_11),
+                                    _instanceRulesModel ("<xs:openContent><xs:any namespace=\"##local\" processContents=\"skip\"/></xs:openContent>" +
+                                                         sOpen),
+                                    "<t:r xmlns:t=\"t\"><x/><a/><a/><b/></t:r>",
+                                    Boolean.TRUE },
+                                  { "open-suffix-early",
+                                    Integer.valueOf (XsdTestSupport.VER_11),
+                                    _instanceRulesModel ("<xs:openContent mode=\"suffix\"><xs:any namespace=\"##local\" processContents=\"skip\"/></xs:openContent>" +
+                                                         sOpen),
+                                    "<t:r xmlns:t=\"t\"><a/><x/><b/></t:r>",
+                                    Boolean.FALSE },
+                                  { "open-suffix",
+                                    Integer.valueOf (XsdTestSupport.VER_11),
+                                    _instanceRulesModel ("<xs:openContent mode=\"suffix\"><xs:any namespace=\"##local\" processContents=\"skip\"/></xs:openContent>" +
+                                                         sOpen),
+                                    "<t:r xmlns:t=\"t\"><a/><b/><a/></t:r>",
+                                    Boolean.TRUE },
+                                  { "lax-xsi-type",
+                                    Integer.valueOf (XsdTestSupport.VER_BOTH),
+                                    sLax,
+                                    "<t:r xmlns:t=\"t\" " + sXsi + "><x xsi:type=\"xs:int\">1</x></t:r>",
+                                    Boolean.TRUE },
+                                  { "lax-xsi-type-bad",
+                                    Integer.valueOf (XsdTestSupport.VER_BOTH),
+                                    sLax,
+                                    "<t:r xmlns:t=\"t\" " + sXsi + "><x xsi:type=\"xs:int\">a</x></t:r>",
+                                    Boolean.FALSE },
+                                  { "strict-xsi-type",
+                                    Integer.valueOf (XsdTestSupport.VER_BOTH),
+                                    sStrict,
+                                    "<t:r xmlns:t=\"t\" " + sXsi + "><x xsi:type=\"xs:int\">1</x></t:r>",
+                                    Boolean.TRUE },
+                                  { "strict-xsi-type-bad",
+                                    Integer.valueOf (XsdTestSupport.VER_BOTH),
+                                    sStrict,
+                                    "<t:r xmlns:t=\"t\" " + sXsi + "><x xsi:type=\"xs:int\">a</x></t:r>",
+                                    Boolean.FALSE },
+                                  { "strict-nothing",
+                                    Integer.valueOf (XsdTestSupport.VER_BOTH),
+                                    sStrict,
+                                    "<t:r xmlns:t=\"t\" " + sXsi + "><x>1</x></t:r>",
+                                    Boolean.FALSE },
+                                  { "union-member",
+                                    Integer.valueOf (XsdTestSupport.VER_BOTH),
+                                    sUnion,
+                                    "<t:r xmlns:t=\"t\" " + sXsi + " xsi:type=\"xs:negativeInteger\">-5</t:r>",
+                                    Boolean.TRUE },
+                                  { "union-not-member",
+                                    Integer.valueOf (XsdTestSupport.VER_BOTH),
+                                    sUnion,
+                                    "<t:r xmlns:t=\"t\" " + sXsi + " xsi:type=\"xs:int\">-5</t:r>",
+                                    Boolean.FALSE },
+                                  { "anonymous-base",
+                                    Integer.valueOf (XsdTestSupport.VER_BOTH),
+                                    sBounded,
+                                    "<t:r xmlns:t=\"t\" " + sXsi + " xsi:type=\"xs:decimal\">4</t:r>",
+                                    Boolean.FALSE },
+                                  { "enum-union-qname",
+                                    Integer.valueOf (XsdTestSupport.VER_BOTH),
+                                    sQNames,
+                                    "<t:r xmlns:t=\"t\" xmlns:p=\"u\">p:a</t:r>",
+                                    Boolean.TRUE },
+                                  { "enum-union-qname-other",
+                                    Integer.valueOf (XsdTestSupport.VER_BOTH),
+                                    sQNames,
+                                    "<t:r xmlns:t=\"t\" xmlns:u=\"v\">u:a</t:r>",
+                                    Boolean.FALSE },
+                                  { "enum-list-qname",
+                                    Integer.valueOf (XsdTestSupport.VER_BOTH),
+                                    sQNameList,
+                                    "<t:r xmlns:t=\"t\" xmlns:p=\"u\">p:a p:b</t:r>",
+                                    Boolean.TRUE },
+                                  { "enum-list-qname-other",
+                                    Integer.valueOf (XsdTestSupport.VER_BOTH),
+                                    sQNameList,
+                                    "<t:r xmlns:t=\"t\" xmlns:u=\"v\">u:a u:b</t:r>",
+                                    Boolean.FALSE },
+                                  { "choice-branch-gone",
+                                    Integer.valueOf (XsdTestSupport.VER_BOTH),
+                                    sChoice,
+                                    "<t:r xmlns:t=\"t\"/>",
+                                    Boolean.FALSE },
+                                  { "choice-branch-left",
+                                    Integer.valueOf (XsdTestSupport.VER_BOTH),
+                                    sChoice,
+                                    "<t:r xmlns:t=\"t\"><a/></t:r>",
+                                    Boolean.TRUE } };
+    final ICommonsList <RuleCase> aRuleCases = new CommonsArrayList <> ();
+    for (final Object [] aCase : aCases)
+      aRuleCases.add (new RuleCase ((String) aCase[0],
+                                    ((Integer) aCase[1]).intValue (),
+                                    sHead + aCase[2] + "</xs:schema>",
+                                    (String) aCase[3],
+                                    ((Boolean) aCase[4]).booleanValue () ? "" : XsdTestSupport.ANY_RULE));
+    XsdTestSupport.assertRuleCases ("instance rules", aRuleCases.toArray (new RuleCase [0]));
+  }
 }

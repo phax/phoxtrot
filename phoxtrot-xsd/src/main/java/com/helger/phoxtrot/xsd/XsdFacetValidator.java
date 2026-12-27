@@ -55,6 +55,62 @@ final class XsdFacetValidator
   private record BoundOrder (int c, boolean ok, boolean incomparable)
   {}
 
+  /**
+   * A bounding facet's value: its lexical, whitespace-collapsed like that of
+   * every ordered primitive (the facet's value is in the base type's value
+   * space), and its value cast to the primitive.
+   *
+   * @param lexical
+   *        The collapsed lexical.
+   * @param value
+   *        The cast value; <code>null</code> if the lexical does not cast,
+   *        which lets every value pass the bound.
+   */
+  @Immutable
+  record Bound (@NonNull String lexical, @Nullable XdmAtomic value)
+  {
+    @NonNull
+    static Bound of (@NonNull final String sRawBound, @NonNull final EAtomicType ePrim)
+    {
+      final String sBound = XsdWhiteSpace.collapse (sRawBound);
+      return new Bound (sBound, XsdValueCompare.castOrNull (sBound, ePrim));
+    }
+  }
+
+  /**
+   * The bounding facets of one facet set cast once to the primitive of its
+   * type (kept in {@link XsdSimpleType.ValidationCache#bounds ()}), so that a
+   * value is not compared with a bound that is collapsed and cast again for
+   * every value.
+   *
+   * @param minIncl
+   *        minInclusive; <code>null</code> if not set.
+   * @param maxIncl
+   *        maxInclusive; <code>null</code> if not set.
+   * @param minExcl
+   *        minExclusive; <code>null</code> if not set.
+   * @param maxExcl
+   *        maxExclusive; <code>null</code> if not set.
+   */
+  @Immutable
+  record BoundValues (@Nullable Bound minIncl, @Nullable Bound maxIncl, @Nullable Bound minExcl, @Nullable Bound maxExcl)
+  {
+    /**
+     * @return The cast bounds of the facet set, or <code>null</code> if it sets
+     *         none.
+     */
+    @Nullable
+    static BoundValues of (@NonNull final XsdFacetSet aFacets, @NonNull final EAtomicType ePrim)
+    {
+      if (!(aFacets.m_bHasMinIncl || aFacets.m_bHasMaxIncl || aFacets.m_bHasMinExcl || aFacets.m_bHasMaxExcl))
+        return null;
+      return new BoundValues (aFacets.m_bHasMinIncl ? Bound.of (aFacets.m_sMinIncl, ePrim) : null,
+                              aFacets.m_bHasMaxIncl ? Bound.of (aFacets.m_sMaxIncl, ePrim) : null,
+                              aFacets.m_bHasMinExcl ? Bound.of (aFacets.m_sMinExcl, ePrim) : null,
+                              aFacets.m_bHasMaxExcl ? Bound.of (aFacets.m_sMaxExcl, ePrim) : null);
+    }
+  }
+
   @PresentForCodeCoverage
   private static final XsdFacetValidator INSTANCE = new XsdFacetValidator ();
 
@@ -244,18 +300,16 @@ final class XsdFacetValidator
    * exactly one side timezoned, the other is compared with both extreme
    * offsets imputed; if that changes the result, the pair is incomparable. A
    * numeric NaN and two durations without an order (Datatypes 3.3.6.1) are
-   * incomparable as well. The bound's lexical is whitespace-collapsed first.
+   * incomparable as well.
    */
   @NonNull
   private static BoundOrder _order (@NonNull final String sValue,
                                     @NonNull final XdmAtomic aValue,
-                                    @NonNull final String sRawBound,
+                                    @NonNull final Bound aBoundValue,
                                     @NonNull final EAtomicType ePrim)
   {
-    // The facet's value is in the base type's value space: its lexical is
-    // whitespace-collapsed like every ordered primitive's
-    final String sBound = XsdWhiteSpace.collapse (sRawBound);
-    final XdmAtomic aBound = XsdValueCompare.castOrNull (sBound, ePrim);
+    final String sBound = aBoundValue.lexical ();
+    final XdmAtomic aBound = aBoundValue.value ();
     if (aBound == null)
       return new BoundOrder (0, false, false);
     if (ePrim.isDateTimeFamily ())
@@ -423,38 +477,42 @@ final class XsdFacetValidator
    *         <code>cvc-maxExclusive-valid</code> on a violated bound
    */
   private static void _checkBounds (@NonNull final XsdFacetSet aFacets,
+                                    @Nullable final BoundValues aCachedBounds,
                                     @NonNull final String sValue,
                                     @NonNull final EAtomicType ePrim)
   {
     if (!(aFacets.m_bHasMinIncl || aFacets.m_bHasMaxIncl || aFacets.m_bHasMinExcl || aFacets.m_bHasMaxExcl))
       return;
+    // Fast path: the bounds cast at the end of compilation; a type without a
+    // validation cache casts them here
+    final BoundValues aBounds = aCachedBounds != null ? aCachedBounds : BoundValues.of (aFacets, ePrim);
     final XdmAtomic aValue = XsdValueCompare.castOrNull (sValue, ePrim);
     if (aValue == null)
       throw XsdCompiler.invalid ("cvc-datatype-valid", XsdLexHelper.quote (sValue) + " is not a valid " + ePrim.getQualifiedName ());
     if (aFacets.m_bHasMinIncl)
     {
-      final BoundOrder aOrder = _order (sValue, aValue, aFacets.m_sMinIncl, ePrim);
+      final BoundOrder aOrder = _order (sValue, aValue, aBounds.minIncl (), ePrim);
       if (aOrder.incomparable () || (aOrder.ok () && aOrder.c () < 0))
         throw XsdCompiler.invalid ("cvc-minInclusive-valid",
                                    XsdLexHelper.quote (sValue) + " < minInclusive " + aFacets.m_sMinIncl);
     }
     if (aFacets.m_bHasMaxIncl)
     {
-      final BoundOrder aOrder = _order (sValue, aValue, aFacets.m_sMaxIncl, ePrim);
+      final BoundOrder aOrder = _order (sValue, aValue, aBounds.maxIncl (), ePrim);
       if (aOrder.incomparable () || (aOrder.ok () && aOrder.c () > 0))
         throw XsdCompiler.invalid ("cvc-maxInclusive-valid",
                                    XsdLexHelper.quote (sValue) + " > maxInclusive " + aFacets.m_sMaxIncl);
     }
     if (aFacets.m_bHasMinExcl)
     {
-      final BoundOrder aOrder = _order (sValue, aValue, aFacets.m_sMinExcl, ePrim);
+      final BoundOrder aOrder = _order (sValue, aValue, aBounds.minExcl (), ePrim);
       if (aOrder.incomparable () || (aOrder.ok () && aOrder.c () <= 0))
         throw XsdCompiler.invalid ("cvc-minExclusive-valid",
                                    XsdLexHelper.quote (sValue) + " <= minExclusive " + aFacets.m_sMinExcl);
     }
     if (aFacets.m_bHasMaxExcl)
     {
-      final BoundOrder aOrder = _order (sValue, aValue, aFacets.m_sMaxExcl, ePrim);
+      final BoundOrder aOrder = _order (sValue, aValue, aBounds.maxExcl (), ePrim);
       if (aOrder.incomparable () || (aOrder.ok () && aOrder.c () >= 0))
         throw XsdCompiler.invalid ("cvc-maxExclusive-valid",
                                    XsdLexHelper.quote (sValue) + " >= maxExclusive " + aFacets.m_sMaxExcl);
@@ -635,6 +693,9 @@ final class XsdFacetValidator
    *
    * @param aFacets
    *        The facets.
+   * @param aBounds
+   *        The bounds of the facets cast at the end of compilation (from the
+   *        validation cache of the type); <code>null</code> to cast them here.
    * @param sValue
    *        The normalised value.
    * @param ePrim
@@ -646,13 +707,14 @@ final class XsdFacetValidator
    *         if a facet is violated
    */
   static void checkIn (@NonNull final XsdFacetSet aFacets,
+                       @Nullable final BoundValues aBounds,
                        @NonNull final String sValue,
                        @NonNull final EAtomicType ePrim,
                        @Nullable final IXdmNode aAt)
   {
     checkPatternEnumIn (aFacets, sValue, ePrim, aAt);
     _checkLength (aFacets, sValue, ePrim);
-    _checkBounds (aFacets, sValue, ePrim);
+    _checkBounds (aFacets, aBounds, sValue, ePrim);
     if (!aFacets.m_sExplicitTZ.isEmpty () && _isDateTimePrim (ePrim))
     {
       final boolean bHas = _lexicalHasTZ (sValue);

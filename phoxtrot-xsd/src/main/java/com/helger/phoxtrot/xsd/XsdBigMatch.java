@@ -327,7 +327,7 @@ final class XsdBigMatch
           // No branch starts here: the choice matches the empty sequence if
           // some branch can
           for (final XsdParticle aBranch : aMG.m_aParticles)
-            if (aBranch.m_nMin == 0 || (aBranch.m_nMax != 0 && nullableTerm (aBranch.m_aTerm)))
+            if (aBranch.m_nMax != 0 && (aBranch.m_nMin == 0 || nullableTerm (aBranch.m_aTerm)))
               return nPos;
           return -1;
         }

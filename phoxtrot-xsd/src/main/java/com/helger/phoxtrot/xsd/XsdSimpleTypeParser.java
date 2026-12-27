@@ -876,6 +876,9 @@ final class XsdSimpleTypeParser
     final ICommonsList <String> aPatternSrc = new CommonsArrayList <> ();
     final ICommonsSet <String> aSeen = new CommonsHashSet <> ();
     final XsdFacetSet aFacets = aType.m_aFacets;
+    // The namespaces in scope at the restriction, for the enumeration entries
+    // that declare none themselves; created with the first entry
+    IXdmNode aRestrictionScope = null;
     for (final IXdmNode f : XsdNodes.children (aRestriction))
     {
       if (!XsdNodes.isXSElement (f))
@@ -926,6 +929,14 @@ final class XsdSimpleTypeParser
           aFacets.m_aEnumeration.add (sVal);
           // Expanded where the facet element's namespace bindings are in hand
           aFacets.m_aEnumQName.add (XsdNodes.resolveQName (f, sVal).toString ());
+          if (f.hasDeclaredNamespaces ())
+            aFacets.m_aEnumScope.add (XsdNodes.namespaceScopeOf (f));
+          else
+          {
+            if (aRestrictionScope == null)
+              aRestrictionScope = XsdNodes.namespaceScopeOf (aRestriction);
+            aFacets.m_aEnumScope.add (aRestrictionScope);
+          }
           aFacets.m_bHasEnum = true;
           break;
         case "minInclusive":
