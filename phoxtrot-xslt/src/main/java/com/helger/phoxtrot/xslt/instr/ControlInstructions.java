@@ -49,6 +49,8 @@ import com.helger.phoxtrot.xslt.compile.XsltExtensionRegistry;
 import com.helger.phoxtrot.xslt.model.Mode;
 import com.helger.phoxtrot.xslt.model.Template;
 import com.helger.phoxtrot.xslt.model.VariableDef;
+import com.helger.phoxtrot.xslt.pkg.PackageModel;
+import com.helger.phoxtrot.xslt.pkg.PackageUnit;
 import com.helger.phoxtrot.xslt.runtime.BufferedOutput;
 import com.helger.phoxtrot.xslt.runtime.Engine;
 import com.helger.phoxtrot.xslt.runtime.IXsltOutput;
@@ -322,7 +324,9 @@ public final class ControlInstructions
 
   /**
    * xsl:call-template (XSLT 3.0 section 10.1): the named template is called
-   * with the context unchanged and the evaluated xsl:with-param values; the
+   * with the context unchanged and the evaluated xsl:with-param values (in a
+   * compilation of several packages the template the package of the call
+   * sees); the
    * name xsl:original inside an overriding declaration is mapped to the
    * overridden template (see {@link StylesheetCompiler#mapOriginalName}). The
    * call
@@ -343,9 +347,13 @@ public final class ControlInstructions
         aNonTunnel.add (aParam.getName ());
     aCtx.getCompiler ().registerCallTemplate (aEl, aName, aNonTunnel);
     final StreamedGroupScope aGroupScope = StreamedGroupScope.create (aCtx, aEl);
+    // A package may have its own template where a homonym of another package
+    // took the place of the flattened one
+    final PackageModel aPackages = aCtx.getCompiler ().getPackages ();
+    final PackageUnit aUnit = aPackages != null && aPackages.isMultiPackage () ? aPackages.getUnit (aEl) : null;
     return new CompiledInstruction (aEl, (aRtCtx, aRtOut) -> {
       final Engine aEngine = aRtCtx.getEngine ();
-      final Template aTemplate = aEngine.getStylesheet ().getNamedTemplate (aName);
+      final Template aTemplate = aEngine.getStylesheet ().getNamedTemplate (aUnit, aName);
       if (aTemplate == null)
         throw new XPathException ("XTSE0650", "No template named " + aName.getEQName ());
       final ICommonsList <ParamValue> aValues = ParamValue.evaluateForTemplate (aParams, aRtCtx);

@@ -1337,7 +1337,10 @@ public final class StylesheetCompiler
    * wins if any of the modes is strict). An overriding named template keeps
    * the overridden one reachable under a fresh xsl:original name. The
    * template is added to the stylesheet; a named template is also registered
-   * by name if it has the highest import precedence so far. A second named
+   * by name if it has the highest import precedence so far, except one shadowed
+   * by a visible homonym from another package
+   * ({@link PackageModel#isShadowedByVisibleHomonym}), which only its own
+   * package's xsl:call-template finds. A second named
    * template with the same name and import precedence is noted in
    * {@link #m_aDuplicateTemplates}: XTSE0660 is raised once all templates are
    * compiled, unless one with a higher precedence exists.
@@ -1483,6 +1486,16 @@ public final class StylesheetCompiler
       final Integer aPrev = m_aNamedTemplatePrecedence.get (aName);
       final boolean bDuplicate = aPrev != null && aPrev.intValue () == aEl.getPrecedence ();
       m_aDuplicateTemplates.add (aName, aEl, bDuplicate ? "Duplicate named template " + aName.getEQName () : null);
+      if (m_aPackages != null && m_aPackages.isMultiPackage () && !PackageModel.isOverride (aEl))
+      {
+        final PackageComponent aComp = PackageChecks.getComponent (aEl);
+        if (aComp != null && m_aPackages.isShadowedByVisibleHomonym (aEl, aComp))
+        {
+          // Only the code of its own package still calls it
+          m_aStylesheet.addPackageNamedTemplate (m_aPackages.getUnit (aEl), aTemplate);
+          return;
+        }
+      }
       if (aPrev == null || aPrev.intValue () < aEl.getPrecedence ())
       {
         m_aNamedTemplatePrecedence.put (aName, Integer.valueOf (aEl.getPrecedence ()));
@@ -1567,8 +1580,11 @@ public final class StylesheetCompiler
    * The declaration of a global variable a package sees looking down its
    * xsl:use-package dependencies: its own declaration if there is one, else
    * the first found depth first in the used packages, in the order of the
-   * xsl:use-package elements. The recursion stops once it is deeper than the
-   * number of packages, so a cycle cannot loop.
+   * xsl:use-package elements, leaving out what a use hides from the package
+   * (a private variable of a used package never answers a reference meant for
+   * the visible one of another package, XSLT 3.0 section 3.5.3.2). The
+   * recursion stops once it is deeper than the number of packages, so a cycle
+   * cannot loop.
    *
    * @param aUnit
    *        The package.
@@ -1584,10 +1600,11 @@ public final class StylesheetCompiler
     final VariableDef ret = _getOwnGlobal (aUnit, aName);
     if (ret != null || nDepth > m_aPackages.getUnits ().size ())
       return ret;
+    final String sSym = PackageComponent.getSymbolicName ("variable", aName, 0);
     for (final PackageUnit.Use aUse : aUnit.uses ())
     {
       final VariableDef aSub = _getGlobalViewDown (aUse.used (), aName, nDepth + 1);
-      if (aSub != null)
+      if (aSub != null && !m_aPackages.isHiddenByUse (aUse, sSym))
         return aSub;
     }
     return null;
@@ -2100,10 +2117,15 @@ public final class StylesheetCompiler
       case "expose" ->
       {
         if (!aEl.getParent ().isXsl ("package"))
-          throw XsltException.at (aEl, "XTSE0010", "xsl:expose is only allowed in xsl:package");
-        // The xsl:expose of a used package is applied by the package model
-        if (m_aPackages.isInPrincipal (aEl))
-          m_aExposes.add (aEl);
+        {
+          // Ignored with forwards compatible behaviour (XSLT 3.0 section 3.10)
+          if (!ElementValidator.isIgnoredTopLevelElement (aEl))
+            throw XsltException.at (aEl, "XTSE0010", "xsl:expose is only allowed in xsl:package");
+        }
+        else
+          // The xsl:expose of a used package is applied by the package model
+          if (m_aPackages.isInPrincipal (aEl))
+            m_aExposes.add (aEl);
       }
       case "import-schema" ->
       {
@@ -2129,7 +2151,8 @@ public final class StylesheetCompiler
   /**
    * Check the syntax of a package version (XSLT 3.0 section 3.5.1): one or
    * more dot-separated non-empty runs of ASCII digits, optionally followed by
-   * hyphen-separated NCNames.
+   * a hyphen and one NCName (which may contain hyphens itself: 1-alpha-2 has
+   * the portions 1 and alpha-2).
    *
    * @param s
    *        The package-version value, not trimmed.
@@ -2139,14 +2162,12 @@ public final class StylesheetCompiler
   {
     if (s.isEmpty ())
       return false;
-    final String [] aParts = s.split ("-", -1);
-    for (final String sNum : aParts[0].split ("\\.", -1))
+    final int nDash = s.indexOf ('-');
+    final String sNumeric = nDash >= 0 ? s.substring (0, nDash) : s;
+    for (final String sNum : sNumeric.split ("\\.", -1))
       if (sNum.isEmpty () || !sNum.chars ().allMatch (c -> c >= '0' && c <= '9'))
         return false;
-    for (int i = 1; i < aParts.length; ++i)
-      if (!XsltNames.isNCName (aParts[i]))
-        return false;
-    return true;
+    return nDash < 0 || XsltNames.isNCName (s.substring (nDash + 1));
   }
 
   /**
@@ -2323,7 +2344,7 @@ public final class StylesheetCompiler
   {
     for (final CallTemplateRef aRef : m_aCallTemplateRefs)
     {
-      final Template aTemplate = m_aStylesheet.getNamedTemplate (aRef.name ());
+      final Template aTemplate = m_aStylesheet.getNamedTemplate (m_aPackages.getUnit (aRef.element ()), aRef.name ());
       if (aTemplate == null || m_aPackages.isHidden (aRef.element (), PackageComponent.getSymbolicName ("template", aRef.name (), 0)))
         throw XsltException.at (aRef.element (), "XTSE0650", "No template named " + aRef.name ().getEQName ());
       for (final XdmQName aParamName : aRef.nonTunnelParams ())

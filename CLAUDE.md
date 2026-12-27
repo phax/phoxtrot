@@ -728,6 +728,13 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   `createDefault ()` per compilation. `StylesheetCompiler._freezeFunctionLibraries` freezes the stylesheet, package
   and xsl:original libraries at the end of `compile`, and `EvaluateExtension` freezes its library: anything that
   registers functions must do so before (a registration afterwards throws).
+- Packages (XSLT 3.0 section 3.5) are flattened (`PackageModel`). A component that one use hides from the using
+  package (private, not exposed, or accepted as hidden; `PackageModel.isHiddenByUse`) never takes the flattened place of
+  a homonym that package declares itself or sees through another use (`isShadowedByVisibleHomonym`): such a function is
+  registered only in the function scope of its own package, such a named template only per package
+  (`CompiledStylesheet.addPackageNamedTemplate`, found by `getNamedTemplate (PackageUnit, name)` of
+  `xsl:call-template`), and the global variable views (`StylesheetCompiler._getGlobalViewDown`) skip it. Results must
+  not depend on the order of the xsl:use-package elements (`PackageComponentsSpecTest`).
 - Patterns: `XsltPattern.canMatch` rejects a node that the last step of no union path can select (it must stay a pure
   pre-test of what the path search rejects first). A union pattern tests it inside its match
   (`isCanMatchTestedByMatches`), so `CompiledPattern.matches` skips the separate call for it; a pattern whose match

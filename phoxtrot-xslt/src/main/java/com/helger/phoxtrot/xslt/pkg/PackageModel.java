@@ -65,6 +65,8 @@ public final class PackageModel
   private final ICommonsSet <String> m_aAcceptedExplicit = new CommonsHashSet <> ();
   private final ICommonsMap <XslElement, PackageChecks.Exposure> m_aExposures = new CommonsHashMap <> ();
   private final ICommonsMap <Object, PackageUnit> m_aScopes = new CommonsHashMap <> ();
+  private final ICommonsMap <XslElement, UsedVisibility> m_aUseVisibility = new CommonsHashMap <> ();
+  private final ICommonsMap <PackageUnit, ICommonsSet <String>> m_aOwnSymbols = new CommonsHashMap <> ();
 
   /**
    * Create an empty package model; the units are added with
@@ -397,6 +399,30 @@ public final class PackageModel
   }
 
   /**
+   * @param aUnit
+   *        A package.
+   * @return The components it declares in any module (xsl:param and the
+   *         unnamed mode excepted) whose symbolic name it does not export.
+   */
+  @NonNull
+  private ICommonsList <PackageComponent> _getPrivateComponents (@NonNull final PackageUnit aUnit)
+  {
+    final ICommonsSet <String> aExported = new CommonsHashSet <> ();
+    for (final PackageComponent aComp : getExports (aUnit))
+      aExported.add (aComp.getSymbolicName ());
+    final ICommonsList <PackageComponent> ret = new CommonsArrayList <> ();
+    for (final XslElement aChild : _getTopLevelElements (aUnit))
+    {
+      if (aChild.isXsl ("param"))
+        continue;
+      final PackageComponent aComp = PackageChecks.getComponent (aChild);
+      if (aComp != null && aComp.name () != null && !aExported.contains (aComp.getSymbolicName ()))
+        ret.add (aComp);
+    }
+    return ret;
+  }
+
+  /**
    * Work out what one xsl:use-package hides from and shows to the using
    * package. An exported component is visible unless its accepted visibility
    * is "hidden" (see {@link PackageChecks#getAcceptedVisibility(XslElement,
@@ -473,16 +499,66 @@ public final class PackageModel
   }
 
   /**
-   * A component of a used package that a using package accepts as hidden
-   * while another package it uses makes a homonym visible: a reference in the
-   * using package means the visible one (section 3.5.3.2), so this one must
-   * not take the place of the flattened component.
+   * Check whether one xsl:use-package hides a component from the using
+   * package: the used package does not export it (private, or hidden from the
+   * used package itself), or the xsl:accept of this use makes it hidden.
+   * Known once {@link #analyse()} ran.
+   *
+   * @param aUse
+   *        The xsl:use-package with the unit it loaded.
+   * @param sSymbolicName
+   *        The symbolic name of a component.
+   * @return <code>true</code> if the code of the using package cannot see a
+   *         component of this name through this use.
+   */
+  public boolean isHiddenByUse (final PackageUnit.@NonNull Use aUse, @NonNull final String sSymbolicName)
+  {
+    final UsedVisibility aInfo = m_aUseVisibility.get (aUse.element ());
+    return aInfo != null && aInfo.hidden ().contains (sSymbolicName);
+  }
+
+  /**
+   * @param aFrom
+   *        A package.
+   * @param aTo
+   *        Another package.
+   * @return <code>true</code> if <code>aTo</code> is <code>aFrom</code> or one
+   *         of the packages it uses directly or indirectly. Iterative, every
+   *         package visited once.
+   */
+  private static boolean _isSameOrUsed (@NonNull final PackageUnit aFrom, @NonNull final PackageUnit aTo)
+  {
+    final ICommonsSet <PackageUnit> aSeen = new CommonsHashSet <> ();
+    final ICommonsList <PackageUnit> aStack = new CommonsArrayList <> (aFrom);
+    while (aStack.isNotEmpty ())
+    {
+      final PackageUnit aCur = aStack.removeLast ();
+      if (aCur == aTo)
+        return true;
+      if (aSeen.add (aCur))
+        for (final PackageUnit.Use aUse : aCur.uses ())
+          aStack.add (aUse.used ());
+    }
+    return false;
+  }
+
+  /**
+   * A component of a used package that one xsl:use-package hides from the
+   * using package (private there, or accepted as hidden) while the using
+   * package declares a homonym itself or another package it uses makes a
+   * homonym visible: a reference in the using package means that one
+   * (section 3.5.3.2), and a component that is not visible outside its
+   * package is no conflict with it (section 3.5.3). So this one must not take
+   * the place of the flattened component; only the code of its own package
+   * still refers to it. The result does not depend on the order of the
+   * xsl:use-package elements.
    *
    * @param aDecl
    *        The declaration of the component.
    * @param aComp
    *        The component.
-   * @return <code>true</code> if a visible homonym wins.
+   * @return <code>true</code> if a homonym that is visible to a using package
+   *         wins.
    */
   public boolean isShadowedByVisibleHomonym (@NonNull final XslElement aDecl, @NonNull final PackageComponent aComp)
   {
@@ -492,13 +568,19 @@ public final class PackageModel
     final String sSym = aComp.getSymbolicName ();
     for (final PackageUnit aUser : m_aUnits)
       for (final PackageUnit.Use aUse : aUser.uses ())
-        if (aUse.used () == aOwner && "hidden".equals (PackageChecks.getAcceptedVisibility (aUse.element (), aComp)))
+        if (isHiddenByUse (aUse, sSym) && _isSameOrUsed (aUse.used (), aOwner))
+        {
+          final ICommonsSet <String> aOwn = m_aOwnSymbols.get (aUser);
+          if (aOwn != null && aOwn.contains (sSym))
+            return true;
           for (final PackageUnit.Use aOther : aUser.uses ())
-            if (aOther.used () != aOwner)
+            if (aOther != aUse)
               for (final PackageComponent aExported : getExports (aOther.used ()))
                 if (aExported.getSymbolicName ().equals (sSym) &&
+                    aExported.element () != aDecl &&
                     !"hidden".equals (PackageChecks.getAcceptedVisibility (aOther.element (), aExported)))
                   return true;
+        }
     return false;
   }
 
@@ -534,6 +616,8 @@ public final class PackageModel
    * abstract must be overridden by an own declaration (XTSE3080), and the
    * symbolic names some xsl:accept stated are remembered for
    * {@link #isAcceptedExplicitly(String)}. For every package: a declaration
+   * in xsl:override that is homonymous with another declaration of the
+   * package, in xsl:override or not, is XTSE3055; a declaration
    * outside xsl:override (xsl:param excepted) with the symbolic name of a
    * visible accepted component, or a template rule naming a visible accepted
    * mode, is XTSE3050. Finally every name hidden by one use is added to
@@ -546,18 +630,25 @@ public final class PackageModel
    *        The result of {@link #_getUsedVisibility(PackageUnit.Use)} for
    *        each of its uses.
    * @throws XsltException
-   *         XTSE3080 or XTSE3050 as described.
+   *         XTSE3080, XTSE3055 or XTSE3050 as described.
    */
   private void _finishHidden (@NonNull final PackageUnit aUnit, @NonNull final ICommonsList <UsedVisibility> aInfos)
   {
     final ICommonsList <XslElement> aOwn = _getOwnDeclarations (aUnit);
     final ICommonsSet <String> aOwnDeclared = new CommonsHashSet <> ();
+    // Without the declarations in xsl:override, for isShadowedByVisibleHomonym
+    final ICommonsSet <String> aOwnNotOverriding = new CommonsHashSet <> ();
     for (final XslElement aEl : aOwn)
     {
       final PackageComponent aComp = PackageChecks.getComponent (aEl);
       if (aComp != null)
+      {
         aOwnDeclared.add (aComp.getSymbolicName ());
+        if (!isOverride (aEl))
+          aOwnNotOverriding.add (aComp.getSymbolicName ());
+      }
     }
+    m_aOwnSymbols.put (aUnit, aOwnNotOverriding);
     final ICommonsSet <String> aVisible = new CommonsHashSet <> ();
     for (final UsedVisibility aInfo : aInfos)
       aVisible.addAll (aInfo.visible ());
@@ -571,6 +662,25 @@ public final class PackageModel
       for (final UsedVisibility aInfo : aInfos)
         m_aAcceptedExplicit.addAll (aInfo.stated ());
     }
+    // XTSE3055: a declaration in xsl:override has no homonym anywhere else in
+    // the package, whatever its import precedence
+    final ICommonsMap <String, XslElement> aOverriding = new CommonsHashMap <> ();
+    for (final XslElement aEl : aOwn)
+      if (isOverride (aEl))
+      {
+        final PackageComponent aComp = PackageChecks.getComponent (aEl);
+        if (aComp != null && aOverriding.put (aComp.getSymbolicName (), aEl) != null)
+          throw XsltException.at (aEl, "XTSE3055", "The " + aComp.getLabel () + " is overridden more than once");
+      }
+    for (final XslElement aEl : aOwn)
+      if (!isOverride (aEl))
+      {
+        final PackageComponent aComp = PackageChecks.getComponent (aEl);
+        if (aComp != null && aOverriding.containsKey (aComp.getSymbolicName ()))
+          throw XsltException.at (aEl,
+                                  "XTSE3055",
+                                  "The " + aComp.getLabel () + " is declared in xsl:override and cannot be declared again in the package");
+      }
     // XTSE3050: an accepted component may only be replaced with xsl:override
     for (final XslElement aEl : aOwn)
     {
@@ -623,8 +733,14 @@ public final class PackageModel
       final ICommonsList <UsedVisibility> aInfos = new CommonsArrayList <> ();
       for (final PackageUnit.Use aUse : aUnit.uses ())
       {
-        PackageChecks.checkUsePackage (aUse.element (), aUse.used ().getKey (), getExports (aUse.used ()), aAccepted);
-        aInfos.add (_getUsedVisibility (aUse));
+        PackageChecks.checkUsePackage (aUse.element (),
+                                       aUse.used ().getKey (),
+                                       getExports (aUse.used ()),
+                                       _getPrivateComponents (aUse.used ()),
+                                       aAccepted);
+        final UsedVisibility aInfo = _getUsedVisibility (aUse);
+        m_aUseVisibility.put (aUse.element (), aInfo);
+        aInfos.add (aInfo);
       }
       _finishHidden (aUnit, aInfos);
     }
