@@ -227,8 +227,7 @@ final class XsdUpa
       if (aMG.m_eCompositor == EXsdCompositor.CHOICE)
       {
         for (final XsdParticle aSub : aMG.m_aParticles)
-          // A branch with maxOccurs="0" is no component (XSD 1.1 section 3.9.2)
-          if (aSub.m_nMax != 0 && _nullableSeen (aSub, aSeen, nDepth + 1))
+          if (_nullableSeen (aSub, aSeen, nDepth + 1))
             return true;
         // An empty choice matches nothing, not even the empty sequence
         return false;

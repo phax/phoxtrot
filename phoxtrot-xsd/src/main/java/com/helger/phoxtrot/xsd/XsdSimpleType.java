@@ -193,6 +193,41 @@ final class XsdSimpleType implements IXsdType
   }
 
   /**
+   * go-xslt <code>builtinRef</code>.
+   *
+   * @return <code>true</code> if this type stands for a reference to a
+   *         built-in type (the sentinel such a reference materialises), not
+   *         for a type declared in a schema, also not for one declared with
+   *         facets on a built-in base. Only for such a type the built-in
+   *         hierarchy decides derivation and identity.
+   */
+  boolean isBuiltinReference ()
+  {
+    return m_bBaseBuiltin && m_aBase == null && m_aName.isZero () && !m_bDeclared;
+  }
+
+  /**
+   * go-xslt <code>unionFacets</code>: whether this union has facets (an
+   * assertion is a facet in XSD 1.1) of its own or of a union it restricts,
+   * that is a non-empty {facets} property (Type Derivation OK (Simple)
+   * 2.2.4.3). The base chain is followed while it consists of unions, at most
+   * 64 steps.
+   *
+   * @return <code>true</code> if the union carries facets.
+   */
+  boolean hasUnionFacets ()
+  {
+    XsdSimpleType s = this;
+    for (int n = 0; s != null && s.m_eVariety == EXsdVariety.UNION && n < 64; n++)
+    {
+      if (s.m_aFacets.any () || s.m_aAssertions.isNotEmpty ())
+        return true;
+      s = s.m_aBase;
+    }
+    return false;
+  }
+
+  /**
    * Walk the base chain to the built-in primitive (cycle-guarded).
    *
    * @return The primitive, xs:anyAtomicType if none is known.

@@ -304,6 +304,8 @@ final class XsdCompiler
       aDecl.m_sFixed = sFixed;
       aDecl.m_bHasFixed = true;
     }
+    if (aDecl.m_bHasDefault || aDecl.m_bHasFixed)
+      aDecl.m_aValueConstraintScope = XsdNodes.namespaceScopeOf (aNode);
     checkValueConstraint (aST, aNode);
   }
 
@@ -1896,7 +1898,8 @@ final class XsdCompiler
       m_aGroups.get (new XsdName (w.sd ().m_sTNS, XsdNodes.declName (w.node ()))).assignFrom (aGroup);
     }
     m_aChecks.checkGroupCycles ();
-    XsdComponentChecks.checkAttrGroupCycles (aCollected, m_eVersion);
+    final ICommonsMap <XsdName, ICommonsList <XsdName>> aAttrGroupCircle = XsdComponentChecks.checkAttrGroupCycles (aCollected,
+                                                                                                                  m_eVersion);
     // Attribute groups in dependency order: a group flattens the uses of every
     // attributeGroup it references
     final ICommonsMap <XsdName, Work> aAGByName = new CommonsHashMap <> ();
@@ -1918,6 +1921,9 @@ final class XsdCompiler
       m_aAttrGroups.get (aAGName).assignFrom (aAG);
       _applyRedefinitionsOf (aGroupRedefs, "attributeGroup", aAGName);
     }
+    // XSD 1.1: groups in a circle have the uses of all groups of the circle
+    if (aAttrGroupCircle != null)
+      XsdComponentChecks.closeAttrGroups (aAttrGroupCircle, m_aAttrGroups);
     // src-resolve for xs:schema/@defaultAttributes (1.1)
     for (final XsdSchemaDocument aSD : aCollected)
     {

@@ -59,8 +59,9 @@ final class XsdDerivation
    * <ol>
    * <li>the type or a type on its base chain (at most {@link #MAX_CHAIN}
    * steps) is the base, by identity or by equal non-empty name;</li>
-   * <li>else, if the base is a union without facets of its own, the type
-   * derives from one of its member types, followed recursively through
+   * <li>else, if the base is a union without facets (of its own or of a
+   * union it restricts), the type derives from one of its member types,
+   * followed recursively through
    * nested facet-less unions (clause 2.2.4) - only when
    * <code>bUnionSubst</code> is set, otherwise the answer is
    * <code>false</code>;</li>
@@ -95,8 +96,9 @@ final class XsdDerivation
       s = s.m_aBase;
     }
     // A member of a union is substitutable for the union while the union
-    // carries no facets of its own (cos-st-derived-ok 2.2.4)
-    if (aBase.m_eVariety == EXsdVariety.UNION && !aBase.m_aFacets.any ())
+    // carries no facets, of its own or of a union it restricts
+    // (cos-st-derived-ok 2.2.4.3)
+    if (aBase.m_eVariety == EXsdVariety.UNION && !aBase.hasUnionFacets ())
     {
       if (!bUnionSubst)
         return false;
@@ -108,7 +110,7 @@ final class XsdDerivation
     // The atomic-hierarchy fallback applies only to a reference to a built-in
     // type, not to a type declared with facets on a built-in base (no member
     // of a union that restricts xs:decimal takes xs:int)
-    if (aBase.m_bBaseBuiltin && aBase.m_aBase == null && aBase.m_aName.isZero () && !aBase.m_bDeclared)
+    if (aBase.isBuiltinReference ())
     {
       final EAtomicType eBasePrim = aBase.resolvePrim ();
       if (eBasePrim == EAtomicType.ANY_ATOMIC_TYPE)
@@ -181,15 +183,7 @@ final class XsdDerivation
         return true;
       // Two direct references to the same built-in denote the same type, also
       // xs:dateTimeStamp, which has a facet of its own
-      return aSA.m_aName.isZero () &&
-             aSB.m_aName.isZero () &&
-             aSA.m_bBaseBuiltin &&
-             aSB.m_bBaseBuiltin &&
-             aSA.m_aBase == null &&
-             aSB.m_aBase == null &&
-             !aSA.m_bDeclared &&
-             !aSB.m_bDeclared &&
-             aSA.m_ePrim == aSB.m_ePrim;
+      return aSA.isBuiltinReference () && aSB.isBuiltinReference () && aSA.m_ePrim == aSB.m_ePrim;
     }
     return false;
   }
@@ -221,7 +215,7 @@ final class XsdDerivation
    * @param aBase
    *        The base.
    * @return <code>true</code> if the type is or restricts the base, or derives
-   *         from a member of a base union without facets of its own.
+   *         from a member of a base union without facets.
    */
   static boolean simpleDerivesFrom (@NonNull final XsdSimpleType aType, @NonNull final XsdSimpleType aBase)
   {

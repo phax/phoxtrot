@@ -557,7 +557,7 @@ final class XsdRestrictionChecker
    * fixed values, type derivation); name and occurrence are the caller's
    * business.
    */
-  private boolean _elementRestrictsElement (@NonNull final XsdElementDecl aRE, @NonNull final XsdElementDecl aBT)
+  boolean elementRestrictsElement (@NonNull final XsdElementDecl aRE, @NonNull final XsdElementDecl aBT)
   {
     // NameAndTypeOK 2: nillable may only narrow (true to false)
     if (aRE.m_bNillable && !aBT.m_bNillable)
@@ -575,7 +575,13 @@ final class XsdRestrictionChecker
       if (!XsdLexHelper.lexEqualCollapsed (aRE.m_sFixed, aBT.m_sFixed))
       {
         final XsdSimpleType aST = XsdComponentParser.simpleContentType (aBT.m_aType);
-        if (aST == null || !XsdSimpleTypeValidator.fixedEqual (aST, aRE.m_sFixed, aBT.m_sFixed, m_aSchema.m_eVersion))
+        if (aST == null ||
+            !XsdSimpleTypeValidator.fixedEqual (aST,
+                                                aRE.m_sFixed,
+                                                aRE.m_aValueConstraintScope,
+                                                aBT.m_sFixed,
+                                                aBT.m_aValueConstraintScope,
+                                                m_aSchema.m_eVersion))
           return false;
       }
     }
@@ -999,7 +1005,7 @@ final class XsdRestrictionChecker
         for (int i = 0; i < aBs.size (); i++)
           if (aBs.get (i).m_aTerm instanceof final XsdElementDecl aBT &&
               (aRE.m_aName.equals (aBT.m_aName) || _substitutableFor (aRE, aBT)) &&
-              _elementRestrictsElement (aRE, aBT))
+              elementRestrictsElement (aRE, aBT))
           {
             nTarget = i;
             break;
@@ -1201,7 +1207,7 @@ final class XsdRestrictionChecker
    * element or wildcard must fit with its own occurrence range, be admitted,
    * and a wildcard must not weaken processContents;</li>
    * <li>element base: a derived element must fit the occurrence range, satisfy
-   * {@link #_elementRestrictsElement} and have the same name or be
+   * {@link #elementRestrictsElement} and have the same name or be
    * substitutable for the base element; a derived group passes only if the
    * base element has no fixed value and no block, its element-count range
    * fits and every leaf is substitutable (elemZ027a/b); a derived wildcard
@@ -1275,7 +1281,7 @@ final class XsdRestrictionChecker
         }
         return false;
       }
-      if (!_occursOK (aR, aB) || !_elementRestrictsElement (aRE, aBT))
+      if (!_occursOK (aR, aB) || !elementRestrictsElement (aRE, aBT))
         return false;
       if (aRE.m_aName.equals (aBT.m_aName))
         return true;

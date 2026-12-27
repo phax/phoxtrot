@@ -19,6 +19,7 @@ package com.helger.phoxtrot.xsd;
 import com.helger.annotation.concurrent.NotThreadSafe;
 import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.ICommonsList;
+import com.helger.phoxtrot.xdm.IXdmNode;
 
 /**
  * An attribute use of a complex type or attribute group - go-xslt
@@ -39,6 +40,12 @@ final class XsdAttributeUse
   String m_sFixed = "";
   boolean m_bHasDefault;
   boolean m_bHasFixed;
+  /**
+   * The namespaces in scope where the value constraint is written (see
+   * {@link XsdAttributeDecl#m_aValueConstraintScope}); <code>null</code>
+   * without a value constraint.
+   */
+  IXdmNode m_aValueConstraintScope;
   /** The use-level {inheritable}, which overrides the referenced declaration's. */
   boolean m_bInheritable;
 

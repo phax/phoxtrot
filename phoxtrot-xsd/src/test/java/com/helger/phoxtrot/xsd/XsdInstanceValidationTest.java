@@ -843,6 +843,39 @@ public final class XsdInstanceValidationTest
     return "<xs:element name=\"r\"><xs:complexType>" + sModel + "</xs:complexType></xs:element>";
   }
 
+  /** The schema body of go-xslt's enumeration rules: r of type E, which restricts the base by the values. */
+  private static String _instanceRulesEnum (final String sBase, final String sValues)
+  {
+    return "<xs:element name=\"r\" type=\"E\"/><xs:simpleType name=\"U\"><xs:union memberTypes=\"xs:int xs:hexBinary xs:string\"/></xs:simpleType>" +
+           "<xs:simpleType name=\"E\"><xs:restriction base=\"" +
+           sBase +
+           "\">" +
+           sValues +
+           "</xs:restriction></xs:simpleType>";
+  }
+
+  /** An attribute group with one attribute and a reference to another group. */
+  private static String _instanceRulesGroup (final String sName, final String sAttr, final String sRef)
+  {
+    return "<xs:attributeGroup name=\"" +
+           sName +
+           "\"><xs:attribute name=\"" +
+           sAttr +
+           "\"/><xs:attributeGroup ref=\"" +
+           sRef +
+           "\"/></xs:attributeGroup>";
+  }
+
+  /** A complex type that extends another one without adding anything. */
+  private static String _instanceRulesExtends (final String sName, final String sBase)
+  {
+    return "<xs:complexType name=\"" +
+           sName +
+           "\"><xs:complexContent><xs:extension base=\"" +
+           sBase +
+           "\"/></xs:complexContent></xs:complexType>";
+  }
+
   /**
    * Rules for instances that no case of the W3C suite covers (go-xslt 0.5.2
    * <code>TestInstanceRules</code>, by Tim Riep, Apache License 2.0): the
@@ -872,6 +905,19 @@ public final class XsdInstanceValidationTest
     final String sStrict = _instanceRulesModel ("<xs:sequence><xs:any processContents=\"strict\"/></xs:sequence>");
     final String sChoice = _instanceRulesModel ("<xs:choice><xs:element name=\"b\" minOccurs=\"0\" maxOccurs=\"0\"/>" + sElA + "</xs:choice>");
     final String sOpen = "<xs:sequence>" + sElA + sElB + "</xs:sequence>";
+    final String sNillable = "<xs:element name=\"r\" type=\"xs:int\" nillable=\"true\"/>";
+    final String sFixedQName = "<xs:element name=\"r\" fixed=\"u:a\"><xs:complexType><xs:simpleContent><xs:extension base=\"xs:QName\">" +
+                               "<xs:attribute name=\"a\" type=\"xs:QName\" fixed=\"u:a\"/></xs:extension></xs:simpleContent>" +
+                               "</xs:complexType></xs:element>";
+    final String sCircle = _instanceRulesGroup ("ga", "p", "gb") +
+                           _instanceRulesGroup ("gb", "q", "gc") +
+                           _instanceRulesGroup ("gc", "w", "ga") +
+                           _instanceRulesModel ("<xs:attributeGroup ref=\"gc\"/>");
+    final String sSelected = "<xs:complexType name=\"A\"><xs:attribute name=\"k\"/></xs:complexType>" +
+                             _instanceRulesExtends ("B", "A") +
+                             _instanceRulesExtends ("B2", "B") +
+                             _instanceRulesExtends ("C", "A") +
+                             "<xs:element name=\"r\" type=\"A\"><xs:alternative test=\"@k\" type=\"B\"/></xs:element>";
     final Object [] [] aCases = { { "any-then-element",
                                     Integer.valueOf (XsdTestSupport.VER_11),
                                     _instanceRulesModel ("<xs:sequence>" + sAnyOpt + sElA + "</xs:sequence>"),
@@ -974,6 +1020,86 @@ public final class XsdInstanceValidationTest
                                     Integer.valueOf (XsdTestSupport.VER_BOTH),
                                     sChoice,
                                     "<t:r xmlns:t=\"t\"><a/></t:r>",
+                                    Boolean.TRUE },
+                                  { "enum-union-integer",
+                                    Integer.valueOf (XsdTestSupport.VER_BOTH),
+                                    _instanceRulesEnum ("U", "<xs:enumeration value=\"1\"/>"),
+                                    "<t:r xmlns:t=\"t\">01</t:r>",
+                                    Boolean.TRUE },
+                                  { "enum-union-string",
+                                    Integer.valueOf (XsdTestSupport.VER_BOTH),
+                                    _instanceRulesEnum ("U", "<xs:enumeration value=\"x1\"/>"),
+                                    "<t:r xmlns:t=\"t\">x01</t:r>",
+                                    Boolean.FALSE },
+                                  { "enum-hexBinary",
+                                    Integer.valueOf (XsdTestSupport.VER_BOTH),
+                                    _instanceRulesEnum ("xs:hexBinary", "<xs:enumeration value=\"0a\"/>"),
+                                    "<t:r xmlns:t=\"t\">0A</t:r>",
+                                    Boolean.TRUE },
+                                  { "enum-no-timezone",
+                                    Integer.valueOf (XsdTestSupport.VER_BOTH),
+                                    _instanceRulesEnum ("xs:date", "<xs:enumeration value=\"2024-01-01\"/>"),
+                                    "<t:r xmlns:t=\"t\">2024-01-01Z</t:r>",
+                                    Boolean.FALSE },
+                                  { "nil-space",
+                                    Integer.valueOf (XsdTestSupport.VER_BOTH),
+                                    sNillable,
+                                    "<t:r xmlns:t=\"t\" " + sXsi + " xsi:nil=\" true \"/>",
+                                    Boolean.TRUE },
+                                  { "nil-content",
+                                    Integer.valueOf (XsdTestSupport.VER_BOTH),
+                                    sNillable,
+                                    "<t:r xmlns:t=\"t\" " + sXsi + " xsi:nil=\" 1 \">1</t:r>",
+                                    Boolean.FALSE },
+                                  { "nil-no-boolean",
+                                    Integer.valueOf (XsdTestSupport.VER_BOTH),
+                                    sNillable,
+                                    "<t:r xmlns:t=\"t\" " + sXsi + " xsi:nil=\"yes\">1</t:r>",
+                                    Boolean.FALSE },
+                                  { "group-circle",
+                                    Integer.valueOf (XsdTestSupport.VER_11),
+                                    sCircle,
+                                    "<t:r xmlns:t=\"t\" p=\"1\" q=\"1\" w=\"1\"/>",
+                                    Boolean.TRUE },
+                                  { "group-circle-other",
+                                    Integer.valueOf (XsdTestSupport.VER_11),
+                                    sCircle,
+                                    "<t:r xmlns:t=\"t\" p=\"1\" x=\"1\"/>",
+                                    Boolean.FALSE },
+                                  { "alternative-xsi-type",
+                                    Integer.valueOf (XsdTestSupport.VER_11),
+                                    sSelected,
+                                    "<t:r xmlns:t=\"t\" " + sXsi + " k=\"1\" xsi:type=\"t:B2\"/>",
+                                    Boolean.TRUE },
+                                  { "alternative-xsi-type-declared",
+                                    Integer.valueOf (XsdTestSupport.VER_11),
+                                    sSelected,
+                                    "<t:r xmlns:t=\"t\" " + sXsi + " xsi:type=\"t:C\"/>",
+                                    Boolean.TRUE },
+                                  { "alternative-xsi-type-other",
+                                    Integer.valueOf (XsdTestSupport.VER_11),
+                                    sSelected,
+                                    "<t:r xmlns:t=\"t\" " + sXsi + " k=\"1\" xsi:type=\"t:C\"/>",
+                                    Boolean.FALSE },
+                                  { "fixed-qname",
+                                    Integer.valueOf (XsdTestSupport.VER_BOTH),
+                                    sFixedQName,
+                                    "<t:r xmlns:t=\"t\" xmlns:p=\"u\" a=\"p:a\">p:a</t:r>",
+                                    Boolean.TRUE },
+                                  { "fixed-qname-element-other",
+                                    Integer.valueOf (XsdTestSupport.VER_BOTH),
+                                    sFixedQName,
+                                    "<t:r xmlns:t=\"t\" xmlns:p=\"u\" xmlns:u=\"v\" a=\"p:a\">u:a</t:r>",
+                                    Boolean.FALSE },
+                                  { "fixed-qname-attribute-other",
+                                    Integer.valueOf (XsdTestSupport.VER_BOTH),
+                                    sFixedQName,
+                                    "<t:r xmlns:t=\"t\" xmlns:p=\"u\" xmlns:u=\"v\" a=\"u:a\">p:a</t:r>",
+                                    Boolean.FALSE },
+                                  { "fixed-qname-empty",
+                                    Integer.valueOf (XsdTestSupport.VER_BOTH),
+                                    sFixedQName,
+                                    "<t:r xmlns:t=\"t\" xmlns:u=\"v\"/>",
                                     Boolean.TRUE } };
     final ICommonsList <RuleCase> aRuleCases = new CommonsArrayList <> ();
     for (final Object [] aCase : aCases)

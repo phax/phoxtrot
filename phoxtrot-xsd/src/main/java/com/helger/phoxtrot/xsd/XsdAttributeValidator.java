@@ -308,7 +308,12 @@ final class XsdAttributeValidator
         // significant
         final boolean bEqual;
         if (aDeclType != null)
-          bEqual = XsdSimpleTypeValidator.fixedEqual (aDeclType, sValue, aUse.m_sFixed, aRun.getSchema ().getVersion ());
+          bEqual = XsdSimpleTypeValidator.fixedEqual (aDeclType,
+                                                      sValue,
+                                                      aElement,
+                                                      aUse.m_sFixed,
+                                                      aUse.m_aValueConstraintScope,
+                                                      aRun.getSchema ().getVersion ());
         else
           bEqual = XsdLexHelper.lexEqualCollapsed (sValue, aUse.m_sFixed);
         if (!bEqual)
