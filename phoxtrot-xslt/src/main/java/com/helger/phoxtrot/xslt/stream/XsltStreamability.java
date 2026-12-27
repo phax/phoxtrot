@@ -903,6 +903,32 @@ public final class XsltStreamability
   }
 
   /**
+   * The usage of the implicit context item operand of an xsl:call-template
+   * (section 19.8.4.9; go-xslt e68138c): none if the called template has
+   * <code>xsl:context-item use="absent"</code> (section 19.8.4.9 still calls
+   * it <code>use="prohibited"</code>, the name of a draft), else the type-determined
+   * usage of its <code>xsl:context-item/@as</code>, item()* (navigation)
+   * without one or for a name that cannot be resolved.
+   *
+   * @param aEl
+   *        The xsl:call-template element.
+   * @return The usage, or <code>null</code> if no context item is passed.
+   */
+  @Nullable
+  private EStreamUsage _getCalledContextItemUsage (@NonNull final XslElement aEl)
+  {
+    final String sName = aEl.getAttr ("name");
+    final XdmQName aName = sName == null ? null : aEl.resolveQName (sName.trim (), false);
+    final Template aTemplate = aName == null ? null : m_aSheet.getNamedTemplate (m_aCompiler.mapOriginalName (aEl, aName));
+    if (aTemplate == null || aTemplate.getContextItem () == null)
+      return NAVIGATION;
+    final Template.ContextItemDecl aDecl = aTemplate.getContextItem ();
+    if ("absent".equals (aDecl.use ()))
+      return null;
+    return aDecl.as () == null ? NAVIGATION : getTypeUsage (aDecl.as ());
+  }
+
+  /**
    * xsl:param or xsl:with-param initialisers (section 19.8.4.9): the usage is
    * type-determined from the declared type.
    */
@@ -1734,11 +1760,15 @@ public final class XsltStreamability
         case "choose":
           return _choose (aEl, aCtx);
         case "call-template":
+        {
           // Section 19.8.4.9: the context item is passed implicitly, with the
-          // usage of item()*
-          aOps.add (new StreamOperand (aCtx.getContextPosture (), ESweep.MOTIONLESS, NAVIGATION));
+          // type-determined usage of the called template's xsl:context-item
+          final EStreamUsage eContextUsage = _getCalledContextItemUsage (aEl);
+          if (eContextUsage != null)
+            aOps.add (new StreamOperand (aCtx.getContextPosture (), ESweep.MOTIONLESS, eContextUsage));
           aOps.addAll (_params (aEl.getXslChildren ("with-param"), aCtx));
           return _general (aEl, aOps, aCtx);
+        }
         case "attribute":
           // Section 19.8.4.7
           _addAvt (aOps, aEl, "name", aCtx, ABSORPTION);

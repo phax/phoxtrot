@@ -360,6 +360,22 @@ public final class XsltStreamabilityTest
   }
 
   @Test
+  public void testCallTemplate ()
+  {
+    // Section 19.8.4.9: the context item is an implicit operand with the usage of item()* or of the
+    // declared xsl:context-item/@as, none for use="absent" (go-xslt e68138c)
+    _reject ("<xsl:call-template name='t'/>", "<xsl:template name='t'>x</xsl:template>");
+    _reject ("<xsl:call-template name='t'/>",
+             "<xsl:template name='t'><xsl:context-item as='document-node()' use='required'/>x</xsl:template>");
+    _accept ("<xsl:call-template name='t'/>",
+             "<xsl:template name='t'><xsl:context-item use='absent'/>x</xsl:template>",
+             "x");
+    _accept ("<xsl:call-template name='t'><xsl:with-param name='n' select='sum(data/rec/v)'/></xsl:call-template>",
+             "<xsl:template name='t'><xsl:context-item use='absent'/><xsl:param name='n'/><xsl:value-of select='$n'/></xsl:template>",
+             "6");
+  }
+
+  @Test
   public void testDirect ()
   {
     // go-xslt TestClassifyStreamableDirect
