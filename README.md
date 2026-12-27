@@ -477,6 +477,12 @@ v0.6.2 - work in progress
   * `XsdSchemaView.getType` names every built-in type of the schema's version; a union type with facets is no pure
     union type for `element(*, T)`/`attribute(*, T)` (new default method `IXdmTypeDefinition.hasUnionFacets`)
   * Deep copies of literal result elements share their namespace declaration maps
+* Corrections of go-xslt 0.6.0 (suggestion S82): an encoding name in the XML declaration that is not an `EncName`
+  (XML 1.0 production 81, e.g. `encoding=""`, `" UTF-8"`, `"8bit"`) is refused as not well-formed also for documents
+  read from characters (strings, readers, `fn:parse-xml`, stylesheet text, `XsdSchema.validateText`, JAXP reader
+  sources, `XdmStreamReader`) and from bytes with a caller-given encoding; a document declaring a version `1.x` other
+  than 1.0 and 1.1 (e.g. `<?xml version="1.2"?>`) is processed as XML 1.0, as XML 1.0 section 2.8 requires, instead of
+  being refused (positions unchanged; not for UCS-4/EBCDIC, sources the JDK opens itself and external entities)
   * The typed value of an element whose complex type has an empty model (`<xs:sequence/>`) is the empty sequence
     (it raised FOTY0012)
   * Serialization: `fn:serialize` raises SEPM0004 and SEPM0016 as XSLT does; an unsupported `normalization-form` is

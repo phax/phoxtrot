@@ -3458,3 +3458,29 @@ Performance ideas (estimates from the code, nothing measured):
 Not to be ported: the rule index kept in the compiled stylesheet (`Mode.sortRules` already), testing 1.0 mode arguments
 as they are first (`SequenceTypeMatcher.convert` already), the key of a plain node from its string value (another
 form), variable and map reads without a call, pattern errors off the hot path and the own tokenizer (Go-specific).
+
+## Suggestions from go-xslt 0.6.0 (2026-12-27)
+
+### S82 - Corrections of go-xslt 0.6.0
+
+Status: corrections done (2026-12-27); the performance row is open.
+
+Found by reading `v0.5.3..v0.6.0` of go-xslt (8 commits: refusing XML that is not well-formed, issues 79 to 83, read
+access to a document's nodes, cheaper Schematron rules). The well-formedness checks of go-xslt's own tokenizer are done
+by the JDK parser here (all probed cases refused on every read path), except two, fixed here: an encoding name that is
+no `EncName` was accepted for character input and for bytes with a caller-given encoding (`XmlDeclarationReader`,
+`XmlDeclaration`), and a version `1.x` other than 1.0 and 1.1 was refused where XML 1.0 section 2.8 processes it as 1.0.
+xmlconf (3,078 files, five read paths) changed in 17 files, all for the better (`errata-4e/008.xml` accepted, the
+`P81`/`encoding` not-wf cases refused on the string paths too). New tests: a streamed document is read to its end,
+and `RulesMatchApartPropertyTest` (go-xslt `TestRulesMatchApart`: all rules together against each rule alone).
+Open: a string that starts with U+FEFF is refused by `XdmParser.parse (String)` and `fn:parse-xml` (go-xslt accepts it;
+a string has no byte encoding, so whether it is a byte order mark is unclear).
+
+| go-xslt | Idea | phoxtrot | Value |
+| ------- | ---- | -------- | ----- |
+| `79a59bf`, `be14c6c` | the rule index also picks rules by the value of one attribute or child element (`ram:Tax[ram:CategoryCode = 'S']`) | `Mode` indexes by final name, kind and parent name only | medium for Schematron; one mechanism for attribute and child values (also the S79 row) |
+| `b6e6b1c` | Schematron workload with 100 value-dispatched rules, long `//` tests and long namespace URIs | `SchematronWorkload` has `samepath` and `scope-*` only | needed before measuring the row above |
+
+Not to be ported: the prefix memo, comparing the local name first (`XdmQName.equals` already), the last-name pointer,
+the context shared between rules (`Engine.getPatternContext`), the read-only `engine.Node` wrapper and
+`OutputAndDocument` (`IXdmNode`, `principalTree ()` and `principalSerialized ()` already).
