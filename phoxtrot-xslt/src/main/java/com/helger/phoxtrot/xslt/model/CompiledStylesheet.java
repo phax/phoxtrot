@@ -119,6 +119,7 @@ public final class CompiledStylesheet implements XsltExecutable
   private final XslModule m_aPrincipalModule;
   private final ICommonsList <Template> m_aTemplates = new CommonsArrayList <> ();
   private final ICommonsMap <XdmQName, Template> m_aNamedTemplates = new CommonsHashMap <> ();
+  private final ICommonsMap <PackageUnit, ICommonsMap <XdmQName, Template>> m_aPackageNamedTemplates = new CommonsHashMap <> ();
   private final ICommonsOrderedMap <XdmQName, Mode> m_aModes = new CommonsLinkedHashMap <> ();
   private XdmQName m_aDefaultMode = Mode.UNNAMED;
   private final ICommonsOrderedMap <XdmQName, VariableDef> m_aGlobals = new CommonsLinkedHashMap <> ();
@@ -506,6 +507,50 @@ public final class CompiledStylesheet implements XsltExecutable
   @Nullable
   public Template getNamedTemplate (@NonNull final XdmQName aName)
   {
+    return m_aNamedTemplates.get (aName);
+  }
+
+  /**
+   * Register a named template that only the code of its own package finds: a
+   * homonym visible to a package using it took the place of the flattened
+   * template. Of several in one package the one with the highest import
+   * precedence (the later one at equal precedence) is kept.
+   *
+   * @param aUnit
+   *        The package that declares the template.
+   * @param aTemplate
+   *        The named template.
+   */
+  public void addPackageNamedTemplate (@NonNull final PackageUnit aUnit, @NonNull final Template aTemplate)
+  {
+    final ICommonsMap <XdmQName, Template> aOwn = m_aPackageNamedTemplates.computeIfAbsent (aUnit, k -> new CommonsHashMap <> ());
+    final Template aPrev = aOwn.get (aTemplate.getName ());
+    if (aPrev == null || aPrev.getPrecedence () <= aTemplate.getPrecedence ())
+      aOwn.put (aTemplate.getName (), aTemplate);
+  }
+
+  /**
+   * Look up a named template for an xsl:call-template written in a package.
+   *
+   * @param aUnit
+   *        The package of the call, <code>null</code> with only one package.
+   * @param aName
+   *        Template name.
+   * @return The package's own template of that name if a homonym from another
+   *         package took its place (see
+   *         {@link #addPackageNamedTemplate(PackageUnit, Template)}), else the
+   *         winning named template of that name, or <code>null</code>.
+   */
+  @Nullable
+  public Template getNamedTemplate (@Nullable final PackageUnit aUnit, @NonNull final XdmQName aName)
+  {
+    if (aUnit != null && m_aPackageNamedTemplates.isNotEmpty ())
+    {
+      final ICommonsMap <XdmQName, Template> aOwn = m_aPackageNamedTemplates.get (aUnit);
+      final Template ret = aOwn == null ? null : aOwn.get (aName);
+      if (ret != null)
+        return ret;
+    }
     return m_aNamedTemplates.get (aName);
   }
 
