@@ -82,6 +82,7 @@ import com.helger.phoxtrot.xslt.pkg.PackageChecks;
 import com.helger.phoxtrot.xslt.pkg.PackageComponent;
 import com.helger.phoxtrot.xslt.pkg.PackageModel;
 import com.helger.phoxtrot.xslt.pkg.PackageUnit;
+import com.helger.phoxtrot.xslt.schema.HostSchemaSets;
 import com.helger.phoxtrot.xslt.schema.SchemaImportCompiler;
 import com.helger.phoxtrot.xslt.stream.StreamVerdicts;
 import com.helger.phoxtrot.xslt.stream.StreamabilityIndex;
@@ -2541,6 +2542,9 @@ public final class StylesheetCompiler
       // The in-scope schema definitions must exist before any expression is
       // compiled
       m_aStylesheet.setSchemaSet (SchemaImportCompiler.compile (aAll, m_aPackages, m_aOptions));
+      // Further declarations for validation (XSLT 3.0 section 25.4.1.1)
+      if (m_aOptions.hostSchemas ().isNotEmpty ())
+        m_aStylesheet.setHostSchemaSets (new HostSchemaSets (m_aOptions.hostSchemas ()));
       m_aStylesheet.setStripInputTypeAnnotations ("strip".equals (sInputTypeAnnotations));
     }
     final ICommonsList <XslElement> aDecimalFormats = new CommonsArrayList <> ();

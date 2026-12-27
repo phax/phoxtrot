@@ -19,6 +19,11 @@ package com.helger.phoxtrot.xslt.schema;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
 import org.jspecify.annotations.NonNull;
 import org.junit.Test;
 
@@ -244,5 +249,33 @@ public final class SchemaAwareTest
                                        .principalSerialized ();
     assertEquals ("rnone;onlynone;only0none;mixed=1 true;mixed0=1 true;empty=0 false;morenone;match=1 true;",
                   sResult.replace ("=none", "none"));
+  }
+
+  @Test
+  public void testHostSchemaInValidation () throws IOException
+  {
+    // XSLT 3.0 section 25.4.1.1: a declaration that the imported schemas lack
+    // may be located from the namespace, here in the schema the host offers
+    final Path aXsd = Files.createTempFile ("phoxtrot-host", ".xsd");
+    try
+    {
+      Files.writeString (aXsd,
+                         "<xs:schema xmlns:xs='http://www.w3.org/2001/XMLSchema' targetNamespace='urn:host'>" +
+                               "<xs:element name='h' type='xs:integer'/></xs:schema>",
+                         StandardCharsets.UTF_8);
+      final String sSheet = SHEET +
+                            SCHEMA +
+                            _template ("<xsl:variable name='v' as='element()'><h xmlns='urn:host' xsl:validation='strict'>5</h></xsl:variable>" +
+                                       "<xsl:value-of select='data($v) instance of xs:integer'/>") +
+                            XsltTestHelper.END;
+      assertEquals ("XTTE1512", _errorCode (SCHEMA + _template ("<h xmlns='urn:host' xsl:validation='strict'>5</h>")));
+      final XsltCompileOptions aOptions = new XsltCompileOptions ().setSchemaAware (true);
+      aOptions.hostSchemas ().add (new XsltCompileOptions.HostSchema ("urn:host", aXsd.toUri ().toString ()));
+      assertEquals ("true", XsltCompiler.compile (sSheet, aOptions).transform (new XsltTransformRequest ()).principalSerialized ());
+    }
+    finally
+    {
+      Files.delete (aXsd);
+    }
   }
 }

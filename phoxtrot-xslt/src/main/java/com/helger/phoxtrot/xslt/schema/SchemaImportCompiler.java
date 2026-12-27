@@ -149,7 +149,25 @@ public final class SchemaImportCompiler
   @Nullable
   private static XdmSchemaSource _getHostSchema (@NonNull final XsltCompileOptions aOptions, @NonNull final String sNamespace)
   {
-    for (final XsltCompileOptions.HostSchema aHost : aOptions.hostSchemas ())
+    return getHostSchema (aOptions.hostSchemas (), sNamespace);
+  }
+
+  /**
+   * Look up a host schema for a namespace as
+   * {@link #_getHostSchema(XsltCompileOptions, String)} does.
+   *
+   * @param aHostSchemas
+   *        The host schemas in registration order.
+   * @param sNamespace
+   *        The namespace, "" for no namespace.
+   * @return A source referring to the host schema by system ID, or
+   *         <code>null</code> if the host knows no schema for the namespace.
+   */
+  @Nullable
+  static XdmSchemaSource getHostSchema (@NonNull final Iterable <XsltCompileOptions.HostSchema> aHostSchemas,
+                                        @NonNull final String sNamespace)
+  {
+    for (final XsltCompileOptions.HostSchema aHost : aHostSchemas)
     {
       final XdmSchemaSource aSource = new XdmSchemaSource (aHost.systemId (), null);
       if (aHost.namespace () != null ? aHost.namespace ().equals (sNamespace)

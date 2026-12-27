@@ -61,6 +61,7 @@ import com.helger.phoxtrot.xslt.compile.XPathExpr;
 import com.helger.phoxtrot.xslt.pkg.PackageModel;
 import com.helger.phoxtrot.xslt.pkg.PackageUnit;
 import com.helger.phoxtrot.xslt.runtime.XsltTransformer;
+import com.helger.phoxtrot.xslt.schema.HostSchemaSets;
 import com.helger.phoxtrot.xslt.stream.StreamVerdicts;
 import com.helger.phoxtrot.xslt.tree.XslElement;
 import com.helger.phoxtrot.xslt.tree.XslModule;
@@ -135,6 +136,7 @@ public final class CompiledStylesheet implements XsltExecutable
   private final ICommonsList <XslModule> m_aModules = new CommonsArrayList <> ();
   private boolean m_bPackage;
   private IXdmSchemaSet m_aSchemaSet;
+  private HostSchemaSets m_aHostSchemaSets;
   private boolean m_bStripInputTypeAnnotations;
   private final ICommonsSet <XdmQName> m_aExposedTemplates = new CommonsHashSet <> ();
   private final ICommonsSet <XdmQName> m_aPrivateModes = new CommonsHashSet <> ();
@@ -219,6 +221,29 @@ public final class CompiledStylesheet implements XsltExecutable
   public void setSchemaSet (@Nullable final IXdmSchemaSet aSchemaSet)
   {
     m_aSchemaSet = aSchemaSet;
+  }
+
+  /**
+   * Get the schemas the host offers for validation beyond the imported ones.
+   *
+   * @return The host schemas, or <code>null</code> if the stylesheet is not
+   *         schema-aware or the host offers none.
+   */
+  @Nullable
+  public HostSchemaSets getHostSchemaSets ()
+  {
+    return m_aHostSchemaSets;
+  }
+
+  /**
+   * Set the schemas the host offers for validation beyond the imported ones.
+   *
+   * @param aHostSchemaSets
+   *        The host schemas, or <code>null</code> for none.
+   */
+  public void setHostSchemaSets (@Nullable final HostSchemaSets aHostSchemaSets)
+  {
+    m_aHostSchemaSets = aHostSchemaSets;
   }
 
   /**
@@ -724,28 +749,6 @@ public final class CompiledStylesheet implements XsltExecutable
   }
 
   /**
-   * Get the global context item declaration.
-   *
-   * @return The declaration, or <code>null</code> if there is none.
-   */
-  @Nullable
-  public GlobalContextItem getGlobalContextItem ()
-  {
-    return m_aGlobalContextItem;
-  }
-
-  /**
-   * Set the global context item declaration.
-   *
-   * @param aDecl
-   *        The declaration. May be <code>null</code>.
-   */
-  public void setGlobalContextItem (@Nullable final GlobalContextItem aDecl)
-  {
-    m_aGlobalContextItem = aDecl;
-  }
-
-  /**
    * Get the document scopes of the library packages that strip whitespace
    * differently from the top-level package (XSLT 3.0 section 4.4), filled
    * during compilation.
@@ -772,6 +775,28 @@ public final class CompiledStylesheet implements XsltExecutable
   {
     // Optimisation: no lookup in the common case of a single package
     return m_aDocumentScopes.isEmpty () ? null : m_aDocumentScopes.get (aUnit);
+  }
+
+  /**
+   * Get the global context item declaration.
+   *
+   * @return The declaration, or <code>null</code> if there is none.
+   */
+  @Nullable
+  public GlobalContextItem getGlobalContextItem ()
+  {
+    return m_aGlobalContextItem;
+  }
+
+  /**
+   * Set the global context item declaration.
+   *
+   * @param aDecl
+   *        The declaration. May be <code>null</code>.
+   */
+  public void setGlobalContextItem (@Nullable final GlobalContextItem aDecl)
+  {
+    m_aGlobalContextItem = aDecl;
   }
 
   /**
