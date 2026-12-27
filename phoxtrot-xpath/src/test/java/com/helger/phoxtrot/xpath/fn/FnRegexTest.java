@@ -310,4 +310,22 @@ public final class FnRegexTest
     assertEquals ("<non-match>a</non-match><match>1</match><non-match>\u0897</non-match>",
                   _analyze ("analyze-string('a1' || " + sNew + ", '\\d')"));
   }
+
+  /**
+   * Case variants of the 'i' flag as F&amp;O 3.1 section 5.6.2 defines them (lower-case or upper-case
+   * equal), not as a case folding. Ported from go-xslt (TestCaseVariantsMatchDefinition, v0.5.2),
+   * Apache 2.0.
+   */
+  @Test
+  public void testCaseInsensitiveVariants ()
+  {
+    FnTestHelper.assertTyped ("boolean:true", "matches('\u0131', 'i', 'i')");
+    FnTestHelper.assertTyped ("boolean:true", "matches('I', '\u0131', 'i')");
+    FnTestHelper.assertTyped ("boolean:false", "matches('\u0130', 'i', 'i')");
+    FnTestHelper.assertTyped ("boolean:false", "matches('\u03F4', '\u03D1', 'i')");
+    FnTestHelper.assertTyped ("boolean:true", "matches('\u03B8', '\u03D1', 'i')");
+    FnTestHelper.assertTyped ("boolean:true", "matches('\u03F4', '[\u03B8]', 'i')");
+    FnTestHelper.assertTyped ("boolean:false", "matches('\u03F4', '[\u03D1]', 'i')");
+    FnTestHelper.assertTyped ("boolean:true", "matches('\u212A', '[a-z]', 'i')");
+  }
 }

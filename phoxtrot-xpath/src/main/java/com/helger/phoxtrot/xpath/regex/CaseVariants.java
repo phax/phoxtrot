@@ -17,21 +17,29 @@
 package com.helger.phoxtrot.xpath.regex;
 
 import java.util.Arrays;
+import java.util.Locale;
 
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import com.helger.annotation.concurrent.Immutable;
 import com.helger.annotation.style.PresentForCodeCoverage;
+import com.helger.base.array.ArrayHelper;
+import com.helger.collection.commons.CommonsHashMap;
+import com.helger.collection.commons.ICommonsMap;
 import com.helger.collection.map.IntObjectMap;
 
 /**
  * The case variants of a character for the 'i' flag of the XPath regular
- * expression functions (F&amp;O 3.1 section 5.6.2): two characters match
- * case-insensitively if they have the same simple case folding. The folding is
- * derived from the JDK case mappings as <code>lower(upper(c))</code>, with the
- * Turkic dotted and dotless i excluded (Unicode simple case folding leaves
- * both alone). Characters that are not assigned in Unicode 15.0 have no case
- * variants, so that a newer JDK does not add any.
+ * expression functions (F&amp;O 3.1 section 5.6.2): C2 is a case variant of C1 if
+ * <code>fn:lower-case(C1) eq fn:lower-case(C2)</code> or
+ * <code>fn:upper-case(C1) eq fn:upper-case(C2)</code>. The relation is not
+ * transitive (U+03D1 is a variant of U+03B8, which is one of U+03F4, but
+ * U+03D1 and U+03F4 are none of each other), so every character has its own
+ * set. The case mappings are those of <code>fn:lower-case</code> and
+ * <code>fn:upper-case</code> (full mappings of the JDK per code point, U+037F
+ * and U+03F3 unmapped). Characters that are not assigned in Unicode 15.0 have
+ * no case variants, so that a newer JDK does not add any.
  *
  * @author Philip Helger
  */
@@ -47,66 +55,141 @@ final class CaseVariants
   {}
 
   /**
-   * Lazily initialised table of the case variant classes, built on first use
-   * of {@link CaseVariants#getVariants(int)}.
+   * Lazily initialised table of the case variants, built on first use of
+   * {@link CaseVariants#getVariants(int)}.
    */
   @Immutable
   private static final class Holder
   {
-    // For every code point with case variants: all members of its class
+    // For every code point with case variants: the code point and its variants
     static final IntObjectMap <int []> VARIANTS = _build ();
 
     /**
-     * @return The simple case folding of the code point as
-     *         <code>lower(upper(c))</code> of the JDK; the Turkic U+0130 and
-     *         U+0131 fold to themselves.
+     * @return The case mapping of one code point as <code>fn:lower-case</code>
+     *         or <code>fn:upper-case</code> gives it (the GREEK YOT pair
+     *         U+037F/U+03F3 unmapped, as there).
      */
-    private static int _fold (final int c)
+    @NonNull
+    private static String _map (final int c, final boolean bUpper)
     {
-      if (c == 0x130 || c == 0x131)
-        return c;
-      return Character.toLowerCase (Character.toUpperCase (c));
+      final String s = new String (Character.toChars (c));
+      if (c == 0x037F || c == 0x03F3)
+        return s;
+      return bUpper ? s.toUpperCase (Locale.ROOT) : s.toLowerCase (Locale.ROOT);
     }
 
     /**
-     * Group all code points by their folding: every code point whose folding
-     * differs from itself joins the class of its folding, if neither is
-     * unassigned (<code>Cn</code>) in {@link UnicodeCategories}. Runs once
-     * over all code points, on first use of {@link #VARIANTS}.
+     * Add a code point to the group of a mapped string.
+     */
+    private static void _addToGroup (@NonNull final ICommonsMap <String, int []> aGroups,
+                                     @NonNull final String sKey,
+                                     final int c)
+    {
+      final int [] aOld = aGroups.get (sKey);
+      if (aOld == null)
+        aGroups.put (sKey, new int [] { c });
+      else
+      {
+        final int [] aNew = Arrays.copyOf (aOld, aOld.length + 1);
+        aNew[aOld.length] = c;
+        aGroups.put (sKey, aNew);
+      }
+    }
+
+    /**
+     * @return <code>true</code> for a code point that can have case variants:
+     *         assigned in Unicode 15.0 ({@link UnicodeCategories}), no
+     *         surrogate and no private use character.
+     */
+    private static boolean _isCandidate (final int c)
+    {
+      final String sCat = UnicodeCategories.getCategory (c);
+      return !"Cn".equals (sCat) && !"Cs".equals (sCat) && !"Co".equals (sCat);
+    }
+
+    /**
+     * @return The members of both arrays without duplicates, unsorted.
+     */
+    @NonNull
+    private static int [] _union (@NonNull final int [] a, @Nullable final int [] b)
+    {
+      if (b == null)
+        return a;
+      int [] ret = a;
+      for (final int x : b)
+        if (!ArrayHelper.contains (ret, x))
+        {
+          ret = Arrays.copyOf (ret, ret.length + 1);
+          ret[ret.length - 1] = x;
+        }
+      return ret;
+    }
+
+    /**
+     * @param sMapped
+     *        The lower-case or upper-case mapping of a code point.
+     * @param bUpper
+     *        Whether it is the upper-case mapping.
+     * @return The code point of the mapping if it is a single candidate code
+     *         point that the same mapping keeps (so it is a case variant of the
+     *         mapped one), -1 otherwise.
+     */
+    private static int _getSelfMapped (@NonNull final String sMapped, final boolean bUpper)
+    {
+      if (sMapped.codePointCount (0, sMapped.length ()) != 1)
+        return -1;
+      final int x = sMapped.codePointAt (0);
+      return _isCandidate (x) && _map (x, bUpper).equals (sMapped) ? x : -1;
+    }
+
+    /**
+     * Group all candidate code points by their lower-case and by their
+     * upper-case mapping (only those that the mapping changes), then give each
+     * one the members of its two groups and the code points its mappings are,
+     * where those map to themselves. Runs once over all code points, on first
+     * use of {@link #VARIANTS}.
      *
-     * @return A map from every member of a class (the folding first, then the
-     *         other members in code point order) to the shared array of all
-     *         members. Code points without case variants are absent.
+     * @return A map from every code point with case variants to the sorted
+     *         array of the code point and its variants. Code points without
+     *         case variants are absent.
      */
     @NonNull
     private static IntObjectMap <int []> _build ()
     {
-      final IntObjectMap <int []> aClasses = new IntObjectMap <> ();
+      final ICommonsMap <String, int []> aByLower = new CommonsHashMap <> ();
+      final ICommonsMap <String, int []> aByUpper = new CommonsHashMap <> ();
       for (int c = 0; c <= Character.MAX_CODE_POINT; ++c)
-      {
-        final int nFold = _fold (c);
-        // Only characters of Unicode 15.0, the version of UnicodeCategories,
-        // so that the result does not depend on the JDK
-        if (nFold != c && !"Cn".equals (UnicodeCategories.getCategory (c)) &&
-            !"Cn".equals (UnicodeCategories.getCategory (nFold)))
+        if (_isCandidate (c))
         {
-          final int [] aOld = aClasses.get (nFold);
-          final int [] aNew;
-          if (aOld == null)
-            aNew = new int [] { nFold, c };
-          else
-          {
-            aNew = Arrays.copyOf (aOld, aOld.length + 1);
-            aNew[aOld.length] = c;
-          }
-          aClasses.put (nFold, aNew);
+          final String sChar = new String (Character.toChars (c));
+          final String sLower = _map (c, false);
+          if (!sLower.equals (sChar))
+            _addToGroup (aByLower, sLower, c);
+          final String sUpper = _map (c, true);
+          if (!sUpper.equals (sChar))
+            _addToGroup (aByUpper, sUpper, c);
         }
-      }
       final IntObjectMap <int []> ret = new IntObjectMap <> ();
-      aClasses.forEach ( (nFold, aClass) -> {
-        for (final int c : aClass)
-          ret.put (c, aClass);
-      });
+      for (int c = 0; c <= Character.MAX_CODE_POINT; ++c)
+        if (_isCandidate (c))
+        {
+          final String sLower = _map (c, false);
+          final String sUpper = _map (c, true);
+          int [] aSet = new int [] { c };
+          aSet = _union (aSet, aByLower.get (sLower));
+          aSet = _union (aSet, aByUpper.get (sUpper));
+          final int nLowerSelf = _getSelfMapped (sLower, false);
+          if (nLowerSelf >= 0)
+            aSet = _union (aSet, new int [] { nLowerSelf });
+          final int nUpperSelf = _getSelfMapped (sUpper, true);
+          if (nUpperSelf >= 0)
+            aSet = _union (aSet, new int [] { nUpperSelf });
+          if (aSet.length > 1)
+          {
+            Arrays.sort (aSet);
+            ret.put (c, aSet);
+          }
+        }
       return ret;
     }
   }
@@ -115,8 +198,8 @@ final class CaseVariants
    * @param c
    *        A code point.
    * @return All code points that match <code>c</code> case-insensitively,
-   *         including <code>c</code> itself; an empty array if there is no
-   *         other one.
+   *         including <code>c</code> itself, in code point order; an empty
+   *         array if there is no other one.
    */
   @NonNull
   static int [] getVariants (final int c)

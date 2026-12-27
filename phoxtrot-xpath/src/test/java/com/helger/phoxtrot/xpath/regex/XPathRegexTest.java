@@ -16,6 +16,7 @@
  */
 package com.helger.phoxtrot.xpath.regex;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
@@ -27,6 +28,7 @@ import java.util.regex.Pattern;
 
 import org.junit.Test;
 
+import com.helger.base.array.ArrayHelper;
 import com.helger.phoxtrot.xpath.XPathException;
 
 /**
@@ -110,9 +112,39 @@ public final class XPathRegexTest
     final int [] aK = CaseVariants.getVariants ('k');
     assertEquals (3, aK.length);
     assertEquals (0, CaseVariants.getVariants ('1').length);
-    // Dotted and dotless i are not folded together with i
-    for (final int c : CaseVariants.getVariants ('i'))
-      assertTrue (c == 'i' || c == 'I');
+  }
+
+  /**
+   * The case variants of F&amp;O 3.1 section 5.6.2 (lower-case or upper-case equal), which are not
+   * the classes of a case folding. Ported from go-xslt (TestCaseVariantsMatchDefinition and the
+   * exception table of regex_set.go, v0.5.2), Apache 2.0.
+   */
+  @Test
+  public void testCaseVariantsByDefinition ()
+  {
+    // Dotless i: upper-case I like i
+    assertArrayEquals (new int [] { 'I', 'i', 0x131 }, CaseVariants.getVariants ('i'));
+    assertArrayEquals (new int [] { 'I', 'i', 0x131 }, CaseVariants.getVariants (0x131));
+    // Dotted capital I: lower-case is two characters, no variant
+    assertEquals (0, CaseVariants.getVariants (0x130).length);
+    // Theta symbol and capital theta symbol are variants of theta, not of each other
+    assertArrayEquals (new int [] { 0x398, 0x3B8, 0x3D1 }, CaseVariants.getVariants (0x3D1));
+    assertArrayEquals (new int [] { 0x398, 0x3B8, 0x3F4 }, CaseVariants.getVariants (0x3F4));
+    assertArrayEquals (new int [] { 0x398, 0x3B8, 0x3D1, 0x3F4 }, CaseVariants.getVariants (0x3B8));
+    // Same full upper-case mapping
+    assertArrayEquals (new int [] { 0x390, 0x1FD3 }, CaseVariants.getVariants (0x390));
+    assertArrayEquals (new int [] { 0xFB05, 0xFB06 }, CaseVariants.getVariants (0xFB06));
+    // Not mapped by fn:upper-case/fn:lower-case
+    assertEquals (0, CaseVariants.getVariants (0x37F).length);
+  }
+
+  @Test
+  public void testCaseVariantsSymmetric ()
+  {
+    for (int c = 0; c <= Character.MAX_CODE_POINT; ++c)
+      for (final int v : CaseVariants.getVariants (c))
+        assertTrue (Integer.toHexString (c) + " / " + Integer.toHexString (v),
+                    ArrayHelper.contains (CaseVariants.getVariants (v), c));
   }
 
   @Test

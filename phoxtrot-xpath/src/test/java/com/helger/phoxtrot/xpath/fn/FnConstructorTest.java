@@ -84,4 +84,19 @@ public final class FnConstructorTest
     assertXPathError ("FORG0001", "xs:IDREFS('1a')");
     assertXPathError ("XPTY0004", "xs:NMTOKENS(1)");
   }
+
+  /**
+   * Cast error codes of F&amp;O 3.1 section 19: a duration too large to be represented is FODT0002
+   * (section 19.2), a value no member type of xs:numeric takes is FORG0001 (section 19.3.5).
+   * Ported from go-xslt (TestCastCorrections and TestTypeAndNameErrors, v0.5.2), Apache 2.0.
+   */
+  @Test
+  public void testCastCorrections ()
+  {
+    FnTestHelper.assertXPathError ("FODT0002", "xs:duration('P999999999999999999999Y')");
+    FnTestHelper.assertXPathError ("FORG0001", "xs:numeric('x')");
+    FnTestHelper.assertXPathError ("FORG0001", "xs:numeric(xs:date('2000-01-01'))");
+    FnTestHelper.assertTyped ("boolean:true", "xs:numeric('1') instance of xs:double");
+    FnTestHelper.assertTyped ("boolean:false", "xs:date('2000-01-01') castable as xs:numeric");
+  }
 }
