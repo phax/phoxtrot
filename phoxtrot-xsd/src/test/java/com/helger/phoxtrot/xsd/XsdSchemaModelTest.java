@@ -177,6 +177,42 @@ public final class XsdSchemaModelTest
     assertEquals ("[a, b]", ((XsdSimpleTypeView) s.getType (_t ("Kind"))).getEnumeration ().toString ());
   }
 
+  /**
+   * The model names every built-in type of the schema's version: the built-in
+   * lists and xs:anySimpleType too, xs:anyType as the one view of the ur-type,
+   * no xs:untypedAtomic (an XDM type), and no 1.1-only type in a 1.0 schema
+   * (go-xslt 1862fee).
+   */
+  @Test
+  public void testBuiltinTypes ()
+  {
+    final String sSchema = "<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\"/>";
+    final Compiled a10 = XsdTestSupport.compile (sSchema, null, EXsdVersion.V10);
+    final Compiled a11 = XsdTestSupport.compile (sSchema, null, EXsdVersion.V11);
+    final XsdSchemaView s10 = a10.schema ().getView ();
+    final XsdSchemaView s11 = a11.schema ().getView ();
+    for (final XsdSchemaView s : new XsdSchemaView [] { s10, s11 })
+    {
+      final XsdSimpleTypeView aTokens = (XsdSimpleTypeView) s.getType (_xs ("NMTOKENS"));
+      assertNotNull (aTokens);
+      assertSame (EXsdVariety.LIST, aTokens.getVariety ());
+      assertEquals (_xs ("NMTOKEN"), aTokens.getItemType ().getName ());
+      assertNotNull (s.getType (_xs ("IDREFS")));
+      assertNotNull (s.getType (_xs ("ENTITIES")));
+      assertNotNull (s.getType (_xs ("anySimpleType")));
+      assertNotNull (s.getType (_xs ("duration")));
+      assertSame (s.getType (_xs ("int")), s.getType (_xs ("int")));
+      assertSame (s.getType (_xs ("anyType")), s.getType (_xs ("anyType")));
+      assertNull (s.getType (_xs ("untypedAtomic")));
+      assertNull (s.getType (_xs ("nonesuch")));
+    }
+    for (final String sLocal : new String [] { "dateTimeStamp", "dayTimeDuration", "error" })
+    {
+      assertNull (sLocal, s10.getType (_xs (sLocal)));
+      assertNotNull (sLocal, s11.getType (_xs (sLocal)));
+    }
+  }
+
   @Test
   public void testContentModelCardinalityAndAttributes () throws IOException
   {

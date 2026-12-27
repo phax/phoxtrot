@@ -771,11 +771,46 @@ final class XsdInstanceValidator
     final String sXsiType = XsdNodes.attrNS (aElement, XsdConstants.NS_XSI, "type");
     if (sXsiType != null)
     {
-      validateAsType (aRun, resolveInstanceType (aRun, aElement, sXsiType), aElement);
-      return false;
+      IXsdType aType = null;
+      try
+      {
+        aType = resolveInstanceType (aRun, aElement, sXsiType);
+      }
+      catch (final XsdInvalidException ex)
+      {
+        // An xsi:type that resolves to no type gives no governing type
+        // definition, so the element stays laxly assessed (XSD 1.1 section
+        // 3.3.4.6, 1.0 section 3.3.4 Schema-Validity Assessment (Element)
+        // clause 2); cvc-elt.4.2 belongs to an element with a declaration
+      }
+      if (aType != null)
+      {
+        validateAsType (aRun, aType, aElement);
+        return false;
+      }
     }
     _laxAssessAttributes (aRun, aElement);
     return true;
+  }
+
+  /**
+   * Validate an element against the global declaration of its name, which
+   * governs it because a strict or lax wildcard took it, through lax
+   * assessment or as a member of a substitution group: an abstract declaration
+   * cannot govern an element (cvc-elt.2).
+   *
+   * @throws XsdInvalidException
+   *         if the element is not valid
+   */
+  private static void _validateAgainstGlobal (@NonNull final XsdValidationRun aRun,
+                                              @NonNull final XsdElementDecl aGlobal,
+                                              @NonNull final IXdmNode aElement,
+                                              @NonNull final ICommonsMap <XsdName, KeyTable> aScopes)
+  {
+    if (aGlobal.m_bAbstract)
+      throw _stamp (XsdCompiler.invalid ("cvc-elt.2", "abstract element " + aGlobal.m_aName + " cannot appear directly"),
+                    aElement);
+    validateElementAgainst (aRun, aGlobal, aElement, aScopes, null);
   }
 
   /** One level of the iterative walk of {@link #_laxAssessSubtree}: an element and the next child to look at. */
@@ -821,7 +856,7 @@ final class XsdInstanceValidator
         continue;
       final XsdElementDecl aGlobal = aRun.getSchema ().m_aElements.get (nameOf (aKid));
       if (aGlobal != null)
-        validateElementAgainst (aRun, aGlobal, aKid, aScopes, null);
+        _validateAgainstGlobal (aRun, aGlobal, aKid, aScopes);
       else
         if (_laxAssessOwn (aRun, aKid))
           aStack.add (new LaxFrame (aKid));
@@ -1041,7 +1076,7 @@ final class XsdInstanceValidator
         }
         try
         {
-          validateElementAgainst (aRun, aGlobal, aKid, aScopes, null);
+          _validateAgainstGlobal (aRun, aGlobal, aKid, aScopes);
         }
         catch (final XsdInvalidException ex)
         {

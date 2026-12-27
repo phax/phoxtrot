@@ -399,12 +399,24 @@ final class XsdCompiler
   /**
    * go-xslt <code>attrGroupRestrictsOK</code>: the restriction reading of
    * src-redefine.7.2.2 - the redefined attributeGroup may drop nothing
-   * required, add nothing new, and must preserve fixed values.
+   * required, add nothing the original's wildcard does not admit, and must
+   * preserve fixed values (compared as values); its wildcard must be a subset
+   * of the original's with a processContents at least as strong (1.0 section
+   * 3.4.6 derivation-ok-restriction clauses 2 to 4).
    */
-  private static void _attrGroupRestrictsOK (@NonNull final XsdAttributeGroup aNew,
-                                             @NonNull final XsdAttributeGroup aOrig,
-                                             @NonNull final XsdName aName)
+  private void _attrGroupRestrictsOK (@NonNull final XsdAttributeGroup aNew,
+                                      @NonNull final XsdAttributeGroup aOrig,
+                                      @NonNull final XsdName aName)
   {
+    final XsdWildcard aNW = aNew.m_aWildcard;
+    final XsdWildcard aOW = aOrig.m_aWildcard;
+    if (aNW != null &&
+        (aOW == null ||
+         !XsdRestrictionChecker.nsSubset (aNW, aOW, m_eVersion) ||
+         XsdWildcard.processRank (aNW.m_sProcess) < XsdWildcard.processRank (aOW.m_sProcess) ||
+         !XsdComponentChecks._wcNameSubsetOK (aNW, aOW)))
+      throw invalid ("src-redefine.7.2.2",
+                     "the wildcard of the redefined attributeGroup " + aName + " is not a restriction of the original's");
     final ICommonsMap <XsdName, XsdAttributeUse> aByName = new CommonsHashMap <> ();
     for (final XsdAttributeUse aUse : aOrig.m_aUses)
       aByName.put (aUse.m_aDecl.m_aName, aUse);
@@ -420,7 +432,7 @@ final class XsdCompiler
       final XsdAttributeUse aOU = aByName.get (aUse.m_aDecl.m_aName);
       if (aOU == null)
       {
-        if (aOrig.m_aWildcard == null)
+        if (aOW == null || !aOW.matches (aUse.m_aDecl.m_aName))
           throw invalid ("src-redefine.7.2.2",
                          "redefined attributeGroup " + aName + " adds attribute " + aUse.m_aDecl.m_aName);
         continue;
@@ -438,7 +450,14 @@ final class XsdCompiler
                                              aUse.m_aDecl.m_aName +
                                              " to one not derived from the original");
       if (aOU.m_bHasFixed)
-        if (aUse.m_bHasDefault || !aUse.m_bHasFixed || !XsdLexHelper.lexEqualCollapsed (aUse.m_sFixed, aOU.m_sFixed))
+        if (aUse.m_bHasDefault ||
+            !aUse.m_bHasFixed ||
+            !XsdSimpleTypeValidator.sameFixed (aOU.m_aDecl.m_aType,
+                                               aUse.m_sFixed,
+                                               aUse.m_aValueConstraintScope,
+                                               aOU.m_sFixed,
+                                               aOU.m_aValueConstraintScope,
+                                               m_eVersion))
           throw invalid ("src-redefine.7.2.2",
                          "redefined attributeGroup " +
                                                aName +
@@ -1318,6 +1337,41 @@ final class XsdCompiler
     }
   }
 
+  /**
+   * The built-in simple type of a local name in the XML Schema namespace, as a
+   * reference in a schema of the version resolves it: the 1.1-only types do
+   * not exist in 1.0.
+   *
+   * @param sLocal
+   *        The local name.
+   * @param eVersion
+   *        The XSD version of the schema.
+   * @return A new type (xs:error the shared one), or <code>null</code> if the
+   *         name is no built-in simple type of the version.
+   */
+  @Nullable
+  static XsdSimpleType builtinSimpleType (@NonNull final String sLocal, @NonNull final EXsdVersion eVersion)
+  {
+    if (eVersion == EXsdVersion.V10 && isXsd11OnlyBuiltin (sLocal))
+      return null;
+    if ("error".equals (sLocal))
+      return XsdSimpleType.ERROR;
+    final XsdSimpleType aList = builtinList (sLocal);
+    if (aList != null)
+      return aList;
+    final EAtomicType eAtom = builtinAtom (sLocal);
+    if (eAtom == null)
+      return null;
+    final XsdSimpleType ret = XsdSimpleType.builtin (eAtom);
+    if (eAtom == EAtomicType.DATE_TIME_STAMP)
+    {
+      // dateTimeStamp carries {explicitTimezone: required, fixed}
+      ret.m_aFacets.m_sExplicitTZ = "required";
+      ret.m_aFacets.m_aFixed.add ("explicitTimezone");
+    }
+    return ret;
+  }
+
   /** @return <code>true</code> if the local name is an XSD 1.1-only built-in. */
   static boolean isXsd11OnlyBuiltin (@NonNull final String sLocal)
   {
@@ -1339,23 +1393,9 @@ final class XsdCompiler
     {
       if (isXsd10 () && isXsd11OnlyBuiltin (n.local ()))
         throw invalid ("src-resolve", "xs:" + n.local () + " is an XSD 1.1 type");
-      if ("error".equals (n.local ()))
-        return XsdSimpleType.ERROR;
-      final XsdSimpleType aList = builtinList (n.local ());
-      if (aList != null)
-        return aList;
-      final EAtomicType eAtom = builtinAtom (n.local ());
-      if (eAtom != null)
-      {
-        final XsdSimpleType aST = XsdSimpleType.builtin (eAtom);
-        if (eAtom == EAtomicType.DATE_TIME_STAMP)
-        {
-          // dateTimeStamp carries {explicitTimezone: required, fixed}
-          aST.m_aFacets.m_sExplicitTZ = "required";
-          aST.m_aFacets.m_aFixed.add ("explicitTimezone");
-        }
-        return aST;
-      }
+      final XsdSimpleType aBuiltin = builtinSimpleType (n.local (), m_eVersion);
+      if (aBuiltin != null)
+        return aBuiltin;
       if ("anyType".equals (n.local ()))
         return XsdComplexType.anyType ();
       // The XSD namespace is not closed to user declarations: the schema for

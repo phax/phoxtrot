@@ -1,0 +1,1 @@
+<schema xmlns="http://www.w3.org/2001/XMLSchema" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:t="t" xmlns:u="u" xmlns:vc="http://www.w3.org/2007/XMLSchema-versioning" targetNamespace="t" ><redefine schemaLocation="b.xsd"><group name="g"><all><element name="a" minOccurs="3" maxOccurs="5"/><element name="b" minOccurs="1" maxOccurs="2"/></all></group></redefine></schema>

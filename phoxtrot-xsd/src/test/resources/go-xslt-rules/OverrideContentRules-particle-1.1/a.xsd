@@ -1,0 +1,1 @@
+<schema xmlns="http://www.w3.org/2001/XMLSchema" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:t="t" xmlns:u="u" xmlns:vc="http://www.w3.org/2007/XMLSchema-versioning" targetNamespace="t" ><override schemaLocation="b.xsd"><sequence/></override></schema>

@@ -21,6 +21,7 @@ import org.jspecify.annotations.NonNull;
 import com.helger.annotation.concurrent.NotThreadSafe;
 import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.ICommonsList;
+import com.helger.collection.commons.ICommonsSet;
 
 /**
  * An <code>xs:any</code> or <code>xs:anyAttribute</code> - go-xslt
@@ -95,10 +96,17 @@ final class XsdWildcard implements IXsdTerm
    *        Namespace URI, empty for none.
    * @return <code>true</code> if the namespace constraint (positive part plus
    *         <code>@notNamespace</code>, ignoring <code>@notQName</code>)
-   *         admits the namespace.
+   *         admits the namespace; a union if one of its parts does.
    */
   boolean admitsNamespace (@NonNull final String sNS)
   {
+    if (m_aParts.isNotEmpty ())
+    {
+      for (final XsdWildcard aPart : m_aParts)
+        if (aPart.admitsNamespace (sNS))
+          return true;
+      return false;
+    }
     if (m_aNotNS.contains (sNS))
       return false;
     switch (m_sNsMode)
@@ -113,16 +121,92 @@ final class XsdWildcard implements IXsdTerm
   }
 
   /**
+   * @return <code>true</code> if the namespace constraint admits a namespace
+   *         that it does not name (neither as list member, nor as
+   *         <code>##other</code> target namespace, nor in
+   *         <code>@notNamespace</code>) and that is not absent. Whether a
+   *         wildcard admits such a namespace depends on nothing else, so one
+   *         answer stands for all of them.
+   */
+  boolean admitsUnnamedNamespace ()
+  {
+    if (m_aParts.isNotEmpty ())
+    {
+      for (final XsdWildcard aPart : m_aParts)
+        if (aPart.admitsUnnamedNamespace ())
+          return true;
+      return false;
+    }
+    return NS_ANY.equals (m_sNsMode) || NS_OTHER.equals (m_sNsMode);
+  }
+
+  /**
+   * Add the namespaces this wildcard names (list members, <code>##other</code>
+   * target namespace, <code>@notNamespace</code>), also those of the parts of
+   * a union.
+   *
+   * @param aTarget
+   *        The set to add to. Modified.
+   */
+  void collectNamedNamespaces (@NonNull final ICommonsSet <String> aTarget)
+  {
+    for (final XsdWildcard aPart : m_aParts)
+      aPart.collectNamedNamespaces (aTarget);
+    aTarget.addAll (m_aNamespaces);
+    aTarget.addAll (m_aNotNS);
+    aTarget.add (m_sTargetNS);
+  }
+
+  /**
+   * go-xslt <code>excludesDefined</code>: whether <code>##defined</code> is
+   * among the disallowed names. A union excludes it only where every part
+   * does (XSD 1.1 Part 1, 3.10.6.3), also through nested unions.
+   *
+   * @return <code>true</code> if <code>##defined</code> is excluded.
+   */
+  boolean excludesDefined ()
+  {
+    if (m_aParts.isEmpty ())
+      return m_bNotDefined;
+    for (final XsdWildcard aPart : m_aParts)
+      if (!aPart.excludesDefined ())
+        return false;
+    return true;
+  }
+
+  /**
+   * Add the names excluded by <code>@notQName</code> of this wildcard and of
+   * the parts of a union.
+   *
+   * @param aTarget
+   *        The list to add to. Modified.
+   */
+  void collectNotNames (@NonNull final ICommonsList <XsdName> aTarget)
+  {
+    for (final XsdWildcard aPart : m_aParts)
+      aPart.collectNotNames (aTarget);
+    aTarget.addAll (m_aNotNames);
+  }
+
+  /**
    * @param aName
    *        The expanded name.
    * @param bUseDefined
    *        Whether the <code>##defined</code> exclusion applies.
-   * @return <code>true</code> if this (non-union) wildcard admits the name.
+   * @return <code>true</code> if this wildcard admits the name. A union admits
+   *         a name unless every part excludes it; <code>##defined</code>
+   *         applies in a union only where every part carries it.
    */
   boolean admits (@NonNull final XsdName aName, final boolean bUseDefined)
   {
     if (m_aParts.isNotEmpty ())
-      return matches (aName);
+    {
+      final boolean bPartsUseDefined = bUseDefined && excludesDefined ();
+      for (final XsdWildcard aPart : m_aParts)
+        if (aPart.admits (aName, bPartsUseDefined))
+          return true;
+      return false;
+    }
     final String sNS = aName.space ();
     if (m_aNotNS.contains (sNS))
       return false;
@@ -148,26 +232,11 @@ final class XsdWildcard implements IXsdTerm
    *
    * @param aName
    *        The expanded name.
-   * @return <code>true</code> if the wildcard admits the name. A union admits
-   *         a name unless every operand excludes it; <code>##defined</code>
-   *         survives the union only when every operand carries it.
+   * @return <code>true</code> if the wildcard admits the name, see
+   *         {@link #admits(XsdName, boolean)}.
    */
   boolean matches (@NonNull final XsdName aName)
   {
-    if (m_aParts.isNotEmpty ())
-    {
-      boolean bAllDefined = true;
-      for (final XsdWildcard aPart : m_aParts)
-        if (!aPart.m_bNotDefined)
-        {
-          bAllDefined = false;
-          break;
-        }
-      for (final XsdWildcard aPart : m_aParts)
-        if (aPart.admits (aName, bAllDefined))
-          return true;
-      return false;
-    }
     return admits (aName, true);
   }
 

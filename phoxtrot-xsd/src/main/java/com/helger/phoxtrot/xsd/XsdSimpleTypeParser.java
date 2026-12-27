@@ -626,7 +626,17 @@ final class XsdSimpleTypeParser
         final String sBV = _scalarFacet (b.m_aFacets, sName);
         final String sDV = _scalarFacet (f, sName);
         if (sBV != null && sDV != null && !sDV.equals (sBV))
+        {
+          // Datatypes 1.1 sections 4.3.7 to 4.3.10: a bound is a value, so a
+          // fixed bound may be written again in another form (3 and 3.0)
+          if (sName.endsWith ("clusive"))
+          {
+            final Integer aCmp = XsdValueCompare.compareLexical (sDV, sBV, ePrim);
+            if (aCmp != null && aCmp.intValue () == 0)
+              continue;
+          }
           throw XsdCompiler.invalid ("", "facet " + sName + " is fixed to " + XsdLexHelper.quote (sBV) + " in the base type");
+        }
       }
       b = b.m_aBase;
     }

@@ -433,42 +433,67 @@ final class XsdAssertions
   }
 
   /**
-   * The typed <code>$value</code> of a list: the sequence of typed items.
+   * The typed <code>$value</code> of a list: the sequence of typed items. An
+   * item of a union type has the type of the member that takes it (Datatypes
+   * 1.1 section 2.4.1.3, Structures 1.1 section 3.13.4.1).
    *
    * @param aItems
    *        The list items.
-   * @param ePrim
-   *        The primitive of the item type. May be <code>null</code>.
+   * @param aItemType
+   *        The item type. May be <code>null</code>.
+   * @param eVersion
+   *        The XSD version of the schema.
    * @return The typed value.
    */
   @NonNull
-  static XdmSequence typedListValue (@NonNull final ICommonsList <String> aItems, @Nullable final EAtomicType ePrim)
+  static XdmSequence typedListValue (@NonNull final ICommonsList <String> aItems,
+                                     @Nullable final XsdSimpleType aItemType,
+                                     @NonNull final EXsdVersion eVersion)
   {
     final ICommonsList <IXdmItem> aSeq = new CommonsArrayList <> (aItems.size ());
-    for (final String sItem : aItems)
-      aSeq.add (_typedSimpleValue (sItem, ePrim));
+    if (aItemType != null && aItemType.m_eVariety == EXsdVariety.UNION)
+    {
+      for (final String sItem : aItems)
+        for (final IXdmItem aItem : typedValueOf (aItemType, sItem, eVersion))
+          aSeq.add (aItem);
+    }
+    else
+    {
+      final EAtomicType ePrim = aItemType == null ? null : aItemType.resolvePrim ();
+      for (final String sItem : aItems)
+        aSeq.add (_typedSimpleValue (sItem, ePrim));
+    }
     return XdmSequence.of (aSeq);
   }
 
   /**
    * go-xslt <code>typedValueOf</code>: the typed <code>$value</code> of a
-   * simple-typed lexical - an atomic, a sequence of typed items for a list, or
-   * the accepting member's reading for a union.
+   * simple-typed lexical - an atomic, a sequence of typed items for a list
+   * (see {@link #typedListValue}), or the accepting member's reading for a
+   * union (the items of a list member).
+   *
+   * @param aType
+   *        The simple type.
+   * @param sRaw
+   *        The lexical, before white space processing.
+   * @param eVersion
+   *        The XSD version of the schema.
+   * @return The typed value.
    */
   @NonNull
-  private static XdmSequence _typedValueOf (@NonNull final XsdSimpleType aType,
-                                            @NonNull final String sRaw,
-                                            @NonNull final EXsdVersion eVersion)
+  static XdmSequence typedValueOf (@NonNull final XsdSimpleType aType,
+                                   @NonNull final String sRaw,
+                                   @NonNull final EXsdVersion eVersion)
   {
     final String sValue = XsdWhiteSpace.apply (aType.effectiveWhiteSpace (), sRaw);
     switch (aType.m_eVariety)
     {
       case LIST:
-        return typedListValue (XsdLexHelper.xmlFields (sValue), aType.m_aItem == null ? null : aType.m_aItem.resolvePrim ());
+        return typedListValue (XsdLexHelper.xmlFields (sValue), aType.m_aItem, eVersion);
       case UNION:
       {
         final XsdSimpleType aMember = XsdSimpleTypeValidator.firstMemberRaw (aType, sValue, eVersion);
-        return aMember != null ? _typedValueOf (aMember, sValue, eVersion) : XdmSequence.of (XdmAtomic.untyped (sValue));
+        return aMember != null ? typedValueOf (aMember, sValue, eVersion) : XdmSequence.of (XdmAtomic.untyped (sValue));
       }
       default:
         return typedAtomicValue (sValue, aType.resolvePrim ());
@@ -509,9 +534,9 @@ final class XsdAssertions
       // The [schema actual value] (clause 2.3.1): the value a value constraint
       // supplied, if it did
       final String sSupplied = aRun.getSuppliedText (aElement);
-      aValue = _typedValueOf (aType.m_aSimpleType,
-                              sSupplied != null ? sSupplied : XsdInstanceValidator.elementText (aElement),
-                              aRun.getSchema ().getVersion ());
+      aValue = typedValueOf (aType.m_aSimpleType,
+                             sSupplied != null ? sSupplied : XsdInstanceValidator.elementText (aElement),
+                             aRun.getSchema ().getVersion ());
     }
     final IXdmNode aTree = _assertTree (aRun, aElement);
     for (final XsdAssertion aAssert : aAsserts)

@@ -74,9 +74,10 @@ final class XsdComponentChecks
 
   /**
    * go-xslt <code>typeTablesEquivalent</code>: equivalent XSD 1.1 {type table}s (same alternatives,
-   * pairwise identical test text and type).
+   * pairwise identical test text and equal type: the same built-in type, the same named type or the
+   * same anonymous type component; XSD 1.1 Part 1 appendix F "equivalent type table").
    */
-  private static boolean _typeTablesEquivalent (@NonNull final XsdElementDecl aA, @NonNull final XsdElementDecl aB)
+  static boolean typeTablesEquivalent (@NonNull final XsdElementDecl aA, @NonNull final XsdElementDecl aB)
   {
     if (aA.m_aAlternatives.size () != aB.m_aAlternatives.size ())
       return false;
@@ -179,7 +180,7 @@ final class XsdComponentChecks
         final XsdElementDecl aGlobal = aSchema.m_aElements.get (aEntry.getKey ());
         if (aGlobal == null || aGlobal == aEntry.getValue ().decl ())
           continue;
-        if (!_typeTablesEquivalent (aEntry.getValue ().decl (), aGlobal))
+        if (!typeTablesEquivalent (aEntry.getValue ().decl (), aGlobal))
           throw XsdCompiler.invalid ("cos-element-consistent",
                                      "element " +
                                                                aEntry.getKey () +
@@ -355,10 +356,14 @@ final class XsdComponentChecks
    */
   static boolean _wcNameSubsetOK (@NonNull final XsdWildcard aA, @NonNull final XsdWildcard aB)
   {
-    if (aB.m_bNotDefined && !aA.m_bNotDefined)
+    if (aB.excludesDefined () && !aA.excludesDefined ())
       return false;
-    for (final XsdName aName : aB.m_aNotNames)
-      if (aA.matches (aName))
+    // A name excluded by b (for a union: by one part and taken by no other)
+    // must be excluded by a too
+    final ICommonsList <XsdName> aNotNames = new CommonsArrayList <> ();
+    aB.collectNotNames (aNotNames);
+    for (final XsdName aName : aNotNames)
+      if (aA.matches (aName) && !aB.matches (aName))
         return false;
     return true;
   }
@@ -407,11 +412,13 @@ final class XsdComponentChecks
    *        The derived type's open content, with a wildcard.
    * @return <code>true</code> if the particle covers the open-content wildcard.
    */
-  private static boolean _covers (@NonNull final XsdParticle q, @NonNull final XsdOpenContent aOwn)
+  private static boolean _covers (@NonNull final XsdParticle q,
+                                  @NonNull final XsdOpenContent aOwn,
+                                  @NonNull final EXsdVersion eVersion)
   {
     return q.m_aTerm instanceof final XsdWildcard w &&
            q.m_nMax == XsdConstants.UNBOUNDED &&
-           XsdRestrictionChecker.nsSubset (aOwn.m_aWildcard, w) &&
+           XsdRestrictionChecker.nsSubset (aOwn.m_aWildcard, w, eVersion) &&
            _wcNameSubsetOK (aOwn.m_aWildcard, w) &&
            XsdWildcard.processRank (aOwn.m_aWildcard.m_sProcess) >= XsdWildcard.processRank (w.m_sProcess);
   }
@@ -431,9 +438,9 @@ final class XsdComponentChecks
     if (aItems.isEmpty ())
       return false;
     if (XsdOpenContent.MODE_SUFFIX.equals (aOwn.m_sMode))
-      return _covers (aItems.getLastOrNull (), aOwn);
+      return _covers (aItems.getLastOrNull (), aOwn, m_aC.m_eVersion);
     for (final XsdParticle q : aItems)
-      if (!_covers (q, aOwn))
+      if (!_covers (q, aOwn, m_aC.m_eVersion))
         return false;
     return true;
   }
@@ -476,7 +483,7 @@ final class XsdComponentChecks
         throw XsdCompiler.invalid ("derivation-ok-restriction",
                                    "open content mode cannot loosen suffix to interleave in a restriction of " +
                                                                 aBase.m_aName);
-      if (!XsdRestrictionChecker.nsSubset (aOwn.m_aWildcard, aBaseEff.m_aWildcard) ||
+      if (!XsdRestrictionChecker.nsSubset (aOwn.m_aWildcard, aBaseEff.m_aWildcard, m_aC.m_eVersion) ||
           !_wcNameSubsetOK (aOwn.m_aWildcard, aBaseEff.m_aWildcard) ||
           XsdWildcard.processRank (aOwn.m_aWildcard.m_sProcess) < XsdWildcard.processRank (aBaseEff.m_aWildcard.m_sProcess))
         throw XsdCompiler.invalid ("derivation-ok-restriction",
@@ -571,6 +578,11 @@ final class XsdComponentChecks
         if (aCur instanceof final XsdComplexType aCT)
         {
           if (aCT.m_aBaseType == null)
+            return false;
+          // Type Derivation OK (Complex) clause 1: no extension step (1.0
+          // NameAndTypeOK 3.2.5, 1.1 section 3.4.6.4 clause 4.5), so an element
+          // of simple type may not take a complex type that extends it
+          if (bRestrictionOnly && XsdDerivation.EXTENSION.equals (aCT.m_sDerivation))
             return false;
           aCur = aCT.m_aBaseType;
         }
@@ -706,7 +718,7 @@ final class XsdComponentChecks
     {
       final XsdWildcard aBW = aSchema.effectiveAttrs (aBase).wildcard ();
       if (aBW == null ||
-          !XsdRestrictionChecker.nsSubset (aRW, aBW) ||
+          !XsdRestrictionChecker.nsSubset (aRW, aBW, m_aC.m_eVersion) ||
           XsdWildcard.processRank (aRW.m_sProcess) < XsdWildcard.processRank (aBW.m_sProcess) ||
           !_wcNameSubsetOK (aRW, aBW))
         throw XsdCompiler.invalid ("", "attribute wildcard is not a valid restriction of base type " + aBase.m_aName);
@@ -1003,7 +1015,13 @@ final class XsdComponentChecks
         if (aBU == null)
           continue;
         if (aBU.m_bHasFixed &&
-            (!aDU.m_bHasFixed || !XsdWhiteSpace.collapse (aDU.m_sFixed).equals (XsdWhiteSpace.collapse (aBU.m_sFixed))))
+            (!aDU.m_bHasFixed ||
+             !XsdSimpleTypeValidator.sameFixed (aBU.m_aDecl.m_aType,
+                                                aDU.m_sFixed,
+                                                aDU.m_aValueConstraintScope,
+                                                aBU.m_sFixed,
+                                                aBU.m_aValueConstraintScope,
+                                                m_aC.m_eVersion)))
           throw XsdCompiler.invalid ("",
                                      "attribute " + aDU.m_aDecl.m_aName.local () + " must keep the base fixed value");
         if (aBU.m_bRequired && !aDU.m_bRequired)

@@ -213,6 +213,10 @@ final class XsdSchemaForSchemas
     ALLOWED_ATTRS.put ("defaultOpenContent", _set ("mode", "appliesToEmpty"));
 
     ALLOWED_CHILDREN.put ("redefine", _cset ("simpleType", "complexType", "group", "attributeGroup"));
+    // Structures 1.1 section 4.2.5: xs:override holds the named component
+    // declarations of xs:schema, nothing else
+    ALLOWED_CHILDREN.put ("override",
+                          _cset ("simpleType", "complexType", "group", "attributeGroup", "element", "attribute", "notation"));
     ALLOWED_CHILDREN.put ("element", _cset ("simpleType", "complexType", "key", "keyref", "unique", "alternative"));
     ALLOWED_CHILDREN.put ("attribute", _cset ("simpleType"));
     ALLOWED_CHILDREN.put ("simpleType", _cset ("restriction", "list", "union"));
@@ -671,9 +675,11 @@ final class XsdSchemaForSchemas
     final boolean bTopLevel = XsdNodes.isTopLevelParent (aEl.getParent ());
     switch (sElem)
     {
+      case "simpleType":
       case "complexType":
       case "group":
       case "attributeGroup":
+      case "notation":
         if (bTopLevel && !XsdNodes.hasAttr (aEl, "name"))
           throw XsdCompiler.invalid ("", "a top-level xs:" + sElem + " requires a name");
         break;

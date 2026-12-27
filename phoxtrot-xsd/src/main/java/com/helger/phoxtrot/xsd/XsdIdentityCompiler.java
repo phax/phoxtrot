@@ -405,7 +405,11 @@ final class XsdIdentityCompiler
    * <p>
    * Runs once after all schema documents are parsed, over every identity
    * constraint of the schema (the only check of their name uniqueness). A
-   * second constraint of the same name is sch-props-correct.2. A pending
+   * second constraint of the same name is sch-props-correct.2 in XSD 1.1,
+   * whose clause 2 lists the identity-constraint definitions, and
+   * c-props-correct.1 in XSD 1.0, whose sch-props-correct.2 does not (the
+   * names share one symbol space, section 2.5, part of the property
+   * tableau). A pending
    * <code>@ref</code> that names no constraint is src-resolve, one naming a
    * constraint of another kind is c-props-correct; otherwise the referenced
    * definition is copied into it. A keyref whose <code>@refer</code> names no
@@ -423,7 +427,8 @@ final class XsdIdentityCompiler
     {
       final XsdIdentityConstraint aPrev = aByName.get (aIC.m_aName);
       if (aPrev != null && aPrev != aIC)
-        throw XsdCompiler.invalid ("sch-props-correct.2", "duplicate identity constraint " + aIC.m_aName);
+        throw XsdCompiler.invalid (m_aC.isXsd11 () ? "sch-props-correct.2" : "c-props-correct.1",
+                                   "duplicate identity constraint " + aIC.m_aName);
       aByName.put (aIC.m_aName, aIC);
     }
     // Resolve 1.1 @ref uses: the referenced definition is copied in

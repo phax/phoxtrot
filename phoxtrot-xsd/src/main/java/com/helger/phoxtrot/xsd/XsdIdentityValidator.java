@@ -262,9 +262,20 @@ final class XsdIdentityValidator
       if (!(aType instanceof final XsdComplexType aCT))
         return null;
       final XsdName aName = XsdInstanceValidator.nameOf (aNode);
-      for (final XsdAttributeUse aUse : aRun.getSchema ().effectiveAttrs (aCT).uses ())
+      final XsdEffectiveAttributes aAttrs = aRun.getSchema ().effectiveAttrs (aCT);
+      for (final XsdAttributeUse aUse : aAttrs.uses ())
         if (aUse.m_aDecl.m_aName.equals (aName))
           return aUse.m_aDecl.m_aType;
+      // An attribute taken by a strict or lax wildcard is assessed against its
+      // global declaration, so its key value is a value of that type (XSD 1.1
+      // section 3.11.4): 1 and 01 of an xs:int are one key
+      final XsdWildcard aWC = aAttrs.wildcard ();
+      final XsdAttributeDecl aGlobal = aRun.getSchema ().m_aAttributes.get (aName);
+      if (aGlobal != null &&
+          aWC != null &&
+          !XsdWildcard.PROCESS_SKIP.equals (aWC.m_sProcess) &&
+          aWC.matches (aName))
+        return aGlobal.m_aType;
       return null;
     }
     return XsdComponentParser.simpleContentType (aType);

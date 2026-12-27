@@ -149,8 +149,11 @@ public final class XsdIdentityCompilerTest
                                                       null,
                                                       EXsdVersion.V10);
     assertSame (EVerdict.INVALID, aRefForm.verdict ());
-    // Identity-constraint names are unique across the schema
-    // (sch-props-correct.2), also in a declaration no global element reaches
+    // Identity-constraint names are unique across the schema, also in a
+    // declaration no global element reaches: under 1.0 by the property table
+    // of section 3.11.1 (c-props-correct.1; clause 2 of sch-props-correct does
+    // not list identity-constraint definitions), under 1.1 by
+    // sch-props-correct.2
     final Compiled aDup = XsdTestSupport.compile (sSchema.replace ("</xs:schema>",
                                                                    "<xs:complexType name=\"unused\"><xs:sequence><xs:element name=\"x\">" +
                                                                                    "<xs:unique name=\"k\"><xs:selector xpath=\".\"/><xs:field xpath=\"@id\"/>" +
@@ -158,6 +161,6 @@ public final class XsdIdentityCompilerTest
                                                   null,
                                                   EXsdVersion.V10);
     assertSame (EVerdict.INVALID, aDup.verdict ());
-    assertTrue (aDup.message (), aDup.message ().contains ("sch-props-correct.2"));
+    assertTrue (aDup.message (), aDup.message ().contains ("c-props-correct.1"));
   }
 }
