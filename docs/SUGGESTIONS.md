@@ -3271,3 +3271,81 @@ The xslt `sort` case moved by about 10 % between the two orders, the recursion c
 measurable gain for about 300 lines of code and a property test, so both commits were reverted; `SortKeyDef` is again
 the form before S77 (key values in one flat array, NaN tested by the payload type). Why the gain is not visible was not
 profiled.
+
+## Suggestions from go-xslt 0.5.1 (2026-12-27)
+
+### S79 - Corrections of go-xslt 0.5.1, and the performance rounds 23 to 33
+
+Status: corrections done (2026-12-27), in two branches merged into main (XSD: `798ce33` to `d67183a`; `xsl:key`,
+`xsl:sort` and `xsl:merge`: `c66f9e4`, `f88da92`); performance rows open.
+The XSD harness of the check (go-xslt's tests and local cases through `XsdSchema`) agrees on all 646 cases; go-xslt's
+local cases are in `phoxtrot-xsd/src/test/resources/go-xslt-local` (`XsdGoXsltLocalCasesTest`).
+A streamed `xsl:merge-source` still compares mixed numeric merge keys pair by pair (its records are not known in
+advance).
+Gates on the merge: QT3 0 fails, XSLT30 the 7 known fails plus `date-018` (expired date, accepted as in go-xslt),
+xsd native 5 / 4 by name.
+
+Found by reading `3a5a22c..v0.5.1` of go-xslt (45 commits; `3a5a22c` was read for S77).
+The release has performance rounds 23 to 33, the new `engine.CompileSchema` and corrections found by comparing every shortcut with the
+plain evaluation, plus XSD validation checked against the text of XSD 1.0 and 1.1.
+Every W3C conformance number of go-xslt is unchanged; the XSD corrections have local cases of their own
+(`test/conformance/localtests/xsd`).
+
+Corrections that also apply to phoxtrot (checked with go-xslt's tests and local cases: 205 of 646 XSD cases differed):
+
+| go-xslt | Bug | phoxtrot |
+| ------- | --- | -------- |
+| `a826842` | XSD: a child is governed by the declaration of the particle it matched (1.0 §3.9.4, 1.1 §3.8.6.4), not by the last declaration of its name | `ChildModel` kept one declaration per name |
+| `5fced0c` | XSD: an `xs:key` field that selects an element declared nillable is invalid, nilled or not (cvc-identity-constraint 4.2.3) | not checked |
+| `f412b0e` | XSD: an empty element counts with the default or fixed value of its declaration in key-sequences | only for attributes |
+| `88b2a3a` | XSD: a nilled element selected by a field has no value (1.1: not in the qualified node set; 1.0: no [schema normalized value], read as equal to nothing as go-xslt does) | counted as the empty string |
+| `e71ae47`, `71fb7e7` | XSD: a nilled element still gets the abstract type check, its own identity constraints and the XSD 1.1 assertions (`$value` empty) | skipped by an early return |
+| `eb69c0c` | XSD: a default or fixed value must be valid for the type `xsi:type` names (cvc-elt 5.1.1); a fixed value excludes element children for every type (5.2.2.1); `$value` of an empty element is its default | missing, or only for mixed content |
+| `a8f3f1d` | XSD: white space is content for value constraints, XSD 1.0 empty content and nilled elements; a reference to an empty group is no empty content | white space was ignored there |
+| `8d50501` | `xsl:key`: numeric key values match by `eq` (XSLT 3.0 §20.2.2), decimals and integers by their exact value | every numeric value was indexed by its double |
+| `8d50501` | `xsl:sort`/`xsl:merge`: one `lt` for the whole key column; with `xs:decimal` and `xs:double` mixed all compare as `xs:double` (XSLT 3.0 §13.1.2, §15.7) | every pair was compared by its own types |
+
+Checked and not affected: decimals in the XPath operators, `min`, `max`, `distinct-values` and map keys; `1 div 3` and
+`PT0.3S div PT0.1S`; white space as XML's four characters (#62, fixed in S77); the colon after a name in map constructors
+(`0c2e237`); a lookup inside the predicate of another (`ec2a494`, go-xslt's own memo); discarded stylesheets kept alive
+(`d204f68`, no such static maps); two `xmlns` attributes and the prefix of `name()` (`be14c6c`); typed values of a body
+with `as="item()*"` (`89a575e`); a hinted schema resolving its own references against its own directory (`58e0777`).
+`e37835e` (`engine.CompileSchema`): `XsdSchema` already validates any number of instances with one compilation; only the
+recompilation for `xsi:schemaLocation` hints that name documents of the compiled set was left.
+
+Performance ideas (estimates from the code, nothing measured):
+
+| go-xslt | Idea | phoxtrot | Value |
+| ------- | ---- | -------- | ----- |
+| `56d5a51` | an axis step is walked only as far as its reader needs (`following-sibling::*[1]`, `(//x)[1]`, `[position() <= $n]`) | `XPathEvaluator._collectAxisCandidates` collects the whole axis; `AxisNavigator._getChildIndex` searches linearly, so `following-sibling::*[1]` over a flat list is quadratic | high |
+| `4de513f`, `6946841`, `61f7ee0`, `d38de81` | lookups without a key (`//item[@id = $ref]`, `$x[@k = current()/@k]`, also behind other predicates, dates, tokens, typed nodes) from an index made on the second evaluation | candidate predicates make each test cheap, but a lookup stays linear | high |
+| `5ddcd3f` | XSD enumerations looked up in an index | `XsdFacetValidator` compares value by value with a cast each | high for code lists |
+| `5ddcd3f` | a long `xs:choice` finds its branch by name; substitution group membership walks up from the member | `XsdContentMatcher._group` tries every branch; `XsdSchema.matchesElementName` walks down with a new set per call | medium |
+| `56d5a51` | pattern predicates with `position()`/`last()` count on from the sibling matched before | `PatternMatcher._predicatesMatch` collects the axis and searches it per match | medium |
+| `56d5a51` | `fn:id`, `element-with-id`, `idref` from an index made on the second search | `FnSequence._id`/`_idref` walk the document per call | medium |
+| `4de513f`, `4f197e4` | running sums, maxima, first places and nearest equal values over the preceding siblings (`not(@k = preceding-sibling::x/@k)`) | missing | medium |
+| `be14c6c` | template rules found by the value of one attribute (`*[@type = 'x']`, DITA `contains(@class, ...)`) | the rule index is by name and kind only | medium for many value-dispatched rules |
+| `89a575e` | a function of a whole sequence (`@p div sum(//item/@p)`) kept by the identity of that value | `CallMemo` keeps it only at the loop focus, so a call that reads the focus misses per item | medium |
+| `4de513f` | a path that depends only on its start (`$config//rule`) walked once per run | only name index lists and calls are kept | medium |
+| `61f7ee0` | joins written with `some` | `QuantifiedNode` only for a bare `$v op E` | medium to low |
+| `6946841` | value columns for orderings and prefix tests (`$rows[@price > $x]`, `starts-with`) | missing | medium to low |
+| `89a575e` | conditional sums per group (`sum(//item[@g = $g]/@p)`) | missing | medium to low |
+| `d728bf6` | `xsl:evaluate` parses the same text once | `EvaluateExtension` parses per evaluation | low to medium |
+| `6946841`, `61f7ee0` | lookups in the maps of a JSON array (`$json?*[?id = $ref]`) | missing | low to medium |
+| `89a575e`, `61f7ee0` | `(1 to $n)[$i]`, `map:keys` and paths in a `for` over numbers built once | built per evaluation | low to medium |
+| `fd88ef5` | `. << $x`, `>>` and pages (`(position() - 1) idiv $size`) as ranges | `intersect`/`except` are already linear; the rest is not | low to medium |
+| `d728bf6` | `key()` with a third argument searches the range of the subtree | `Engine.findKeyNodes` walks up from every hit | low |
+| `61f7ee0` | the string value of a large node kept (`contains(string(/), @w)`) | rebuilt per call | low |
+| `c2c4b78` | random expressions evaluated with and without everything a run remembers | `XPathEvaluatorPropertyTest` generates random expressions, but there is no switch that turns all memos off | medium, as the test base for the indexes |
+| `4bbfdc0` | `siblings` workload | missing | needed before the sibling, pattern position and `fn:id` rows |
+
+Not to be ported (Go-specific or already there in another form): argument stacks, the `disable*` switches, small LRU
+caches, size classes of node extensions, capacity-cut slices, byte offsets of UTF-8 substrings, text grown in a buffer
+(`XdmTextNode.appendValue`), following/preceding from the context node, grouping buckets (`GroupIndex`), the
+`xsl:merge` comparability check, the rule index by name and kind (`Mode`), shared namespaces of copies, the position
+range, `innermost`/`outermost`, `fn:path` sibling positions, the `=` index of a long sequence (S71), predicates prepared
+per loop (candidate predicates and `CallMemo`).
+
+Suggested order for the performance rows: a `siblings` benchmark group and a memo-off switch for the random expression
+test first, then the axis walk with a sibling index, lookups without a key and the XSD enumeration index, each with a
+differential property test against the general path.

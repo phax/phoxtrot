@@ -1,7 +1,7 @@
 # XSLT 3.0 (`xslt30-test`): failing cases
 
-Basic processor (no streaming, schema awareness or backwards compatibility claimed): 8,640 of 8,647 applicable cases
-pass, 7 fail. Measured offline, on JDK 21 and 25.
+Basic processor (no streaming, schema awareness or backwards compatibility claimed): 8,639 of 8,647 applicable cases
+pass, 8 fail. Measured offline, on JDK 21 and 25.
 
 Every failing case is named here in backticks under a heading with its status and reason. `XSLT30IT` fails on any
 failing case that is not named here (switch that off with `-Dxslt30.checkAccepted=false`), so a regression is loud
@@ -24,6 +24,12 @@ accepts the same two offline and passes them with its network switch on.
 **Status:** Accepted.
 Needs XInclude (the expected base URIs are those of included elements). XInclude is a separate specification and
 XSLT 3.0 does not require it. go-xslt accepts the same case.
+
+### `date-018`
+**Status:** Accepted (suite defect: an expired date).
+The stylesheet compares fixed dates with `current-dateTime()` and expects `2026-12-23T13:13:00` to lie in the future.
+Since that moment every processor with a correct clock fails it; it passed until then with the same engine.
+go-xslt accepts it for the same reason (`469335d`).
 
 ### `copy-1221`
 **Status:** Accepted.

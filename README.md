@@ -15,7 +15,7 @@ Status: initially released.
   failing cases and the reasons: [xsd-native.md](phoxtrot-xsd-conformance/docs/accepted-failures/xsd-native.md).
 * The XPath 3.1 engine runs and passes **all** 22,401 applicable W3C QT3 test cases;
   skipped cases and the reasons: [qt3.md](phoxtrot-xpath-conformance/docs/accepted-failures/qt3.md).
-* The XSLT 3.0 engine passes 99.9% of the applicable W3C xslt30-test cases as a basic processor (8,640 of 8,647);
+* The XSLT 3.0 engine passes 99.9% of the applicable W3C xslt30-test cases as a basic processor (8,639 of 8,647);
   failing cases and the reasons: [xslt30.md](phoxtrot-xslt-conformance/docs/accepted-failures/xslt30.md).
 
 Schema-awareness and streaming are available as opt-ins (streaming: the streamability analysis, streamed execution of guaranteed-streamable constructs and output written while it is built).
@@ -365,6 +365,36 @@ v0.6.2 - work in progress
     are validated with less work
 * Benchmark group `json` (`parse`, `lookup`, `json-to-xml`, `xml-to-json`), cases `xslt`/`identity-rule` and
   `xpath`/`aggregates`, `string-equals`, `translate`, `format-date-names`
+* XSD validation corrected as go-xslt 0.5.1 reads the W3C texts (suggestion S79); a document that was accepted before
+  can be reported as invalid now:
+  * a child is governed by the declaration of the particle it matched, not by the last declaration of its name in the
+    content model (`nillable`, default and fixed values, `block` and identity constraints can differ between them)
+  * an `xs:key` field that selects an element declared `nillable` is invalid, also when the element is not nilled
+    (cvc-identity-constraint 4.2.3)
+  * an empty element counts with the default or fixed value of its declaration in `xs:key`, `xs:unique` and
+    `xs:keyref`
+  * a nilled element selected by a field has no value: `xs:unique` accepts it, `xs:key` does not, and an `xs:keyref`
+    is not checked for it in XSD 1.1 and finds no matching key in XSD 1.0 (go-xslt's reading, the 1.0 text does not name
+    the case)
+  * a nilled element is still checked for an abstract type, its own identity constraints and, in XSD 1.1, its assertions
+    (with an empty `$value`)
+  * the default or fixed value of an empty element must be valid for the type its `xsi:type` names (cvc-elt 5.1.1), an
+    element with a fixed value has no element children whatever its type (cvc-elt 5.2.2.1), and XSD 1.1 assertions see
+    a supplied default or fixed value as `$value` and as text
+  * white space is character content: an element of only white space takes no default and does not satisfy a fixed
+    value, fixed mixed content is compared as written, and in XSD 1.0 too empty content and nilled elements accept no
+    white space; a reference to an empty group is element-only content, not empty content
+  * with `XsdValidationOptions.setFollowSchemaLocationHints (true)`, hints that name only documents of the compiled
+    schema set no longer compile the schema again
+* `xsl:key` with numeric key values: a node is found exactly when its key value is equal to the requested value under
+  `eq` (XSLT 3.0 section 20.2.2), also for composite keys; decimals and integers that differ only after about the
+  sixteenth digit no longer match each other (they were indexed by their `xs:double`)
+* `xsl:sort`, `xsl:perform-sort`, the sorted groups of `xsl:for-each-group` and `xsl:merge` compare all numbers of a
+  sort key column with one comparison (XSLT 3.0 section 13.1.2): with `xs:decimal` and `xs:double` values mixed, all are
+  compared as `xs:double`, with `xs:float` (and no double) as `xs:float`; for `xsl:merge` over all merge inputs, a
+  streamed merge source still compares pair by pair
+* `AtomicCaster.toFloat` and `AtomicComparator.getCanonicalNumber` are public
+* XSLT30 gate: `date-018` is an accepted failure (it expects 23 December 2026 to lie in the future)
 
 v0.6.1 - 2026-12-11
 * Faster template rule matching (suggestion S69): the direct pattern matcher no longer tests the last step twice,
