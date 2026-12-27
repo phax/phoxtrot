@@ -24,6 +24,7 @@ import org.jspecify.annotations.Nullable;
 import org.xml.sax.Attributes;
 import org.xml.sax.Locator;
 import org.xml.sax.SAXException;
+import org.xml.sax.SAXParseException;
 import org.xml.sax.ext.DefaultHandler2;
 
 import com.helger.annotation.concurrent.NotThreadSafe;
@@ -310,9 +311,14 @@ public final class XdmTreeBuilder extends DefaultHandler2
    * @param sQName
    *        Lexical name as written in the source.
    * @return The name. Never <code>null</code>.
+   * @throws SAXParseException
+   *         if the lexical name is no qualified name (Namespaces in XML 1.0 section 7, a leading
+   *         colon the JDK parser accepts)
    */
   @NonNull
-  private XdmQName _getName (@NonNull final String sUri, @NonNull final String sLocalName, @NonNull final String sQName)
+  private XdmQName _getName (@NonNull final String sUri,
+                             @NonNull final String sLocalName,
+                             @NonNull final String sQName) throws SAXParseException
   {
     // Optimisation: one shared name per lexical name and namespace instead of a new one per node.
     // Keyed by the lexical name and not by XdmQName, whose equals ignores the
@@ -327,6 +333,10 @@ public final class XdmTreeBuilder extends DefaultHandler2
         return m_aNames[nSlot];
       nSlot = (nSlot + 1) & nMask;
     }
+    // A new name: checked once, the cache above only holds checked names
+    if (!XmlNames.isQName (sQName))
+      throw new SAXParseException ("The name '" + sQName + "' is no qualified name (Namespaces in XML 1.0 section 7)",
+                                   m_aLocator);
     final XdmQName ret = new XdmQName (sUri, sLocalName, _getPrefix (sQName)).getInterned ();
     m_aNameUris[nSlot] = sUri;
     m_aNameQNames[nSlot] = sQName;
@@ -513,7 +523,10 @@ public final class XdmTreeBuilder extends DefaultHandler2
    * followed by its attributes, and becomes the current node.
    */
   @Override
-  public void startElement (final String sUri, final String sLocalName, final String sQName, final Attributes aAttrs)
+  public void startElement (final String sUri,
+                            final String sLocalName,
+                            final String sQName,
+                            final Attributes aAttrs) throws SAXException
   {
     _flushText ();
     final XdmQName aName = _getName (sUri, sLocalName, sQName);
@@ -699,11 +712,18 @@ public final class XdmTreeBuilder extends DefaultHandler2
 
   /**
    * Append pending text, then a processing instruction node (missing data becomes the empty string)
-   * with the current location and the base URI of an entity boundary.
+   * with the current location and the base URI of an entity boundary. A target with a colon is not
+   * namespace-well-formed (go-xslt 343440b).
    */
   @Override
-  public void processingInstruction (final String sTarget, final String sData)
+  public void processingInstruction (final String sTarget, final String sData) throws SAXException
   {
+    // Namespaces in XML 1.0 section 7: no PI target contains a colon
+    if (sTarget.indexOf (':') >= 0)
+      throw new SAXParseException ("The processing instruction target '" +
+                                   sTarget +
+                                   "' contains a colon (Namespaces in XML 1.0 section 7)",
+                                   m_aLocator);
     _flushText ();
     final XdmQName aTarget = new XdmQName (sTarget);
     final String sValue = sData == null ? "" : sData;

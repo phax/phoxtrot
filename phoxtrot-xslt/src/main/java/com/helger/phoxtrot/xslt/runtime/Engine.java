@@ -2656,10 +2656,7 @@ public final class Engine
       final int nOpen = s.indexOf ('(', i);
       if (nOpen < 0)
         return false;
-      final String sScheme = s.substring (i, nOpen);
-      final int nColon = sScheme.indexOf (':');
-      if (nColon < 0 ? !XmlNames.isNCName (sScheme)
-                     : !XmlNames.isNCName (sScheme.substring (0, nColon)) || !XmlNames.isNCName (sScheme.substring (nColon + 1)))
+      if (!XmlNames.isQName (s.substring (i, nOpen)))
         return false;
       int nDepth = 1;
       i = nOpen + 1;

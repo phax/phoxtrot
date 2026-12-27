@@ -793,6 +793,10 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   `parseUtf8 (byte [], String)` skips the decision (UTF-8 whatever the declaration says, BOM through
   `EUnicodeBOM.BOM_UTF_8`); its fallback is the byte stream with the encoding set to UTF-8, which
   `testUtf8BytesMatchByteStream` compares it with.
+- Namespace well-formedness (Namespaces in XML 1.0 section 7): the JDK parsers refuse most violations; a leading
+  colon in a name and a colon in a PI target are refused by `XdmTreeBuilder` (`_getName` checks a name once, when
+  it enters the name cache; `processingInstruction`, both `SAXParseException`) and `XdmStreamReader` (same places).
+  `DomToXdm` turns them into `IllegalArgumentException`. Test: `NamespaceWellFormedTest`.
 - `XdmParser` keeps one JDK SAX parser per thread and per setting of external entities, taken out of the cache while
   in use (a nested parse on the same thread creates its own) and reset with its handlers cleared afterwards, so the
   cache holds no tree. Every per-parse setting must stay in `_parse` (set on each parse), the factory settings in
