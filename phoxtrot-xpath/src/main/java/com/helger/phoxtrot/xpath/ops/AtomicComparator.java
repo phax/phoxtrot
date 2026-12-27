@@ -78,7 +78,7 @@ public final class AtomicComparator
 
   /**
    * Map key of a numeric value; the value is the canonical form of
-   * {@link AtomicComparator#_getCanonicalNumber(Object)}, so record equality is
+   * {@link AtomicComparator#getCanonicalNumber(Object)}, so record equality is
    * equality of the exact mathematical value.
    */
   @Immutable
@@ -748,12 +748,17 @@ public final class AtomicComparator
   }
 
   /**
-   * @return A canonical representation of the exact value of a number:
-   *         BigInteger for integral values, a stripped BigDecimal otherwise,
+   * Get a canonical representation of the exact value of a number, for hash
+   * keys of op:same-key and of xsl:key (equal objects for equal values).
+   *
+   * @param aPayload
+   *        The payload of a numeric value ({@link BigInteger},
+   *        {@link BigDecimal}, {@link Double} or {@link Float}).
+   * @return BigInteger for integral values, a stripped BigDecimal otherwise,
    *         and a Double for NaN and the infinities.
    */
   @NonNull
-  private static Object _getCanonicalNumber (@NonNull final Object aPayload)
+  public static Object getCanonicalNumber (@NonNull final Object aPayload)
   {
     if (aPayload instanceof final BigInteger aBI)
       return aBI;
@@ -795,7 +800,7 @@ public final class AtomicComparator
     switch (_getClass (aKey.getType ()))
     {
       case NUMERIC:
-        return new NumericKey (_getCanonicalNumber (aPayload));
+        return new NumericKey (getCanonicalNumber (aPayload));
       case STRING:
         return new StringKey ((String) aPayload);
       case BOOLEAN:

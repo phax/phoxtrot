@@ -135,4 +135,85 @@ public final class KeyIndexPropertyTest
                           });
     assertTrue (Engine.getKeyIndexFromNamesCount () > nBefore);
   }
+  /** Lexical forms of numbers, several of which are equal as xs:double or xs:float but not as xs:decimal */
+  private static final String [] NUMBERS = { "0.1",
+                                             "0.3",
+                                             "0.30000000000000004",
+                                             "563.7857142857143",
+                                             "563.7857142857142857",
+                                             "1",
+                                             "1.0",
+                                             "0",
+                                             "-0",
+                                             "16777216",
+                                             "16777217",
+                                             "9007199254740992",
+                                             "9007199254740993" };
+
+  private static final String [] NUMBER_TYPES = { "dec", "int", "dbl", "flt" };
+
+  /** A document of elements i with a number of a type */
+  private static final IGenerator <String> NUMBER_DOCUMENTS = Generators.lists (Generators.of (NUMBERS)
+                                                                                          .flatMap (v -> Generators.of (NUMBER_TYPES)
+                                                                                                                   .map (t -> "<i t='" +
+                                                                                                                              t +
+                                                                                                                              "' v='" +
+                                                                                                                              v +
+                                                                                                                              "'/>")),
+                                                                                0,
+                                                                                12)
+                                                                        .map (l -> "<r>" + String.join ("", l) + "</r>");
+
+  @NonNull
+  private static String _numberSheet ()
+  {
+    final String sNumbers = "('" + String.join ("', '", NUMBERS) + "')";
+    final String sTypes = "('" + String.join ("', '", NUMBER_TYPES) + "')";
+    return XsltTestHelper.SHEET +
+           "<xsl:output method='text'/>" +
+           "<xsl:function name='f:typed' xmlns:f='urn:f'><xsl:param name='t'/><xsl:param name='v'/>" +
+           "<xsl:sequence select=\"if ($t = 'int' and matches($v, '^-?[0-9]+$')) then xs:integer($v) else if ($t = 'dbl') then xs:double($v)" +
+           " else if ($t = 'flt') then xs:float($v) else xs:decimal($v)\"/></xsl:function>" +
+           "<xsl:key name='k' match='i' use='f:typed(@t, @v)' xmlns:f='urn:f'/>" +
+           "<xsl:key name='c' match='i' composite='yes' use=\"'x', f:typed(@t, @v)\" xmlns:f='urn:f'/>" +
+           "<xsl:template match='/' xmlns:f='urn:f'>" +
+           "<xsl:for-each select=\"for $v in " +
+           sNumbers +
+           ", $t in " +
+           sTypes +
+           " return f:typed($t, $v)\">" +
+           "<xsl:variable name='s' select='.'/>" +
+           "<xsl:value-of select=\"key('k', $s, $doc) ! generate-id()\"/>/" +
+           "<xsl:value-of select=\"$doc//i[f:typed(@t, @v) eq $s] ! generate-id()\"/>/" +
+           "<xsl:value-of select=\"key('c', ('x', $s), $doc) ! generate-id()\"/>/" +
+           "<xsl:value-of select=\"key('k', ($s, 0.1), $doc) ! generate-id()\"/>/" +
+           "<xsl:value-of select=\"$doc//i[f:typed(@t, @v) = ($s, 0.1)] ! generate-id()\"/>|" +
+           "</xsl:for-each>" +
+           "</xsl:template>" +
+           "<xsl:variable name='doc' select='/'/>" +
+           XsltTestHelper.END;
+  }
+
+  /**
+   * Numbers of the kinds xs:decimal, xs:integer, xs:double and xs:float, with values equal as doubles or floats but
+   * not as decimals: for every searched number, the key finds exactly the nodes whose key value is equal to it under
+   * eq (XSLT 3.0 section 20.2.2), with one value, with a composite key and with several values.
+   */
+  @Test
+  public void testNumericKeyMatchesEq ()
+  {
+    final XsltExecutable aExec = XsltCompiler.compile (_numberSheet (), new XsltCompileOptions ());
+    new PropertyChecker ().setTries (300).forAll (NUMBER_DOCUMENTS, sSource -> {
+      final String sResult = aExec.transform (new XsltTransformRequest ().setGlobalContextItem (XsltTestHelper.parse (sSource)))
+                                  .principalSerialized ();
+      for (final String sCase : sResult.split ("\\|"))
+      {
+        final String [] aParts = sCase.split ("/", -1);
+        assertEquals (sResult, 5, aParts.length);
+        assertEquals (sSource, aParts[1], aParts[0]);
+        assertEquals (sSource, aParts[1], aParts[2]);
+        assertEquals (sSource, aParts[4], aParts[3]);
+      }
+    });
+  }
 }
