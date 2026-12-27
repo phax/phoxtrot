@@ -31,6 +31,10 @@ import org.slf4j.LoggerFactory;
 import com.helger.annotation.style.PresentForCodeCoverage;
 import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.ICommonsList;
+import com.helger.phoxtrot.xdm.XdmParseException;
+import com.helger.phoxtrot.xdm.XdmParser;
+import com.helger.phoxtrot.xdm.XdmValidationException;
+import com.helger.phoxtrot.xdm.schema.IXdmSchemaSet;
 import com.helger.phoxtrot.xpath.context.EXsdVersion;
 
 /**
@@ -309,6 +313,59 @@ final class XsdTestSupport
           aWrong.add (sLabel + ": got '" + sGot + "', want '" + aCase.rule () + "'");
       }
     LOGGER.info (sWhat + ": " + nRun + " instance checks");
+    assertTrue (sWhat + ": " + aWrong, aWrong.isEmpty ());
+  }
+
+  /**
+   * Compile a schema under each selected version and check the validity of
+   * every instance twice: with {@link XsdSchema#validateText(String)} and with
+   * the schema-aware validation of a parsed tree
+   * ({@link IXdmSchemaSet#validateDocument}, the in-place annotation path).
+   *
+   * @param sWhat
+   *        What is tested, for the failure message.
+   * @param sSchema
+   *        The schema document.
+   * @param nVer
+   *        The versions, as for {@link #versionsOf(int)}.
+   * @param aDocs
+   *        The instances with their expected validity.
+   */
+  static void assertValidityBothPaths (@NonNull final String sWhat,
+                                       @NonNull final String sSchema,
+                                       final int nVer,
+                                       @NonNull final DocCheck... aDocs)
+  {
+    final ICommonsList <String> aWrong = new CommonsArrayList <> ();
+    for (final EXsdVersion eVersion : versionsOf (nVer))
+    {
+      final Compiled aCompiled = compile (sSchema, null, eVersion);
+      assertTrue (sWhat + "/" + eVersion.getID () + ": " + aCompiled.message (), aCompiled.verdict () == EVerdict.VALID);
+      final IXdmSchemaSet aSet = XsdSchemaProvider.createSchemaSet (aCompiled.schema ());
+      for (final DocCheck aDoc : aDocs)
+      {
+        final String sLabel = aDoc.instance () + "/" + eVersion.getID ();
+        final XsdValidationResult aResult = aCompiled.schema ().validateText (aDoc.instance ());
+        if (aResult.valid () != aDoc.valid ())
+          aWrong.add (sLabel + ": validateText valid=" + aResult.valid () + " " + aResult.errors ());
+        boolean bValid = true;
+        try
+        {
+          aSet.validateDocument (new XdmParser ().parse (aDoc.instance ()));
+        }
+        catch (final XdmValidationException ex)
+        {
+          bValid = false;
+        }
+        catch (final XdmParseException ex)
+        {
+          aWrong.add (sLabel + ": not parsed: " + ex.getMessage ());
+          continue;
+        }
+        if (bValid != aDoc.valid ())
+          aWrong.add (sLabel + ": validateDocument valid=" + bValid);
+      }
+    }
     assertTrue (sWhat + ": " + aWrong, aWrong.isEmpty ());
   }
 

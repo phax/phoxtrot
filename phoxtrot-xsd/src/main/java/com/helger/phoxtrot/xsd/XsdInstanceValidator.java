@@ -668,17 +668,19 @@ final class XsdInstanceValidator
 
   /**
    * XSD 1.1 assertions (go-xslt <code>checkAsserts</code>): evaluate a complex
-   * type's assertions against an element.
+   * type's assertions against an element. A nilled element has an empty
+   * <code>$value</code> whatever its content type.
    */
   private static void _checkAsserts (@NonNull final XsdValidationRun aRun,
                                      @NonNull final XsdComplexType aType,
-                                     @NonNull final IXdmNode aElement)
+                                     @NonNull final IXdmNode aElement,
+                                     final boolean bNilled)
   {
     if (!aRun.isXsd11 () || !aRun.getSchema ().m_bHasAsserts)
       return;
     final ICommonsList <XsdAssertion> aAsserts = aRun.childModelOf (aType).m_aAsserts;
     if (aAsserts.isNotEmpty ())
-      XsdAssertions.checkAsserts (aRun, aType, aElement, aAsserts);
+      XsdAssertions.checkAsserts (aRun, aType, aElement, aAsserts, bNilled);
   }
 
   /**
@@ -1109,7 +1111,7 @@ final class XsdInstanceValidator
     catch (final XsdErrorCollector.ModelMismatch ex)
     {
       if (_assessDeclaredChildren (aRun, aType, aKids, aScopes))
-        _checkAsserts (aRun, aType, aElement);
+        _checkAsserts (aRun, aType, aElement, false);
       return true;
     }
   }
@@ -1210,7 +1212,7 @@ final class XsdInstanceValidator
           return;
         break;
     }
-    _checkAsserts (aRun, aType, aElement);
+    _checkAsserts (aRun, aType, aElement, false);
   }
 
   /**
@@ -1340,10 +1342,50 @@ final class XsdInstanceValidator
   }
 
   /**
+   * go-xslt <code>assessNilledComplex</code>: the complex type checks for a
+   * nilled element. XSD 1.1 cvc-complex-type (3.4.4.2) waives only its clause
+   * 1, the content: the attributes (clauses 2 to 4) and the assertions (clause
+   * 6) apply as to any element, with an empty <code>$value</code>
+   * (cvc-assertion 2.3.2). While the attributes are assessed the element counts
+   * as an open asserted element, so that the assertions see them typed; an
+   * attribute error is collected and the assertions are still evaluated, as on
+   * any element.
+   */
+  private static void _assessNilledComplex (@NonNull final XsdValidationRun aRun,
+                                            @NonNull final XsdComplexType aType,
+                                            @NonNull final IXdmNode aElement)
+  {
+    // Fast path: no assertions in the schema (always so in 1.0)
+    if (!aRun.isAssertTypesRecorded () || aRun.childModelOf (aType).m_aAsserts.isEmpty ())
+    {
+      XsdAttributeValidator.validateAttributes (aRun, aType, aElement);
+      return;
+    }
+    aRun.enterAssertedElement ();
+    try
+    {
+      try
+      {
+        XsdAttributeValidator.validateAttributes (aRun, aType, aElement);
+      }
+      catch (final XsdInvalidException ex)
+      {
+        soft (aRun, ex, aElement);
+      }
+      _checkAsserts (aRun, aType, aElement, true);
+    }
+    finally
+    {
+      aRun.leaveComplexElement (true);
+    }
+  }
+
+  /**
    * go-xslt <code>assessNilledElement</code>: the type checks that survive
-   * xsi:nil="true": the attribute assessment (cvc-type 3.1.1 for simple types,
-   * the full attribute rules for complex ones). Content and value-constraint
-   * checks are waived.
+   * xsi:nil="true": the type must not be abstract (cvc-type.2), then the
+   * attribute assessment (cvc-type 3.1.1 for simple types, the full attribute
+   * rules for complex ones) and, in 1.1, the complex type's assertions. Content
+   * and value-constraint checks are waived.
    */
   private static void _assessNilledElement (@NonNull final XsdValidationRun aRun,
                                             @Nullable final IXsdType aType,
@@ -1367,7 +1409,11 @@ final class XsdInstanceValidator
     }
     else
       if (aType instanceof final XsdComplexType aCT)
-        XsdAttributeValidator.validateAttributes (aRun, aCT, aElement);
+      {
+        if (aCT.m_bAbstract)
+          throw XsdCompiler.invalid ("cvc-type.2", "type is abstract and cannot be used directly");
+        _assessNilledComplex (aRun, aCT, aElement);
+      }
   }
 
   /**
@@ -1383,14 +1429,16 @@ final class XsdInstanceValidator
    * <li><code>xsi:nil</code> (any value) on a non-nillable declaration is
    * cvc-elt.3.1. A nilled element must have no content (cvc-elt.3.2.1;
    * under 1.1 not even whitespace text) and no fixed value constraint
-   * (cvc-elt.3.2.2); only its attributes are assessed, it is recorded as
-   * nilled and nothing else is checked - not even its identity
-   * constraints.</li>
+   * (cvc-elt.3.2.2). Its type must not be abstract (cvc-type.2); its
+   * attributes and, in 1.1, its assertions (with an empty
+   * <code>$value</code>) are assessed instead of the type, it is recorded as
+   * nilled, and the identity constraints of the declaration still apply
+   * (cvc-elt clause 6).</li>
    * <li>The key and unique tables of the declaration's identity constraints
    * are built over the element and added to the scopes passed to the
    * descendants.</li>
-   * <li>The element is validated against the governing type, one level
-   * deeper in the run's depth count.</li>
+   * <li>An element that is not nilled is validated against the governing
+   * type, one level deeper in the run's depth count.</li>
    * <li>Fixed value: a mixed-content element with a fixed value must have no
    * element children (cvc-elt.5.2.2.1); an element without element children
    * but with character children (whitespace only included) must equal the
@@ -1455,6 +1503,7 @@ final class XsdInstanceValidator
       if (aAlternative != null)
         aType = aAlternative; // XSD 1.1 conditional type assignment
     }
+    boolean bNilled = false;
     if (XsdNodes.attrNS (aElement, XsdConstants.NS_XSI, "nil") != null)
     {
       // cvc-elt.3.1: xsi:nil may appear only on a nillable element - its value
@@ -1472,14 +1521,7 @@ final class XsdInstanceValidator
         if (aDecl.m_bHasFixed)
           throw XsdCompiler.invalid ("cvc-elt.3.2.2",
                                      "nilled element " + aDecl.m_aName + " has a fixed value constraint");
-        // cvc-type 3.1.1/3.1.2 still apply to a nilled element - only the
-        // value checks are waived
-        _assessNilledElement (aRun, aType, aElement);
-        // The element is valid and nilled: record the XDM [nilled] property
-        // for the in-place annotation path. It keeps its type annotation -
-        // nilled says the element has no value, not that it has no type.
-        aRun.noteNodeNilled (aElement);
-        return;
+        bNilled = true;
       }
     }
 
@@ -1503,14 +1545,30 @@ final class XsdInstanceValidator
       }
     }
 
-    aRun.enterElement ();
-    try
+    if (bNilled)
     {
-      _validateAgainstType (aRun, aType, aElement, aChildScopes, aDecl);
+      // cvc-type still applies to a nilled element - only the value checks
+      // are waived - and so do the identity constraints of its declaration
+      // (cvc-elt clause 6), in 1.0 and 1.1. The fixed-value checks below do
+      // not concern it: cvc-elt.3.2.2 left no fixed value.
+      _assessNilledElement (aRun, aType, aElement);
+      // The element is nilled and its type accepts it: record the XDM
+      // [nilled] property for the in-place annotation path. It keeps its type
+      // annotation - nilled says the element has no value, not that it has no
+      // type.
+      aRun.noteNodeNilled (aElement);
     }
-    finally
+    else
     {
-      aRun.leaveElement ();
+      aRun.enterElement ();
+      try
+      {
+        _validateAgainstType (aRun, aType, aElement, aChildScopes, aDecl);
+      }
+      finally
+      {
+        aRun.leaveElement ();
+      }
     }
 
     // cvc-elt.5.2.2.2: an element with a fixed value constraint and simple

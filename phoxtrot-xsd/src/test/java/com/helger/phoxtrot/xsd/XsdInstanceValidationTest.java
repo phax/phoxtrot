@@ -39,6 +39,7 @@ import com.helger.phoxtrot.xdm.XdmParser;
 import com.helger.phoxtrot.xdm.XdmQName;
 import com.helger.phoxtrot.xpath.context.EXsdVersion;
 import com.helger.phoxtrot.xsd.XsdTestSupport.Compiled;
+import com.helger.phoxtrot.xsd.XsdTestSupport.DocCheck;
 import com.helger.phoxtrot.xsd.XsdTestSupport.EVerdict;
 import com.helger.phoxtrot.xsd.XsdTestSupport.RuleCase;
 import com.helger.phoxtrot.xsd.XsdTestSupport.Tally;
@@ -733,5 +734,74 @@ public final class XsdInstanceValidationTest
                                                   sSchema,
                                                   sOpen + "<m/><c/><m xsi:nil=\"true\"/></r>",
                                                   XsdTestSupport.ANY_RULE));
+  }
+
+  private static final String NILLED_ELEMENT_SCHEMA = """
+      <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+        <xs:complexType name="Abs" abstract="true"><xs:sequence><xs:element name="c"/></xs:sequence></xs:complexType>
+        <xs:complexType name="Conc"><xs:complexContent><xs:extension base="Abs"/></xs:complexContent></xs:complexType>
+        <xs:element name="abs" type="Abs" nillable="true"/>
+
+        <xs:complexType name="K"><xs:simpleContent><xs:extension base="xs:int">
+          <xs:attribute name="k" type="xs:int"/><xs:attribute name="r" type="xs:int"/>
+        </xs:extension></xs:simpleContent></xs:complexType>
+        <xs:element name="key" type="K" nillable="true">
+          <xs:key name="k1"><xs:selector xpath="."/><xs:field xpath="@k"/></xs:key></xs:element>
+        <xs:element name="unique" type="K" nillable="true">
+          <xs:unique name="u1"><xs:selector xpath="."/><xs:field xpath="@k"/></xs:unique></xs:element>
+        <xs:element name="ref" type="K" nillable="true">
+          <xs:key name="k2"><xs:selector xpath="."/><xs:field xpath="@k"/></xs:key>
+          <xs:keyref name="r2" refer="k2"><xs:selector xpath="."/><xs:field xpath="@r"/></xs:keyref></xs:element>
+        <xs:element name="selfkey" type="K" nillable="true">
+          <xs:key name="k3"><xs:selector xpath="."/><xs:field xpath="."/></xs:key></xs:element>
+        <xs:element name="selfref" type="K" nillable="true">
+          <xs:key name="k4"><xs:selector xpath="."/><xs:field xpath="@k"/></xs:key>
+          <xs:keyref name="r4" refer="k4"><xs:selector xpath="."/><xs:field xpath="."/></xs:keyref></xs:element>
+
+        <xs:element name="list"><xs:complexType><xs:sequence>
+            <xs:element name="s" type="xs:string" nillable="true" maxOccurs="unbounded"/></xs:sequence></xs:complexType>
+          <xs:unique name="u5"><xs:selector xpath="s"/><xs:field xpath="."/></xs:unique></xs:element>
+      </xs:schema>""";
+
+  /**
+   * What else survives xsi:nil="true", in 1.0 and 1.1 alike: cvc-type clause 2
+   * (the type must not be abstract) and cvc-elt clause 6 (the element's own
+   * identity constraints). A nilled field has no value: a key fails and a
+   * unique leaves the node out; so does a keyref in 1.1, while in 1.0 the node
+   * stays in the qualified node set and no key equals it (go-xslt
+   * <code>TestNilledElementTypeAndIdentity</code>).
+   */
+  @Test
+  public void testNilledElementTypeAndIdentity ()
+  {
+    final String sXsi = " xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"";
+    final String sNilled = sXsi + " xsi:nil=\"true\"";
+    XsdTestSupport.assertValidityBothPaths ("nilled element type and identity",
+                                            NILLED_ELEMENT_SCHEMA,
+                                            XsdTestSupport.VER_BOTH,
+                                            new DocCheck ("<abs" + sNilled + "/>", false),
+                                            new DocCheck ("<abs" + sNilled + " xsi:type=\"Conc\"/>", true),
+                                            new DocCheck ("<key" + sNilled + "/>", false),
+                                            new DocCheck ("<key" + sNilled + " k=\"1\"/>", true),
+                                            new DocCheck ("<unique" + sNilled + "/>", true),
+                                            new DocCheck ("<ref" + sNilled + " k=\"1\" r=\"01\"/>", true),
+                                            new DocCheck ("<ref" + sNilled + " k=\"1\" r=\"2\"/>", false),
+                                            new DocCheck ("<ref" + sNilled + " k=\"1\"/>", true),
+                                            new DocCheck ("<selfkey" + sNilled + "/>", false),
+                                            new DocCheck ("<selfref k=\"1\">2</selfref>", false),
+                                            new DocCheck ("<list" + sXsi + "><s xsi:nil=\"true\"/><s xsi:nil=\"1\"/></list>", true),
+                                            new DocCheck ("<list" + sXsi + "><s xsi:nil=\"true\"/><s/></list>", true),
+                                            new DocCheck ("<list" + sXsi + "><s xsi:nil=\"false\"/><s/></list>", false));
+    // A nilled keyref field: no value in 1.1 (not checked), a value no key
+    // equals in 1.0 (see XsdIdentityValidator)
+    final String sSelfRef = "<selfref" + sNilled + " k=\"1\"/>";
+    XsdTestSupport.assertValidityBothPaths ("nilled keyref field 1.1",
+                                            NILLED_ELEMENT_SCHEMA,
+                                            XsdTestSupport.VER_11,
+                                            new DocCheck (sSelfRef, true));
+    XsdTestSupport.assertValidityBothPaths ("nilled keyref field 1.0",
+                                            NILLED_ELEMENT_SCHEMA,
+                                            XsdTestSupport.VER_10,
+                                            new DocCheck (sSelfRef, false));
   }
 }

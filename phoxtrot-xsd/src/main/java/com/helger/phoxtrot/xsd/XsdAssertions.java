@@ -473,19 +473,24 @@ final class XsdAssertions
    *        The element.
    * @param aAsserts
    *        The effective assertions of the type.
+   * @param bNilled
+   *        <code>true</code> if the element is nilled, which leaves
+   *        <code>$value</code> empty.
    * @throws XsdInvalidException
    *         on the first failed assertion, unless the run collects all errors
    */
   static void checkAsserts (@NonNull final XsdValidationRun aRun,
                             @NonNull final XsdComplexType aType,
                             @NonNull final IXdmNode aElement,
-                            @NonNull final ICommonsList <XsdAssertion> aAsserts)
+                            @NonNull final ICommonsList <XsdAssertion> aAsserts,
+                            final boolean bNilled)
   {
     // $value is bound in element-level assertions (3.13.4.1): the typed simple
     // content when the content type is simple, and the empty sequence
-    // otherwise
+    // otherwise - a nilled element included, whatever its content type
+    // (clause 2.3.2)
     XdmSequence aValue = XdmSequence.EMPTY;
-    if (aType.m_eKind == EXsdContentKind.SIMPLE && aType.m_aSimpleType != null)
+    if (!bNilled && aType.m_eKind == EXsdContentKind.SIMPLE && aType.m_aSimpleType != null)
       aValue = _typedValueOf (aType.m_aSimpleType, XsdInstanceValidator.elementText (aElement), aRun.getSchema ().getVersion ());
     final IXdmNode aTree = _assertTree (aRun, aElement);
     for (final XsdAssertion aAssert : aAsserts)

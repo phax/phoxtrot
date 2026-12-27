@@ -281,6 +281,8 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   field without element or character children takes the default or fixed value of its declaration
   (`XsdElementDecl.m_aValueConstraintScope` reads a QName in it); a nilled field gives no value (1.1: the target
   leaves the qualified node set; 1.0: go-xslt's reading, a value that equals nothing, `ETupleState.NILLED`).
+  A nilled element is still checked for an abstract type, its attributes, its 1.1 assertions (empty `$value`) and the
+  identity constraints of its declaration; only content and value checks are waived.
   go-xslt's own XSD conformance cases are copied to `phoxtrot-xsd/src/test/resources/go-xslt-local` and run by
   `XsdGoXsltLocalCasesTest` (every case must pass).
 - XSD attributes: only `xsi:type`, `xsi:nil`, `xsi:schemaLocation` and `xsi:noNamespaceSchemaLocation` need neither
@@ -300,7 +302,8 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   queried, not as fail. Identity-constraint selectors and fields are walked on the tree by `XsdIdentityPath` (parsed at
   compile time); the compiled XPath of the constraint is only evaluated for a form it does not parse. The types that
   XSD 1.1 assertions read (`XsdValidationRun.annotateAssertType`/`getAssertType`) are emptied whenever no element with
-  assertions is open (`enterAssertedElement`/`leaveComplexElement` around `_validateComplexContent`): a new reader may
+  assertions is open (`enterAssertedElement`/`leaveComplexElement` around `_validateComplexContent` and, for a nilled element, around
+  its attribute assessment and assertions in `_assessNilledComplex`): a new reader may
   only read them for the subtree of an open asserted element.
 - XSD simple types carry a `ValidationCache` (primitive, effective whiteSpace, `acceptsEveryString`, `idLike`), filled by
   `XsdCompiler._createValidationCaches` at the end of `compile` and never written afterwards; a type without one
