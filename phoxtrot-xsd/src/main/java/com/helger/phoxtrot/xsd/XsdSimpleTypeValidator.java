@@ -53,7 +53,7 @@ final class XsdSimpleTypeValidator
   /** The deepest nesting of union members and list item types followed. */
   private static final int MAX_DEPTH = 256;
   /** The longest base chain followed. */
-  private static final int MAX_CHAIN = 10_000;
+  static final int MAX_CHAIN = 10_000;
 
   @PresentForCodeCoverage
   private static final XsdSimpleTypeValidator INSTANCE = new XsdSimpleTypeValidator ();
@@ -168,10 +168,11 @@ final class XsdSimpleTypeValidator
   }
 
   /**
-   * go-xslt <code>checkPrimitiveLexical</code>: validate against the built-in
-   * primitive's lexical space. The string-family types are handled directly;
-   * everything else defers to the cast of phoxtrot-xpath, with the integer and
-   * decimal lexical spaces guarded explicitly.
+   * go-xslt <code>checkPrimitiveLexical</code> without an exception: whether a
+   * value is in the built-in primitive's lexical space. The string-family
+   * types are handled directly; everything else defers to the cast of
+   * phoxtrot-xpath, with the integer and decimal lexical spaces guarded
+   * explicitly.
    *
    * @param ePrim
    *        The built-in primitive.
@@ -180,12 +181,12 @@ final class XsdSimpleTypeValidator
    * @param eVersion
    *        The XSD version of the schema: XSD 1.0 has no <code>+INF</code> for
    *        xs:float and xs:double and no year 0000 in the date family.
-   * @throws XsdInvalidException
-   *         if the value is not in the primitive's lexical space
+   * @return <code>true</code> if the value is in the primitive's lexical
+   *         space.
    */
-  static void checkPrimitiveLexical (@NonNull final EAtomicType ePrim,
-                                     @NonNull final String sValue,
-                                     @NonNull final EXsdVersion eVersion)
+  private static boolean _isPrimitiveLexical (@NonNull final EAtomicType ePrim,
+                                             @NonNull final String sValue,
+                                             @NonNull final EXsdVersion eVersion)
   {
     switch (ePrim)
     {
@@ -195,49 +196,33 @@ final class XsdSimpleTypeValidator
       case ANY_ATOMIC_TYPE:
       case UNTYPED_ATOMIC:
         // String family: every value is lexically valid (_isStringFamily)
-        return;
+        return true;
       case QNAME:
       case NOTATION:
         // Structural lexical check only, no namespace resolution, so an unbound
         // prefix is not an error here
-        if (!XsdLexHelper.validQNameLexical (sValue))
-          throw _notValid (sValue, ePrim);
-        return;
+        return XsdLexHelper.validQNameLexical (sValue);
       case LANGUAGE:
-        if (!XsdLexical.isLanguage (sValue))
-          throw _notValid (sValue, ePrim);
-        return;
+        return XsdLexical.isLanguage (sValue);
       case NAME:
-        if (!XsdLexical.isName (sValue))
-          throw _notValid (sValue, ePrim);
-        return;
+        return XsdLexical.isName (sValue);
       case NCNAME:
       case ID:
       case IDREF:
       case ENTITY:
-        if (!XsdLexScan.isNCNameLex (sValue))
-          throw _notValid (sValue, ePrim);
-        return;
+        return XsdLexScan.isNCNameLex (sValue);
       case NMTOKEN:
-        if (!XsdLexical.isNmtoken (sValue))
-          throw _notValid (sValue, ePrim);
-        return;
+        return XsdLexical.isNmtoken (sValue);
       case HEX_BINARY:
-        if (!XsdLexScan.isHexBinaryLex (sValue))
-          throw _notValid (sValue, ePrim);
-        return;
+        return XsdLexScan.isHexBinaryLex (sValue);
       case BASE64_BINARY:
-        if (!XsdLexScan.isBase64BinaryLex (sValue))
-          throw _notValid (sValue, ePrim);
-        return;
+        return XsdLexScan.isBase64BinaryLex (sValue);
       case DOUBLE:
       case FLOAT:
         // Overflow maps to the infinities and is a valid double/float, so the
         // lexical shape is validated directly rather than through the cast
         // "+INF" entered the float/double lexical space only in XSD 1.1
-        if (!XsdLexical.isDoubleLexical (sValue) || (eVersion == EXsdVersion.V10 && "+INF".equals (sValue)))
-          throw _notValid (sValue, ePrim);
-        return;
+        return XsdLexical.isDoubleLexical (sValue) && !(eVersion == EXsdVersion.V10 && "+INF".equals (sValue));
       default:
         break;
     }
@@ -245,15 +230,13 @@ final class XsdSimpleTypeValidator
     if (ePrim.isIntegerFamily ())
     {
       if (!XsdLexScan.isIntegerLex (sValue))
-        throw _notValid (sValue, ePrim);
+        return false;
       // A value that fits a long is range-checked here without building the
       // cast's atomic; one that overflows takes the cast
       try
       {
         final long n = Long.parseLong (sValue);
-        if (!_integerInRange (n, ePrim))
-          throw _notValid (sValue, ePrim);
-        return;
+        return _integerInRange (n, ePrim);
       }
       catch (final NumberFormatException ex)
       {
@@ -261,24 +244,69 @@ final class XsdSimpleTypeValidator
       }
     }
     if (ePrim == EAtomicType.DECIMAL)
-    {
-      if (!XsdLexScan.isDecimalLex (sValue))
-        throw _notValid (sValue, ePrim);
-      return;
-    }
+      return XsdLexScan.isDecimalLex (sValue);
     if (eVersion == EXsdVersion.V10 && _isYearZero (ePrim, sValue))
-      throw XsdCompiler.invalid ("cvc-datatype-valid", "year 0000 is not a valid year in XSD 1.0");
+      return false;
     // Fast path: the common xs:date and xs:dateTime forms are decided in place,
     // with the verdict of the cast, without building the value
     final ETriState eDate = XsdLexScan.getDateLexFast (ePrim, sValue);
     if (eDate.isDefined ())
+      return eDate.isTrue ();
+    return XsdValueCompare.castOrNull (sValue, ePrim) != null;
+  }
+
+  /**
+   * go-xslt <code>checkPrimitiveLexical</code>: validate against the built-in
+   * primitive's lexical space ({@link #_isPrimitiveLexical}).
+   *
+   * @param ePrim
+   *        The built-in primitive.
+   * @param sValue
+   *        The normalised value.
+   * @param eVersion
+   *        The XSD version of the schema.
+   * @throws XsdInvalidException
+   *         if the value is not in the primitive's lexical space
+   */
+  static void checkPrimitiveLexical (@NonNull final EAtomicType ePrim,
+                                     @NonNull final String sValue,
+                                     @NonNull final EXsdVersion eVersion)
+  {
+    if (!_isPrimitiveLexical (ePrim, sValue, eVersion))
     {
-      if (eDate.isFalse ())
-        throw _notValid (sValue, ePrim);
-      return;
-    }
-    if (XsdValueCompare.castOrNull (sValue, ePrim) == null)
+      if (eVersion == EXsdVersion.V10 && _isYearZero (ePrim, sValue))
+        throw XsdCompiler.invalid ("cvc-datatype-valid", "year 0000 is not a valid year in XSD 1.0");
       throw _notValid (sValue, ePrim);
+    }
+  }
+
+  /**
+   * Whether a value is certainly refused by a type for a reason found without
+   * an exception: the type is atomic with a base chain of atomic types up to
+   * its built-in primitive (cached as
+   * {@link XsdSimpleType.ValidationCache#primitiveLexical ()}), and the value,
+   * normalised with the type's whiteSpace, is not in the lexical space of that
+   * primitive, which {@link #_checkAtomicRecursive} checks before any facet. Union members are asked this before they are validated,
+   * so that the common refusal costs no exception (go-xslt
+   * <code>lexicallyOut</code>).
+   *
+   * @param aType
+   *        The type, usually a union member.
+   * @param sRaw
+   *        The value as given to the union.
+   * @param eVersion
+   *        The XSD version of the schema.
+   * @return <code>true</code> if the type refuses the value; <code>false</code>
+   *         if it may accept it, which only its validation decides.
+   */
+  static boolean isLexicallyRefused (@NonNull final XsdSimpleType aType,
+                                     @NonNull final String sRaw,
+                                     @NonNull final EXsdVersion eVersion)
+  {
+    final XsdSimpleType.ValidationCache aCache = aType.m_aValidationCache;
+    if (aCache == null || !aCache.primitiveLexical ())
+      return false;
+    return !_isPrimitiveLexical (aCache.prim (), XsdWhiteSpace.apply (aCache.whiteSpace (), sRaw), eVersion);
   }
 
   /**
@@ -619,6 +647,10 @@ final class XsdSimpleTypeValidator
     {
       for (final XsdSimpleType aMember : aType.m_aMembers)
       {
+        // Fast path: a member whose primitive refuses the lexical is skipped
+        // without the exception of its validation
+        if (isLexicallyRefused (aMember, sValue, eVersion))
+          continue;
         // Each member applies its own whiteSpace processing (a union has none
         // of its own), so validate, not check, the value against the member
         try
@@ -749,7 +781,8 @@ final class XsdSimpleTypeValidator
         if (aAt != null && (ePrim == EAtomicType.QNAME || ePrim == EAtomicType.NOTATION))
           _checkQNamePrefixBound (sValue, ePrim, aAt);
       }
-      XsdFacetValidator.checkIn (aLevel.m_aFacets, sValue, ePrim, aAt);
+      final XsdSimpleType.ValidationCache aLevelCache = aLevel.m_aValidationCache;
+      XsdFacetValidator.checkIn (aLevel.m_aFacets, aLevelCache != null ? aLevelCache.bounds () : null, sValue, ePrim, aAt);
       if (aLevel.m_aAssertions.isNotEmpty ())
         XsdAssertions.evalSimpleAssertions (aLevel.m_aAssertions, XsdAssertions.typedAtomicValue (sValue, ePrim));
     }
@@ -867,6 +900,11 @@ final class XsdSimpleTypeValidator
     final ICommonsSet <XsdSimpleType> aActive = new CommonsHashSet <> ();
     aActive.add (aType);
     for (final XsdSimpleType aMember : aType.m_aMembers)
+    {
+      // Fast path: skip a member whose primitive refuses the lexical, without
+      // an exception
+      if (isLexicallyRefused (aMember, sRaw, eVersion))
+        continue;
       try
       {
         _validateInRecursive (aMember, sRaw, null, aActive, 1, eVersion);
@@ -876,6 +914,7 @@ final class XsdSimpleTypeValidator
       {
         // Next member
       }
+    }
     return null;
   }
 

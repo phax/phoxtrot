@@ -897,6 +897,10 @@ final class XsdValidationRun
         // only that member decides whether it is an ID or an IDREF
         for (final XsdSimpleType aMember : aType.m_aMembers)
         {
+          // Fast path: a member whose primitive refuses the lexical is skipped
+          // without an exception
+          if (XsdSimpleTypeValidator.isLexicallyRefused (aMember, sValue, m_aSchema.m_eVersion))
+            continue;
           boolean bValid = true;
           try
           {

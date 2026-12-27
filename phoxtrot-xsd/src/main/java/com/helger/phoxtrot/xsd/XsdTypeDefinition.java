@@ -487,6 +487,11 @@ final class XsdTypeDefinition implements IXdmTypeDefinition
     {
       XsdSimpleType aFound = null;
       for (final XsdSimpleType aMember : membersOf (aCur))
+      {
+        // Fast path: a member whose primitive refuses the lexical is skipped
+        // without an exception
+        if (XsdSimpleTypeValidator.isLexicallyRefused (aMember, sRaw, eVersion))
+          continue;
         try
         {
           XsdSimpleTypeValidator.validateIn (aMember, sRaw, aAt, eVersion);
@@ -497,6 +502,7 @@ final class XsdTypeDefinition implements IXdmTypeDefinition
         {
           // Next member
         }
+      }
       if (aFound == null)
         return null;
       if (aFound.m_eVariety != EXsdVariety.UNION)
