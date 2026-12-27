@@ -11,7 +11,7 @@ A pure Java implementation of XPath 3.1 and XSLT 3.0, intended as an Apache 2.0 
 XML parsing is left to the JDK; everything on top of it, including an XML Schema 1.0 validator, is implemented here.
 
 Status: initially released.
-* The native XML Schema validator passes 99.99% of the applicable W3C xsdtests cases for XSD 1.0 (39,396 of 39,401) and XSD 1.1 (41,596 of 41,600);
+* The native XML Schema validator passes 99.99% of the applicable W3C xsdtests cases for XSD 1.0 (39,396 of 39,401) and XSD 1.1 (41,597 of 41,600);
   failing cases and the reasons: [xsd-native.md](phoxtrot-xsd-conformance/docs/accepted-failures/xsd-native.md).
 * The XPath 3.1 engine runs and passes **all** 22,401 applicable W3C QT3 test cases;
   skipped cases and the reasons: [qt3.md](phoxtrot-xpath-conformance/docs/accepted-failures/qt3.md).
@@ -395,6 +395,49 @@ v0.6.2 - work in progress
   streamed merge source still compares pair by pair
 * `AtomicCaster.toFloat` and `AtomicComparator.getCanonicalNumber` are public
 * XSLT30 gate: `date-018` is an accepted failure (it expects 23 December 2026 to lie in the future)
+* Corrections of go-xslt 0.5.2 (suggestion S79 for XSD 0.5.1 above, S80 here); XSD validation is stricter again:
+  * XSD identity constraints: a keyref also finds keys declared on descendant elements (XSD 1.1 section 3.11.5 hands
+    their tables up), absent attributes with a default or fixed value count in fields, key values are compared by value
+    (a union value by its first accepting member, a list of one item equals that item, 0 equals -0), and keys of an
+    element typed by `xs:alternative` are compared in the selected type
+  * XSD content models: in XSD 1.1 an element particle takes a child before a competing wildcard (validation-path), a
+    particle with `maxOccurs="0"` is no part of the content model, and a group repeated a fixed number of times is no
+    longer reported as ambiguous against itself
+  * XSD instances: `xsi:type` on a union-typed element must name a type derived from a member and governs an undeclared
+    element under a strict wildcard; QName and NOTATION enumerations (also in unions and lists) compare expanded names
+  * XSD schemas: a chameleon include rewrites every QName reference (also keyref `refer` and `substitutionGroup`) once
+    per adopting namespace; `xs:redefine` applies right after the original component is built; one attribute use
+    reached through two attribute groups is no collision, and an extension may not redeclare an attribute of its base;
+    type alternatives of local elements and members of a substitution group must derive from the declared or head type;
+    facet values are checked against the base type with all its facets (enumeration on `xs:boolean` and whiteSpace on a
+    union are rejected, minExclusive may equal maxExclusive); the inline simple type of a simple content restriction
+    must derive from the base's content type
+  * XSD schema documents: unbound QName prefixes, XSD 1.1 constructs in a 1.0 schema, `targetNamespace` together with
+    `form`, an `xs:alternative` without exactly one type, whiteSpace values outside the vocabulary and (XSD 1.1) a
+    missing substitution group head are errors
+  * XSD 1.1: a complex type restriction is checked by what the two content models accept (Content Type Restricts,
+    section 3.4.6.4), also for `xs:all` and open content; very large models fall back to the particle comparison
+  * XSD 1.1: circular attribute group references are allowed, and `xsi:type` must derive from the type the type
+    alternatives select
+  * XSD: `xsi:nil` must be a valid `xs:boolean`; fixed values of type `xs:QName`/`xs:NOTATION` compare as expanded
+    names; a union only stands for its member types while neither it nor a union it restricts has facets or assertions
+  * XSD: faster union validation (no exception for a member whose primitive type refuses the value) and bounding facets
+    cast once per type
+  * XSD conformance: `particlesZ026` (XSD 1.1) passes now
+  * The typed value of an element whose complex type has an empty model (`<xs:sequence/>`) is the empty sequence
+    (it raised FOTY0012)
+  * Serialization: `fn:serialize` raises SEPM0004 and SEPM0016 as XSLT does; an unsupported `normalization-form` is
+    SESU0011; an element or attribute name the encoding cannot represent is SERE0008; html method: HTML5 boolean
+    attributes are minimised, `keygen` is void, no HTML5 DOCTYPE after leading text, `cdata-section-elements` only in
+    XML islands; a missing parameter document is ignored, an ill-formed one is SEPM0017
+  * XSLT static errors: XTSE0260 for content in an element that must be empty, XTSE0020 for
+    `xsl:mode visibility="abstract"`, XTSE0010 for a required `xsl:param` with content, XTSE3520 (instead of XTDE0700
+    at run time) for an implicitly mandatory `xsl:iterate` parameter
+  * Date pictures: a lone `]` is FOFD1340, a second modifier follows any first modifier (`[f1o]`, `[hwa]`), `[P1]`
+    gives the name; `math:pow` with an integral exponent is correctly rounded (`math:pow(10, -5) eq 1e-5`)
+  * Casting: a duration overflow is FODT0002, a value that no member type of `xs:numeric` accepts FORG0001
+  * The case variants of the regex `i` flag follow F&O 3.1 section 5.6.2 (`matches('ı', 'i', 'i')` is true);
+    back-references with the `i` flag still compare as `java.util.regex` does
 
 v0.6.1 - 2026-12-11
 * Faster template rule matching (suggestion S69): the direct pattern matcher no longer tests the last step twice,

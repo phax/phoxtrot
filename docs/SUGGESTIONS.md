@@ -3349,3 +3349,60 @@ per loop (candidate predicates and `CallMemo`).
 Suggested order for the performance rows: a `siblings` benchmark group and a memo-off switch for the random expression
 test first, then the axis walk with a sibling index, lookups without a key and the XSD enumeration index, each with a
 differential property test against the general path.
+
+## Suggestions from go-xslt 0.5.2 (2026-12-27)
+
+### S80 - Corrections of go-xslt 0.5.2, and the performance rounds 34 to 49
+
+Status: corrections done (2026-12-27), in four branches merged into main (XSD instances and identity constraints,
+XSD schema compilation, XPath/XSLT/serializer, and a follow-up that unified what the two XSD branches did twice and
+ported the XSD 1.1 restriction by what the content models match, `XsdContentSubset`); go-xslt's local XSD suite of
+v0.5.2 (250 cases) gives 0 wrong results; performance rows open except the first two (done).
+Open: back-references with the regex `i` flag compare as `java.util.regex` does (`matches('ϑϴ', '^(ϑ)\1$', 'i')` is
+true, F&O 3.1 says false); that needs an own regex engine.
+Gates on the merge: QT3 0 fails (strict-code mismatches 58 to 54), XSLT30 the 8 known fails, xsd native 5 / 3 by name
+(`particlesZ026` passes now).
+
+Found by reading `v0.5.1..v0.5.2` of go-xslt (21 commits, rounds 34 to 49).
+Most of the release checks the engine against the W3C texts in places no suite covers.
+go-xslt's local XSD suite of v0.5.2 (`test/conformance/localtests/xsd`, 242 cases) gave 67 wrong results with
+phoxtrot after S79, all from test sets new in this range; on the XPath/XSLT side almost all cases of rounds 38 to 41
+already passed.
+
+Corrections that apply to phoxtrot:
+
+| go-xslt | Bug |
+| ------- | --- |
+| `78f9408` | XSD: a keyref finds a key declared further down (node tables are handed up, 1.1 §3.11.5); an absent attribute with a default counts in fields; key values compare by value (union members, a list of one item, 0 and -0) |
+| `562e625` | XSD 1.1: keys below an `xs:alternative` are compared in the selected type |
+| `697ce8f` | XSD: an element particle beats a competing wildcard on the validation path; a `maxOccurs="0"` particle is no component; `xsi:type` on a union must derive from a member and governs an undeclared element under a strict wildcard; 1.1 restriction by what the content models match; a restricted simpleContent type derives from the base content type; facet values are checked against the base type |
+| `dfa1cbe` | XSD: QName enumerations (also in unions and lists) compare expanded names |
+| `6af216f` | XSD: a chameleon include rewrites every reference (keyref `refer`, `substitutionGroup`, one copy per namespace); a redefinition applies where the component is built; one attribute use reached through two groups is no collision; a local element's alternative type derives from the declared type; a simple-content type is not extended by element content |
+| `ab1f280` | XSD schema document checks (unbound prefix, 1.1 constructs in a 1.0 schema, `targetNamespace` with `form`, `xs:alternative` type, whiteSpace values, missing substitution group head); XSLT error codes XTSE0260, XTTE0780, parameter documents |
+| `ad8074e` | The typed value of an element whose type has empty content is the empty sequence (phoxtrot raised FOTY0012) |
+| `721674a`, `081a22c` | Serialization errors: SEPM0004 with `standalone`/`doctype-system` and several top-level items, SESU0011 for an unknown normalisation form, SERE0008 for a name the encoding cannot represent |
+| `03ca4a7` | Picture strings (`]` alone, `[P1]`, second modifier `a`), `math:pow(10, -5)` exact |
+| known bugs | `xsl:mode visibility="abstract"` is XTSE0020, a required `xsl:param` with content XTSE0010, an implicitly mandatory `xsl:iterate` parameter XTSE3520 |
+
+Decided by the specification while fixing (html output method rules, `doctype-public` with a quote, `[f1o]`, the regex
+`i` flag with dotless i, error codes of some casts): see the commits of this suggestion.
+
+Performance ideas (estimates from the code, nothing measured):
+
+| go-xslt | Idea | phoxtrot | Value |
+| ------- | ---- | -------- | ----- |
+| `be42da6` | union members asked yes or no, without error objects | `XsdSimpleTypeValidator` catches an `XsdInvalidException` with a stack trace per rejected member | high for union types (taken into S80) |
+| `562e625` | bounds facets compared without casting the bound per value | `XsdFacetValidator._checkBounds`/`_order` collapse and cast the bound for every value | medium to high (taken into S80) |
+| `02d5d45` | small maps in one allocation | `XdmMap.Builder` inserts maps under 16 entries one by one (the one-pass build allocated more for them, S77) | medium, needs another layout |
+| `b89a9f4` | assertions get string nodes bare, bounded integers without big integers, stored dates not parsed again | `XsdAssertions.typedAtomicValue` casts the string again | low to medium |
+| `ad8074e` | a pattern facet becomes a state table after warm-up | `XsdPattern` matches with `java.util.regex` per value | low to medium (needs a DFA, no new dependency) |
+| `562e625` | `format-number` and rounding without big rationals | `FormatNumber` creates a `BigDecimal` per value | low to medium |
+| `13e7b03` | higher-order function calls share frame and argument list | `FnHigherOrder` builds a `List.of (arg)` per item | low to medium |
+| `03ca4a7` | groups as cut slices; fewer objects in `xsl:try` and `xsl:merge` | not checked | low to medium |
+
+Not to be ported: GC tuning, slabs and size classes, the size of the evaluation frame, name prediction of the tokenizer,
+the backtracker with its own stack (phoxtrot runs on the large stack); a white space text node beside the root with
+`doctype-system` (go-xslt allows it, Serialization 3.1 makes no exception, so SEPM0004 stays); XTDE3052 where phoxtrot
+reports XTSE3080 for a top-level package (as the specification asks); comparisons with a literal (S77), action functions
+without captured context (`FunctionBoundary`), one-pass escaping (`MarkupWriter._escapeText`), shared names and date
+scanning (`XsdLexScan.getDateLexFast`), which are already there.

@@ -6,7 +6,7 @@ The native validator of `phoxtrot-xsd` (a port of go-xslt's `internal/xsd`) is s
 list, separate from the Xerces-J one (`xsd.md`).
 
 * XSD 1.0: 39,396 of 39,401 applicable cases pass, 5 fail, nothing is unsupported.
-* XSD 1.1: 41,596 of 41,600 applicable cases pass, 4 fail, nothing is unsupported.
+* XSD 1.1: 41,597 of 41,600 applicable cases pass, 3 fail, nothing is unsupported.
 
 The fail lists equal go-xslt's. The XSD 1.0 denominator does too; the XSD 1.1 one is larger by the 47 cases of the
 `full-xpath-in-CTA` test groups, which the harness runs because the native validator evaluates type alternatives
