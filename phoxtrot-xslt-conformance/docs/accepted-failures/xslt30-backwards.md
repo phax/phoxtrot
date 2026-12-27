@@ -1,8 +1,8 @@
 # XSLT 3.0 (`xslt30-test`): failing cases of the backwards compatible run
 
 Processor claiming backwards compatibility, the XSLT 1.0 compatibility feature of XSLT 3.0 section 27.4
-(`-Dxslt30.backwardsCompatible=true`; no schema-awareness or streaming claimed): 8,752 of 8,762 applicable cases pass,
-10 fail. Measured offline, on JDK 21. Stylesheets are compiled with `XsltCompileOptions.setBackwardsCompatibleClaim`, so an
+(`-Dxslt30.backwardsCompatible=true`; no schema-awareness or streaming claimed): 8,744 of 8,762 applicable cases pass,
+18 fail. Measured offline, on JDK 21. Stylesheets are compiled with `XsltCompileOptions.setBackwardsCompatibleClaim`, so an
 element whose effective version is below 2.0 is processed with XSLT 1.0 behaviour (section 3.9.1) instead of raising
 XTDE0160, and `system-property('xsl:supports-backwards-compatibility')` is "yes". The run claims the feature in both
 directions: the cases that need it run, and the cases written for a processor without it (`error-0160a`,
@@ -15,8 +15,12 @@ passes. Status **Open** means winnable later; **Accepted** means a decision not 
 
 ## Failures of the default run
 
-The seven failures of the default run (`xslt30.md`) fail here for the same reasons; none of them involves backwards
+The eight failures of the default run (`xslt30.md`) fail here for the same reasons; none of them involves backwards
 compatible processing.
+
+### `date-018`
+**Status:** Accepted (suite defect: an expired date, see `xslt30.md`).
+The expected result compares fixed dates with `current-dateTime()`.
 
 ### `collection-006`, `document-2401`, `document-2402`
 **Status:** Accepted (see `xslt30.md`).
@@ -53,3 +57,13 @@ that is "not of the expected type", and the empty sequence is an instance of `xs
 F&O specifies; XSLT 3.0 section 3.9 says the result of backwards compatible processing is defined by the XSLT 3.0 and
 XPath 3.0 specifications, not by earlier versions. go-xslt returns NaN for an empty argument of the numeric functions
 under XSLT 1.0 behaviour; that deviation is not ported.
+
+### `backwards-022`, `format-number-014`, `format-number-035`, `format-number-038`, `format-number-039`, `format-number-040`, `format-number-041`
+**Status:** Accepted (the W3C specification takes precedence over the expected results; decision of 2026-12-27).
+A string argument of `fn:round` (`round(concat(..., '.7'))`) or `fn:format-number` (`format-number('foo', ...)`,
+`format-number('NaN', ...)`) in a 1.0 region: the suite expects the number or `NaN`, as XPath 1.0 and XPath 2.0
+(which applied `fn:number` for every numeric expected type) give. The parameter type of both functions is
+`xs:numeric?` (F&O 3.1 sections 4.4.4 and 4.7.2), and XPath 3.1 section 3.1.5.2 applies `fn:number` in XPath 1.0
+compatibility mode only when the expected type is `xs:double` or `xs:double?`; a string is not of the expected
+type, so the call is XPTY0004. XSLT 3.0 section 3.9 defines backwards compatible processing by the XSLT 3.0 and XPath
+3.0 specifications. Until 2026-12-27 phoxtrot applied `fn:number` for `xs:numeric` as well, and these cases passed.

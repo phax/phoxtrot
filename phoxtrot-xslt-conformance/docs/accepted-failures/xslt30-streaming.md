@@ -1,7 +1,7 @@
 # XSLT 3.0 (`xslt30-test`): failing cases of the streaming run
 
 Processor claiming streaming (`-Dxslt30.streaming=true`; no schema-awareness or backwards compatibility claimed):
-11,230 of 11,291 applicable cases pass, 61 fail. Measured offline, on JDK 21 and 25, after stage S4 of the streaming
+11,229 of 11,291 applicable cases pass, 62 fail. Measured offline, on JDK 21 and 25, after stage S4 of the streaming
 plan (`docs/PLAN.md`), and unchanged on JDK 21 after the execution part of S5 (streamed `xsl:iterate`,
 `xsl:for-each-group`, `xsl:fork`, `xsl:merge-source`, record paths with predicates, wrappers with attribute value
 templates): the streamability analysis (`com.helger.phoxtrot.xslt.stream.XsltStreamability`) makes `streamable="yes"` binding,
@@ -80,6 +80,6 @@ The expression is `reverse(snapshot(/chapter)//section)/@id`, and the case expec
 `/@id` is a path step, and XPath 3.1 section 3.3.1 returns the result of `/` in document order. The case itself
 points to W3C bug 24125.
 
-### `base-uri-052`, `collection-006`, `copy-1221`, `document-2401`, `document-2402`, `unparsed-text-2002`, `unparsed-text-2003`
+### `base-uri-052`, `collection-006`, `copy-1221`, `date-018`, `document-2401`, `document-2402`, `unparsed-text-2002`, `unparsed-text-2003`
 **Status:** As in `xslt30.md`.
-The seven failures of the default run, for the same reasons; the streaming claim does not change them.
+The eight failures of the default run, for the same reasons; the streaming claim does not change them.
