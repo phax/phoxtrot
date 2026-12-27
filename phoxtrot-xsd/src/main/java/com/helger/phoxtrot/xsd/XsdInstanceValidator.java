@@ -1535,96 +1535,120 @@ final class XsdInstanceValidator
       }
     }
 
-    // Build this element's key/unique tables, extending the in-scope set for
-    // any keyref in this element or its descendants. ownScopes holds only the
-    // tables whose scope element is this element: a keyref resolves against
-    // the node table at its own scope, and tables propagate upward only - a
-    // key on an ancestor is not visible to a descendant's keyref.
-    ICommonsMap <XsdName, KeyTable> aChildScopes = aScopes;
-    final ICommonsMap <XsdName, KeyTable> aOwnScopes = new CommonsHashMap <> ();
+    // A keyref resolves against the node table of the referenced constraint
+    // at this element: its own table, and those of the scope elements below,
+    // which the run records while this element is open (section 3.11.5)
+    int [] aFirstRecorded = null;
     if (!aDecl.m_aConstraints.isEmpty ())
     {
-      aChildScopes = new CommonsHashMap <> (aScopes);
-      for (final XsdIdentityConstraint aConstraint : aDecl.m_aConstraints)
+      aFirstRecorded = new int [aDecl.m_aConstraints.size ()];
+      for (int i = 0; i < aFirstRecorded.length; i++)
       {
+        final XsdIdentityConstraint aConstraint = aDecl.m_aConstraints.get (i);
         if ("keyref".equals (aConstraint.m_sKind))
-          continue;
-        final KeyTable aTable = XsdIdentityValidator.buildKeyTable (aRun, aConstraint, aElement);
-        aChildScopes.put (aConstraint.m_aName, aTable);
-        aOwnScopes.put (aConstraint.m_aName, aTable);
+          aFirstRecorded[i] = aRun.openKeyrefHost (aConstraint.m_aRefer);
       }
     }
-
-    if (bNilled)
+    try
     {
-      // cvc-type still applies to a nilled element - only the value checks
-      // are waived - and so do the identity constraints of its declaration
-      // (cvc-elt clause 6), in 1.0 and 1.1. The fixed-value checks below do
-      // not concern it: cvc-elt.3.2.2 left no fixed value.
-      _assessNilledElement (aRun, aType, aElement);
-      // The element is nilled and its type accepts it: record the XDM
-      // [nilled] property for the in-place annotation path. It keeps its type
-      // annotation - nilled says the element has no value, not that it has no
-      // type.
-      aRun.noteNodeNilled (aElement);
-    }
-    else
-    {
-      aRun.enterElement ();
-      try
+      ICommonsMap <XsdName, KeyTable> aChildScopes = aScopes;
+      final ICommonsMap <XsdName, KeyTable> aOwnScopes = new CommonsHashMap <> ();
+      if (aFirstRecorded != null)
       {
-        _validateAgainstType (aRun, aType, aElement, aChildScopes, aDecl);
+        aChildScopes = new CommonsHashMap <> (aScopes);
+        for (final XsdIdentityConstraint aConstraint : aDecl.m_aConstraints)
+        {
+          if ("keyref".equals (aConstraint.m_sKind))
+            continue;
+          final KeyTable aTable = XsdIdentityValidator.buildKeyTable (aRun, aConstraint, aElement);
+          aChildScopes.put (aConstraint.m_aName, aTable);
+          aOwnScopes.put (aConstraint.m_aName, aTable);
+          aRun.recordKeyTable (aConstraint.m_aName, aElement, aTable);
+        }
       }
-      finally
+
+      if (bNilled)
       {
-        aRun.leaveElement ();
+        // cvc-type still applies to a nilled element - only the value checks
+        // are waived - and so do the identity constraints of its declaration
+        // (cvc-elt clause 6), in 1.0 and 1.1. The fixed-value checks below do
+        // not concern it: cvc-elt.3.2.2 left no fixed value.
+        _assessNilledElement (aRun, aType, aElement);
+        // The element is nilled and its type accepts it: record the XDM
+        // [nilled] property for the in-place annotation path. It keeps its type
+        // annotation - nilled says the element has no value, not that it has no
+        // type.
+        aRun.noteNodeNilled (aElement);
       }
-    }
+      else
+      {
+        aRun.enterElement ();
+        try
+        {
+          _validateAgainstType (aRun, aType, aElement, aChildScopes, aDecl);
+        }
+        finally
+        {
+          aRun.leaveElement ();
+        }
+      }
 
-    // cvc-elt.5.2.2.2: an element with a fixed value constraint and simple
-    // content must have that exact value (compared in the type's value space).
-    // When the content model holds several same-named declarations with
-    // different fixed values, matching any of them is enough. cvc-elt.5.2.2.1:
-    // an element with a fixed value must have no element children at all,
-    // whatever its type (an element-only one can govern it through xsi:type or
-    // a type alternative) - the fixed value is the whole content.
-    if (aDecl.m_bHasFixed && _hasChildElements (aElement))
-      throw XsdCompiler.invalid ("cvc-elt.5.2.2.1",
-                                 "element " + aDecl.m_aName.local () + " has a fixed value and must have no element children");
-    // cvc-elt.5.1.1: where the value constraint supplies the content and
-    // xsi:type the type, the one must be a valid default for the other (a type
-    // alternative is no instance-specified type)
-    if (sXsiType != null &&
-        (aDecl.m_bHasFixed || aDecl.m_bHasDefault) &&
-        !bNilled &&
-        !hasValueConstraintContent (aElement) &&
-        !_isValidDefaultFor (aRun, aDecl, aType, aElement))
-      throw XsdCompiler.invalid ("cvc-elt.5.1.1",
-                                 "the value constraint of element " +
-                                                  aDecl.m_aName.local () +
-                                                  " is not a valid default for its xsi:type");
-    // The clause has a case for simple content (compared by value, white space
-    // normalised as the type says) and one for mixed content (the initial value
-    // must match as it is written); xsi:type can also bring in an element-only
-    // type, whose white space is not compared with anything
-    final XsdSimpleType aST = XsdComponentParser.simpleContentType (aType);
-    if (aDecl.m_bHasFixed &&
-        (aST != null || (aType instanceof final XsdComplexType aCT && aCT.m_eKind == EXsdContentKind.MIXED)) &&
-        !_hasChildElements (aElement) &&
-        _elementHasAnyText (aElement))
+      // cvc-elt.5.2.2.2: an element with a fixed value constraint and simple
+      // content must have that exact value (compared in the type's value space).
+      // When the content model holds several same-named declarations with
+      // different fixed values, matching any of them is enough. cvc-elt.5.2.2.1:
+      // an element with a fixed value must have no element children at all,
+      // whatever its type (an element-only one can govern it through xsi:type or
+      // a type alternative) - the fixed value is the whole content.
+      if (aDecl.m_bHasFixed && _hasChildElements (aElement))
+        throw XsdCompiler.invalid ("cvc-elt.5.2.2.1",
+                                   "element " + aDecl.m_aName.local () + " has a fixed value and must have no element children");
+      // cvc-elt.5.1.1: where the value constraint supplies the content and
+      // xsi:type the type, the one must be a valid default for the other (a type
+      // alternative is no instance-specified type)
+      if (sXsiType != null &&
+          (aDecl.m_bHasFixed || aDecl.m_bHasDefault) &&
+          !bNilled &&
+          !hasValueConstraintContent (aElement) &&
+          !_isValidDefaultFor (aRun, aDecl, aType, aElement))
+        throw XsdCompiler.invalid ("cvc-elt.5.1.1",
+                                   "the value constraint of element " +
+                                                    aDecl.m_aName.local () +
+                                                    " is not a valid default for its xsi:type");
+      // The clause has a case for simple content (compared by value, white space
+      // normalised as the type says) and one for mixed content (the initial value
+      // must match as it is written); xsi:type can also bring in an element-only
+      // type, whose white space is not compared with anything
+      final XsdSimpleType aST = XsdComponentParser.simpleContentType (aType);
+      if (aDecl.m_bHasFixed &&
+          (aST != null || (aType instanceof final XsdComplexType aCT && aCT.m_eKind == EXsdContentKind.MIXED)) &&
+          !_hasChildElements (aElement) &&
+          _elementHasAnyText (aElement))
+      {
+        final String sContent = elementText (aElement);
+        boolean bEqual = _fixedMatches (aST, sContent, aDecl.m_sFixed, aRun.getSchema ().getVersion ());
+        if (aExtraFixed != null)
+          for (final String sAlt : aExtraFixed)
+            bEqual = bEqual || _fixedMatches (aST, sContent, sAlt, aRun.getSchema ().getVersion ());
+        if (!bEqual)
+          throw XsdCompiler.invalid ("cvc-elt.5.2.2.2", "element " + aDecl.m_aName.local () + " must equal its fixed value");
+      }
+
+      if (aFirstRecorded != null)
+        for (int i = 0; i < aFirstRecorded.length; i++)
+        {
+          final XsdIdentityConstraint aConstraint = aDecl.m_aConstraints.get (i);
+          if ("keyref".equals (aConstraint.m_sKind))
+            XsdIdentityValidator.checkKeyref (aRun, aConstraint, aElement, aOwnScopes, aFirstRecorded[i]);
+        }
+    }
+    finally
     {
-      final String sContent = elementText (aElement);
-      boolean bEqual = _fixedMatches (aST, sContent, aDecl.m_sFixed, aRun.getSchema ().getVersion ());
-      if (aExtraFixed != null)
-        for (final String sAlt : aExtraFixed)
-          bEqual = bEqual || _fixedMatches (aST, sContent, sAlt, aRun.getSchema ().getVersion ());
-      if (!bEqual)
-        throw XsdCompiler.invalid ("cvc-elt.5.2.2.2", "element " + aDecl.m_aName.local () + " must equal its fixed value");
+      if (aFirstRecorded != null)
+        for (final XsdIdentityConstraint aConstraint : aDecl.m_aConstraints)
+          if ("keyref".equals (aConstraint.m_sKind))
+            aRun.closeKeyrefHost (aConstraint.m_aRefer);
     }
-
-    for (final XsdIdentityConstraint aConstraint : aDecl.m_aConstraints)
-      if ("keyref".equals (aConstraint.m_sKind))
-        XsdIdentityValidator.checkKeyref (aRun, aConstraint, aElement, aOwnScopes);
   }
 
   /**

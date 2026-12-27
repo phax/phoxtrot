@@ -134,6 +134,11 @@ final class XsdValidationRun
   record DefaultAttr (@NonNull XsdName name, @NonNull String value, @Nullable IXsdType type)
   {}
 
+  /** The key/unique table of one scope element (see {@link #recordKeyTable}). */
+  @Immutable
+  record RecordedTable (@NonNull IXdmNode host, XsdIdentityValidator.@NonNull KeyTable table)
+  {}
+
   /**
    * The content a value constraint supplied to an element without character
    * or element children (cvc-elt.5.1), and the simple type it was validated
@@ -158,6 +163,16 @@ final class XsdValidationRun
   private IXdmNode m_aPosParent;
   private ICommonsList <IXdmNode> m_aPosKids;
   private XsdElementDecl [] m_aPosDecls;
+
+  /*
+   * The node tables handed up to a keyref (XSD 1.1 section 3.11.5): the
+   * number of open elements with a keyref per referenced constraint name, and
+   * the key/unique tables built below them per name, in the order their scope
+   * elements were entered. A list is dropped when the last keyref referring to
+   * it closes; nothing is recorded for a name no open keyref refers to.
+   */
+  private final ICommonsMap <XsdName, int []> m_aOpenRefers = new CommonsHashMap <> ();
+  private final ICommonsMap <XsdName, ICommonsList <RecordedTable>> m_aRecordedTables = new CommonsHashMap <> ();
 
   private XsdErrorCollector m_aCollector;
   private boolean m_bElementScope;
@@ -276,6 +291,76 @@ final class XsdValidationRun
   {
     if (m_aCollector != null)
       m_aCollector.truncate (nCollected);
+  }
+
+  /**
+   * Open an element with a keyref: from now on the tables of the constraint it
+   * refers to are recorded by {@link #recordKeyTable} until the matching
+   * {@link #closeKeyrefHost}.
+   *
+   * @param aRefer
+   *        The name of the referenced key or unique constraint.
+   * @return The number of tables recorded for the name so far: the tables of
+   *         the subtree of the element are those recorded from this index on.
+   */
+  int openKeyrefHost (@NonNull final XsdName aRefer)
+  {
+    m_aOpenRefers.computeIfAbsent (aRefer, k -> new int [1])[0]++;
+    final ICommonsList <RecordedTable> aTables = m_aRecordedTables.get (aRefer);
+    return aTables == null ? 0 : aTables.size ();
+  }
+
+  /**
+   * Close an element with a keyref opened by {@link #openKeyrefHost}; with the
+   * last one referring to the name, its recorded tables are dropped.
+   *
+   * @param aRefer
+   *        The name of the referenced key or unique constraint.
+   */
+  void closeKeyrefHost (@NonNull final XsdName aRefer)
+  {
+    final int [] aCount = m_aOpenRefers.get (aRefer);
+    if (aCount != null && --aCount[0] <= 0)
+    {
+      m_aOpenRefers.remove (aRefer);
+      m_aRecordedTables.remove (aRefer);
+    }
+  }
+
+  /**
+   * Record the key/unique table of a scope element if an open keyref refers
+   * to its constraint (see {@link #openKeyrefHost}).
+   *
+   * @param aName
+   *        The name of the key or unique constraint.
+   * @param aHost
+   *        The scope element.
+   * @param aTable
+   *        Its table.
+   */
+  void recordKeyTable (@NonNull final XsdName aName,
+                       @NonNull final IXdmNode aHost,
+                       final XsdIdentityValidator.@NonNull KeyTable aTable)
+  {
+    if (m_aOpenRefers.containsKey (aName))
+      m_aRecordedTables.computeIfAbsent (aName, k -> new CommonsArrayList <> ()).add (new RecordedTable (aHost, aTable));
+  }
+
+  /**
+   * @param aName
+   *        The name of the key or unique constraint.
+   * @param nFrom
+   *        The index {@link #openKeyrefHost} returned.
+   * @return The tables recorded for the name from the index on, in the order
+   *         their scope elements were entered. Never <code>null</code>.
+   */
+  @NonNull
+  ICommonsList <RecordedTable> getRecordedKeyTables (@NonNull final XsdName aName, final int nFrom)
+  {
+    final ICommonsList <RecordedTable> aTables = m_aRecordedTables.get (aName);
+    if (aTables == null || nFrom >= aTables.size ())
+      return new CommonsArrayList <> ();
+    return new CommonsArrayList <> (aTables.subList (nFrom, aTables.size ()));
   }
 
   /** @return The schema validated against. */
@@ -917,7 +1002,9 @@ final class XsdValidationRun
   /**
    * go-xslt <code>elementTypeOf</code>: resolve the type governing an element
    * node, walking the ancestor chain down from the document element
-   * (iteratively; the result is cached per node).
+   * (iteratively; the result is cached per node): the type of its declaration,
+   * unless xsi:type names another one or, in XSD 1.1, a type alternative
+   * selects one.
    *
    * @param aElement
    *        The element.
@@ -966,6 +1053,23 @@ final class XsdValidationRun
         catch (final XsdInvalidException ex)
         {
           // keeps the declared type
+        }
+      else
+        if (aDecl != null && isXsd11 () && aDecl.m_aAlternatives.isNotEmpty ())
+        {
+          // Otherwise the type a type alternative selects governs it (XSD 1.1
+          // section 3.3.4.1, the selected type definition), and so the types
+          // below it
+          try
+          {
+            final IXsdType aAlternative = XsdAssertions.selectAlternativeType (this, aDecl, aEl);
+            if (aAlternative != null)
+              aType = aAlternative;
+          }
+          catch (final XsdInvalidException | XsdUnsupportedException ex)
+          {
+            // keeps the declared type; the validation of the element reports it
+          }
         }
       m_aTypeCache.put (aEl, aType);
     }
