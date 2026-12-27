@@ -2381,12 +2381,13 @@ public final class XPathStreamability
       }
       case final IExpr.ArrayConstructorExpr e ->
       {
-        // The draft has no array entry. Arrays hold items the same way maps do,
-        // so members get the value usage of map:entry (navigation): an array
-        // may not carry streamed nodes.
+        // The operand table of section 19.8.8 gives the members of both array
+        // constructors ([N, N, ...] and array{N, N, ...}) the usage navigation:
+        // an array may not carry streamed nodes. Navigation here is the word of
+        // the Recommendation, not a fall-back (sx-square-array-201)
         final ICommonsList <StreamOperand> aOps = new CommonsArrayList <> ();
         for (final IExpr aItem : e.items ())
-          aOps.add (StreamOperand.of (_expr (aItem, eCP, aEnv), EStreamUsage.NAVIGATION));
+          aOps.add (StreamOperand.of (_expr (aItem, eCP, aEnv), EStreamUsage.NAVIGATION).withRecUsage (true));
         final PostureSweep aPS = _applyGeneralRules (aOps, false, aEnv);
         if (!aPS.isStreamable ())
           yield RF;
