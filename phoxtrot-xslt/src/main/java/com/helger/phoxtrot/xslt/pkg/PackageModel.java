@@ -399,6 +399,30 @@ public final class PackageModel
   }
 
   /**
+   * @param aUnit
+   *        A package.
+   * @return The components it declares in any module (xsl:param and the
+   *         unnamed mode excepted) whose symbolic name it does not export.
+   */
+  @NonNull
+  private ICommonsList <PackageComponent> _getPrivateComponents (@NonNull final PackageUnit aUnit)
+  {
+    final ICommonsSet <String> aExported = new CommonsHashSet <> ();
+    for (final PackageComponent aComp : getExports (aUnit))
+      aExported.add (aComp.getSymbolicName ());
+    final ICommonsList <PackageComponent> ret = new CommonsArrayList <> ();
+    for (final XslElement aChild : _getTopLevelElements (aUnit))
+    {
+      if (aChild.isXsl ("param"))
+        continue;
+      final PackageComponent aComp = PackageChecks.getComponent (aChild);
+      if (aComp != null && aComp.name () != null && !aExported.contains (aComp.getSymbolicName ()))
+        ret.add (aComp);
+    }
+    return ret;
+  }
+
+  /**
    * Work out what one xsl:use-package hides from and shows to the using
    * package. An exported component is visible unless its accepted visibility
    * is "hidden" (see {@link PackageChecks#getAcceptedVisibility(XslElement,
@@ -592,6 +616,8 @@ public final class PackageModel
    * abstract must be overridden by an own declaration (XTSE3080), and the
    * symbolic names some xsl:accept stated are remembered for
    * {@link #isAcceptedExplicitly(String)}. For every package: a declaration
+   * in xsl:override that is homonymous with another declaration of the
+   * package, in xsl:override or not, is XTSE3055; a declaration
    * outside xsl:override (xsl:param excepted) with the symbolic name of a
    * visible accepted component, or a template rule naming a visible accepted
    * mode, is XTSE3050. Finally every name hidden by one use is added to
@@ -604,7 +630,7 @@ public final class PackageModel
    *        The result of {@link #_getUsedVisibility(PackageUnit.Use)} for
    *        each of its uses.
    * @throws XsltException
-   *         XTSE3080 or XTSE3050 as described.
+   *         XTSE3080, XTSE3055 or XTSE3050 as described.
    */
   private void _finishHidden (@NonNull final PackageUnit aUnit, @NonNull final ICommonsList <UsedVisibility> aInfos)
   {
@@ -636,6 +662,25 @@ public final class PackageModel
       for (final UsedVisibility aInfo : aInfos)
         m_aAcceptedExplicit.addAll (aInfo.stated ());
     }
+    // XTSE3055: a declaration in xsl:override has no homonym anywhere else in
+    // the package, whatever its import precedence
+    final ICommonsMap <String, XslElement> aOverriding = new CommonsHashMap <> ();
+    for (final XslElement aEl : aOwn)
+      if (isOverride (aEl))
+      {
+        final PackageComponent aComp = PackageChecks.getComponent (aEl);
+        if (aComp != null && aOverriding.put (aComp.getSymbolicName (), aEl) != null)
+          throw XsltException.at (aEl, "XTSE3055", "The " + aComp.getLabel () + " is overridden more than once");
+      }
+    for (final XslElement aEl : aOwn)
+      if (!isOverride (aEl))
+      {
+        final PackageComponent aComp = PackageChecks.getComponent (aEl);
+        if (aComp != null && aOverriding.containsKey (aComp.getSymbolicName ()))
+          throw XsltException.at (aEl,
+                                  "XTSE3055",
+                                  "The " + aComp.getLabel () + " is declared in xsl:override and cannot be declared again in the package");
+      }
     // XTSE3050: an accepted component may only be replaced with xsl:override
     for (final XslElement aEl : aOwn)
     {
@@ -688,7 +733,11 @@ public final class PackageModel
       final ICommonsList <UsedVisibility> aInfos = new CommonsArrayList <> ();
       for (final PackageUnit.Use aUse : aUnit.uses ())
       {
-        PackageChecks.checkUsePackage (aUse.element (), aUse.used ().getKey (), getExports (aUse.used ()), aAccepted);
+        PackageChecks.checkUsePackage (aUse.element (),
+                                       aUse.used ().getKey (),
+                                       getExports (aUse.used ()),
+                                       _getPrivateComponents (aUse.used ()),
+                                       aAccepted);
         final UsedVisibility aInfo = _getUsedVisibility (aUse);
         m_aUseVisibility.put (aUse.element (), aInfo);
         aInfos.add (aInfo);

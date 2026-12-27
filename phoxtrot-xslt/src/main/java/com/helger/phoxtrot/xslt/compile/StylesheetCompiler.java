@@ -2117,10 +2117,15 @@ public final class StylesheetCompiler
       case "expose" ->
       {
         if (!aEl.getParent ().isXsl ("package"))
-          throw XsltException.at (aEl, "XTSE0010", "xsl:expose is only allowed in xsl:package");
-        // The xsl:expose of a used package is applied by the package model
-        if (m_aPackages.isInPrincipal (aEl))
-          m_aExposes.add (aEl);
+        {
+          // Ignored with forwards compatible behaviour (XSLT 3.0 section 3.10)
+          if (!ElementValidator.isIgnoredTopLevelElement (aEl))
+            throw XsltException.at (aEl, "XTSE0010", "xsl:expose is only allowed in xsl:package");
+        }
+        else
+          // The xsl:expose of a used package is applied by the package model
+          if (m_aPackages.isInPrincipal (aEl))
+            m_aExposes.add (aEl);
       }
       case "import-schema" ->
       {
@@ -2146,7 +2151,8 @@ public final class StylesheetCompiler
   /**
    * Check the syntax of a package version (XSLT 3.0 section 3.5.1): one or
    * more dot-separated non-empty runs of ASCII digits, optionally followed by
-   * hyphen-separated NCNames.
+   * a hyphen and one NCName (which may contain hyphens itself: 1-alpha-2 has
+   * the portions 1 and alpha-2).
    *
    * @param s
    *        The package-version value, not trimmed.
@@ -2156,14 +2162,12 @@ public final class StylesheetCompiler
   {
     if (s.isEmpty ())
       return false;
-    final String [] aParts = s.split ("-", -1);
-    for (final String sNum : aParts[0].split ("\\.", -1))
+    final int nDash = s.indexOf ('-');
+    final String sNumeric = nDash >= 0 ? s.substring (0, nDash) : s;
+    for (final String sNum : sNumeric.split ("\\.", -1))
       if (sNum.isEmpty () || !sNum.chars ().allMatch (c -> c >= '0' && c <= '9'))
         return false;
-    for (int i = 1; i < aParts.length; ++i)
-      if (!XsltNames.isNCName (aParts[i]))
-        return false;
-    return true;
+    return nDash < 0 || XsltNames.isNCName (s.substring (nDash + 1));
   }
 
   /**

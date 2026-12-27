@@ -157,4 +157,182 @@ public final class PackageComponentsSpecTest
              pkgs (sLib),
              "main maing lib libg 0 7 1 2,maint,libt");
   }
+
+  /**
+   * The NamePart of a package version is one NCName, so 1-alpha-2 is a version
+   * with the portions 1 and alpha-2 (XSLT 3.0 section 3.5.1, note); "1-" is
+   * none.
+   */
+  @Test
+  public void testPackageVersionWithHyphenInName ()
+  {
+    final String sLib = pkAPkg ("urn:p", "1-alpha-2", "<xsl:variable name=\"l:v\" visibility=\"public\" select=\"'1-alpha-2'\"/>");
+    pkAWant (m_aTempDir,
+             "1-alpha-2",
+             pkAMain ("<xsl:use-package name=\"urn:p\" package-version=\"1-alpha-2\"/><xsl:template match=\"/\"><xsl:value-of select=\"$l:v\"/></xsl:template>"),
+             pkgs (sLib),
+             "1-alpha-2");
+    pkAWantErr (m_aTempDir,
+                "1-",
+                pkAMain ("<xsl:use-package name=\"urn:p\" package-version=\"1-\"/><xsl:template match=\"/\"/>"),
+                pkgs (sLib),
+                "XTSE0020");
+  }
+
+  /**
+   * xsl:expose in an xsl:stylesheet with an effective version above 3.0 is
+   * ignored with its content under forwards compatible behaviour (XSLT 3.0
+   * section 3.10); at version 3.0 it is XTSE0010.
+   */
+  @Test
+  public void testExposeInStylesheetOfLaterVersion ()
+  {
+    pkAWant (m_aTempDir,
+             "in a stylesheet of a later version",
+             "<xsl:stylesheet version=\"4.0\" " +
+                                                   PKA_NS +
+                                                   "><xsl:output method=\"text\"/>" +
+                                                   "<xsl:expose component=\"function\" names=\"f\" visibility=\"public\"/>" +
+                                                   "<xsl:expose component=\"template mode\" names=\"a* b\" visibility=\"public\"/>" +
+                                                   "<xsl:template match=\"/\">ok</xsl:template></xsl:stylesheet>",
+             pkgs (),
+             "ok");
+    pkAWantErr (m_aTempDir,
+                "in a stylesheet",
+                pkAMain ("<xsl:expose component=\"mode\" names=\"*\" visibility=\"public\"/>"),
+                pkgs (),
+                "XTSE0010");
+  }
+
+  /**
+   * xsl:accept with component="*" needs wildcard names (XTSE3032), and a name
+   * that selects a private component is XTSE3040: the table of XSLT 3.0
+   * section 3.5.3.2 permits no visibility for a private component.
+   */
+  @Test
+  public void testAcceptErrors ()
+  {
+    final String sLib = pkAPkg ("urn:p", "", """
+        <xsl:template name="l:t" visibility="public">T</xsl:template>
+        <xsl:template name="l:priv">P</xsl:template>""");
+    final String sCall = "<xsl:template match=\"/\"><xsl:call-template name=\"l:t\"/></xsl:template>";
+    pkAWantErr (m_aTempDir,
+                "a name with component=*",
+                pkAMain ("<xsl:use-package name=\"urn:p\"><xsl:accept component=\"*\" names=\"l:t\" visibility=\"private\"/></xsl:use-package>" +
+                         sCall),
+                pkgs (sLib),
+                "XTSE3032");
+    pkAWantErr (m_aTempDir,
+                "a private component",
+                pkAMain ("<xsl:use-package name=\"urn:p\"><xsl:accept component=\"template\" names=\"l:priv\" visibility=\"public\"/></xsl:use-package>" +
+                         sCall),
+                pkgs (sLib),
+                "XTSE3040");
+    pkAWant (m_aTempDir,
+             "a name before a wildcard",
+             pkAMain ("<xsl:use-package name=\"urn:p\"><xsl:accept component=\"template\" names=\"l:t\" visibility=\"private\"/>" +
+                      "<xsl:accept component=\"*\" names=\"*:*\" visibility=\"hidden\"/></xsl:use-package>" +
+                      sCall),
+             pkgs (sLib),
+             "T");
+  }
+
+  /**
+   * An absent as attribute is <code>item()*</code> (XSLT 3.0 section 3.5.3.3),
+   * so a component with a type and one without have different signatures
+   * (XTSE3070), for functions, templates and variables in both directions; a
+   * type written with other white space is the same.
+   */
+  @Test
+  public void testOverrideSignaturesWithoutType ()
+  {
+    final String sF = "<xsl:function name=\"l:f\" as=\"xs:string\"><xsl:param name=\"x\" as=\"xs:integer\"/><xsl:sequence select=\"'f'\"/></xsl:function>";
+    pkAWantErr (m_aTempDir,
+                "a function without a result type",
+                _override (sF.replace (" as=\"xs:string\"", "")),
+                pkgs (OVERRIDE_LIB),
+                "XTSE3070");
+    pkAWantErr (m_aTempDir,
+                "a function with a parameter without a type",
+                _override (sF.replace (" as=\"xs:integer\"", "")),
+                pkgs (OVERRIDE_LIB),
+                "XTSE3070");
+    pkAWant (m_aTempDir,
+             "item()* written out",
+             _override ("<xsl:function name=\"l:any\" as=\"item( ) *\"><xsl:param name=\"y\" as=\"item()*\"/><xsl:sequence select=\"'over'\"/></xsl:function>"),
+             pkgs (OVERRIDE_LIB),
+             "f over 1 1,at,A,m");
+    pkAWantErr (m_aTempDir,
+                "a template without a result type",
+                _override ("<xsl:template name=\"l:t\"><xsl:context-item use=\"optional\" as=\" node( ) \"/>" +
+                           "<xsl:param name=\"a\" as=\"xs:string?\"/><xsl:sequence select=\"''\"/></xsl:template>"),
+                pkgs (OVERRIDE_LIB),
+                "XTSE3070");
+    pkAWantErr (m_aTempDir,
+                "a variable without a type",
+                _override ("<xsl:variable name=\"l:v\" select=\"2\"/>"),
+                pkgs (OVERRIDE_LIB),
+                "XTSE3070");
+    pkAWantErr (m_aTempDir,
+                "a variable that gets a type",
+                _override ("<xsl:variable name=\"l:any-v\" as=\"xs:integer\" select=\"2\"/>"),
+                pkgs (OVERRIDE_LIB),
+                "XTSE3070");
+    pkAWant (m_aTempDir,
+             "a variable by a parameter",
+             _override ("<xsl:param name=\"l:v\" as=\"xs:integer\" select=\"2\"/>"),
+             pkgs (OVERRIDE_LIB),
+             "f any 2 1,at,A,m");
+  }
+
+  /**
+   * An overridden streamable attribute set needs a streamable one (XTSE3070,
+   * XSLT 3.0 section 3.5.3.3); a template rule must not be added to a final
+   * mode, also not by way of default-mode (XTSE3060, section 3.5.4); a
+   * declaration in xsl:override has no homonym elsewhere in the using package
+   * (XTSE3055).
+   */
+  @Test
+  public void testOverrideRules ()
+  {
+    pkAWantErr (m_aTempDir,
+                "a streamable attribute set by one that is not",
+                _override ("<xsl:attribute-set name=\"l:st\"><xsl:attribute name=\"a\" select=\"2\"/></xsl:attribute-set>"),
+                pkgs (OVERRIDE_LIB),
+                "XTSE3070");
+    pkAWant (m_aTempDir,
+             "a streamable attribute set by one that is",
+             _override ("<xsl:attribute-set name=\"l:st\" streamable=\"yes\"><xsl:attribute name=\"a\" select=\"2\"/></xsl:attribute-set>"),
+             pkgs (OVERRIDE_LIB),
+             "f any 1 1,at,A,m");
+    pkAWant (m_aTempDir,
+             "a rule in the default mode l:m",
+             _override ("<xsl:template match=\"r\" default-mode=\"l:m\">r</xsl:template>"),
+             pkgs (OVERRIDE_LIB),
+             "f any 1 1,at,A,r");
+    pkAWantErr (m_aTempDir,
+                "a rule in a final mode by default",
+                _override ("<xsl:template match=\"r\" default-mode=\"l:n\">r</xsl:template>"),
+                pkgs (OVERRIDE_LIB),
+                "XTSE3060");
+    pkAWantErr (m_aTempDir,
+                "twice the same",
+                _override ("<xsl:variable name=\"l:v\" as=\"xs:integer\" select=\"2\"/><xsl:variable name=\"l:v\" as=\"xs:integer\" select=\"3\"/>"),
+                pkgs (OVERRIDE_LIB),
+                "XTSE3055");
+    pkAWantErr (m_aTempDir,
+                "the abstract template overridden twice",
+                _override ("<xsl:template name=\"l:abs\"><xsl:call-template name=\"xsl:original\"/></xsl:template>"),
+                pkgs (OVERRIDE_LIB),
+                "XTSE3055");
+    pkAWantErr (m_aTempDir,
+                "an override and a declaration of the same name",
+                pkAMain ("<xsl:use-package name=\"urn:p\"><xsl:override>" +
+                         ABS +
+                         "<xsl:variable name=\"l:v\" as=\"xs:integer\" select=\"2\"/></xsl:override></xsl:use-package>" +
+                         "<xsl:variable name=\"l:v\" as=\"xs:integer\" select=\"3\"/>" +
+                         RUN),
+                pkgs (OVERRIDE_LIB),
+                "XTSE3055");
+  }
 }

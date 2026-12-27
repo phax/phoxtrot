@@ -667,6 +667,32 @@ public final class PackageChecks
   }
 
   /**
+   * @param sNorm
+   *        A SequenceType normalised by {@link #_normType(String)}, "" for an
+   *        absent one.
+   * @return The type, or <code>item()*</code> for "" (the default of an absent
+   *         as attribute, XSLT 3.0 section 3.5.3.3).
+   */
+  @NonNull
+  private static String _effectiveType (@NonNull final String sNorm)
+  {
+    return sNorm.isEmpty () ? "item()*" : sNorm;
+  }
+
+  /**
+   * @param sA
+   *        A SequenceType normalised by {@link #_normType(String)}.
+   * @param sB
+   *        Another one.
+   * @return <code>true</code> if they are equal apart from white space, which
+   *         is insignificant between the tokens of a SequenceType.
+   */
+  private static boolean _isSameText (@NonNull final String sA, @NonNull final String sB)
+  {
+    return sA.replace (" ", "").equals (sB.replace (" ", ""));
+  }
+
+  /**
    * @param s
    *        A SequenceType as written, may be <code>null</code>.
    * @return The whitespace-separated tokens joined with single spaces, ""
@@ -946,8 +972,7 @@ public final class PackageChecks
   @NonNull
   private static String _templateParamType (@NonNull final XslElement aParam)
   {
-    final String s = aParam.getAttr ("as");
-    return s == null ? "item()*" : _normType (s);
+    return _effectiveType (_normType (aParam.getAttr ("as")));
   }
 
   /**
@@ -1005,7 +1030,7 @@ public final class PackageChecks
                                 "The overriding template " + sName + " lacks the parameter $" + aEntry.getKey ().getEQName () + " of the overridden template");
       if (_flag (aNp, "tunnel") != _flag (aOp, "tunnel"))
         throw XsltException.at (aNp, "XTSE3070", "Parameter $" + aEntry.getKey ().getEQName () + " of the overriding template differs in tunnel");
-      if (!_templateParamType (aNp).equals (_templateParamType (aOp)))
+      if (!_isSameText (_templateParamType (aNp), _templateParamType (aOp)))
         throw XsltException.at (aNp, "XTSE3070", "Parameter $" + aEntry.getKey ().getEQName () + " of the overriding template has a different type");
       if (_flag (aNp, "required") != _flag (aOp, "required"))
         throw XsltException.at (aNp, "XTSE3070", "Parameter $" + aEntry.getKey ().getEQName () + " of the overriding template differs in required");
@@ -1021,13 +1046,15 @@ public final class PackageChecks
 
   /**
    * XTSE3070 (XSLT 3.0 section 3.5.3.3): the overriding component must be
-   * type-compatible with the overridden one. Checked are: the as attribute
-   * when both have one and {@link #_typesDiffer(XslElement, String,
-   * XslElement, String)} says they differ; for a template the parameters and
-   * context item; for a function new-each-time, the arity and each parameter
-   * type when both are given and not {@link #_typesSame(XslElement, String,
-   * XslElement, String)}. A target without declaration (an implicit mode) is
-   * not checked.
+   * type-compatible with the overridden one. An absent as attribute counts as
+   * <code>item()*</code>. Checked are: the as attribute, which differs if
+   * exactly one of the two is <code>item()*</code> or
+   * {@link #_typesDiffer(XslElement, String, XslElement, String)} says so;
+   * for an attribute set that an overridden streamable one stays streamable;
+   * for a template the parameters and context item; for a function
+   * new-each-time, the arity and each parameter type unless it is written the
+   * same or {@link #_typesSame(XslElement, String, XslElement, String)}. A
+   * target without declaration (an implicit mode) is not checked.
    *
    * @param aDecl
    *        The overriding declaration.
@@ -1041,12 +1068,19 @@ public final class PackageChecks
     final XslElement aOld = aTarget.element ();
     if (aOld == null)
       return;
-    final String sA = _normType (aDecl.getAttr ("as"));
-    final String sB = _normType (aOld.getAttr ("as"));
-    if (!sA.equals (sB) && !sA.isEmpty () && !sB.isEmpty () && _typesDiffer (aDecl, sA, aOld, sB))
+    final String sA = _effectiveType (_normType (aDecl.getAttr ("as")));
+    final String sB = _effectiveType (_normType (aOld.getAttr ("as")));
+    if (!_isSameText (sA, sB) &&
+        (_isSameText (sA, "item()*") || _isSameText (sB, "item()*") || _typesDiffer (aDecl, sA, aOld, sB)))
       throw XsltException.at (aDecl,
                               "XTSE3070",
                               "The overriding " + aTarget.getLabel () + " declares as='" + sA + "' but the overridden one declares as='" + sB + "'");
+    if (aDecl.isXsl ("attribute-set"))
+    {
+      if (_flag (aOld, "streamable") && !_flag (aDecl, "streamable"))
+        throw XsltException.at (aDecl, "XTSE3070", "The overriding " + aTarget.getLabel () + " must be streamable like the overridden one");
+      return;
+    }
     if (aDecl.isXsl ("template"))
     {
       _checkTemplateOverrideSignature (aDecl, aTarget);
@@ -1062,9 +1096,9 @@ public final class PackageChecks
       throw XsltException.at (aDecl, "XTSE3070", "The overriding " + aTarget.getLabel () + " has a different arity");
     for (int i = 0; i < aPA.size (); ++i)
     {
-      final String sPA = _normType (aPA.get (i).getAttr ("as"));
-      final String sPB = _normType (aPB.get (i).getAttr ("as"));
-      if (!sPA.equals (sPB) && !sPA.isEmpty () && !sPB.isEmpty () && !_typesSame (aPA.get (i), sPA, aPB.get (i), sPB))
+      final String sPA = _effectiveType (_normType (aPA.get (i).getAttr ("as")));
+      final String sPB = _effectiveType (_normType (aPB.get (i).getAttr ("as")));
+      if (!_isSameText (sPA, sPB) && !_typesSame (aPA.get (i), sPA, aPB.get (i), sPB))
         throw XsltException.at (aDecl,
                                 "XTSE3070",
                                 "The overriding " + aTarget.getLabel () + " declares parameter " + (i + 1) + " as '" + sPA + "' but the overridden one as '" + sPB + "'");
@@ -1097,17 +1131,29 @@ public final class PackageChecks
     if (aDecl.isXsl ("template") && aDecl.hasAttr ("match") && !bHasName)
     {
       _checkOverrideRuleMode (aDecl);
+      // The modes of the rule; without a mode attribute and for #default the
+      // default mode, which _checkOverrideRuleMode found to be named
       final String sMode = aDecl.getAttr ("mode");
-      if (sMode != null)
+      final ICommonsList <XdmQName> aModes = new CommonsArrayList <> ();
+      if (sMode == null)
+        aModes.add (StylesheetCompiler.getDefaultMode (aDecl));
+      else
         for (final String sToken : XsltNames.tokenize (sMode))
-        {
-          if (sToken.startsWith ("#"))
-            continue;
-          final XdmQName aMode = aDecl.resolveQName (sToken, false);
-          final PackageComponent aTarget = aByName.get (PackageComponent.getSymbolicName ("mode", aMode, 0));
-          if (aTarget == null || (!"public".equals (aTarget.visibility ()) && !"abstract".equals (aTarget.visibility ())))
-            throw XsltException.at (aDecl, "XTSE3060", "The mode '" + sToken + "' cannot be overridden: it is not public or abstract in the used package");
-        }
+          if ("#default".equals (sToken))
+            aModes.add (StylesheetCompiler.getDefaultMode (aDecl));
+          else
+            if (!sToken.startsWith ("#"))
+              aModes.add (aDecl.resolveQName (sToken, false));
+      for (final XdmQName aMode : aModes)
+      {
+        final PackageComponent aTarget = aMode == null ? null : aByName.get (PackageComponent.getSymbolicName ("mode", aMode, 0));
+        if (aTarget == null || (!"public".equals (aTarget.visibility ()) && !"abstract".equals (aTarget.visibility ())))
+          throw XsltException.at (aDecl,
+                                  "XTSE3060",
+                                  "The mode '" +
+                                          (aMode == null ? sMode : aMode.getEQName ()) +
+                                          "' cannot be overridden: it is not public or abstract in the used package");
+      }
       _checkNoApplyImports (aDecl);
       return;
     }
@@ -1132,8 +1178,11 @@ public final class PackageChecks
   /**
    * The static rules of one xsl:use-package against the manifest of the
    * package it uses: xsl:override (XTSE3058, XTSE3060, XTSE3070, XTSE3440,
-   * XTSE3460), xsl:accept (XTSE3030, XTSE3040, XTSE3051) and homonymous
-   * components accepted from two packages (XTSE3050).
+   * XTSE3460), xsl:accept (XTSE3030, XTSE3032, XTSE3040, XTSE3051) and
+   * homonymous components accepted from two packages (XTSE3050). A name (no
+   * wildcard) in xsl:accept that selects a private component of the used
+   * package is XTSE3040: the table of section 3.5.3.2 permits no visibility
+   * for it.
    *
    * @param aUse
    *        The xsl:use-package element.
@@ -1141,6 +1190,8 @@ public final class PackageChecks
    *        The identity of the used package.
    * @param aExports
    *        The manifest of the used package.
+   * @param aPrivate
+   *        The components the used package declares but does not expose.
    * @param aAccepted
    *        Symbolic names accepted by earlier xsl:use-package elements of the
    *        same package manifest, to the identity of the package they came
@@ -1149,6 +1200,7 @@ public final class PackageChecks
   public static void checkUsePackage (@NonNull final XslElement aUse,
                                       @NonNull final String sUsedKey,
                                       @NonNull final ICommonsList <PackageComponent> aExports,
+                                      @NonNull final ICommonsList <PackageComponent> aPrivate,
                                       @NonNull final ICommonsMap <String, String> aAccepted)
   {
     final ICommonsMap <String, PackageComponent> aByName = new CommonsHashMap <> ();
@@ -1164,9 +1216,15 @@ public final class PackageChecks
     for (final XslElement aAccept : aUse.getXslChildren ("accept"))
     {
       final String sVis = _attr (aAccept, "visibility", "").trim ();
+      final String [] aNameTokens = XsltNames.tokenize (_attr (aAccept, "names", ""));
+      for (final String sKind : XsltNames.tokenize (_attr (aAccept, "component", "")))
+        if ("*".equals (sKind))
+          for (final String sToken : aNameTokens)
+            if (!_isWildcardToken (sToken))
+              throw XsltException.at (aAccept, "XTSE3032", "xsl:accept with component='*' requires a wildcard name, not '" + sToken + "'");
       boolean bAllWild = true;
       boolean bMatchedAny = false;
-      for (final String sToken : XsltNames.tokenize (_attr (aAccept, "names", "")))
+      for (final String sToken : aNameTokens)
       {
         if (_isWildcardToken (sToken))
         {
@@ -1191,6 +1249,9 @@ public final class PackageChecks
                                     "XTSE3040",
                                     "Cannot accept the " + aComp.getLabel () + " (visibility " + aComp.visibility () + ") with visibility '" + sVis + "'");
         }
+        for (final PackageComponent aComp : aPrivate)
+          if (tokenMatches (aAccept, sToken, aComp) && _kindMatches (aAccept, aComp))
+            throw XsltException.at (aAccept, "XTSE3040", "Cannot accept the private " + aComp.getLabel () + " of the used package");
       }
       if (!bMatchedAny && !bAllWild)
         throw XsltException.at (aAccept, "XTSE3030", "xsl:accept matches no component of the used package");

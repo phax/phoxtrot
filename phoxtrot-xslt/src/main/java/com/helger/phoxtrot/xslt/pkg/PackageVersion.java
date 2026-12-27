@@ -65,8 +65,9 @@ public final class PackageVersion implements Comparable <PackageVersion>
    * Parse a PackageVersion: everything before the first "-" are the decimal
    * parts, separated by ".", each a non-empty run of at most 18 ASCII digits
    * (so it fits a <code>long</code>); everything after it is the name-part
-   * suffix, whose "-"-separated pieces must each be an NCName. No whitespace
-   * is trimmed.
+   * suffix, which must be one NCName (XSLT 3.0 section 3.5.1: a hyphen in it
+   * belongs to the NCName, 1-alpha-2 has the portions 1 and alpha-2). No
+   * whitespace is trimmed.
    *
    * @param s
    *        The lexical version.
@@ -94,10 +95,8 @@ public final class PackageVersion implements Comparable <PackageVersion>
         return null;
       aParts[i] = Long.parseLong (aTokens[i]);
     }
-    if (nDash >= 0)
-      for (final String sPiece : sSuffix.split ("-", -1))
-        if (!XsltNames.isNCName (sPiece))
-          return null;
+    if (nDash >= 0 && !XsltNames.isNCName (sSuffix))
+      return null;
     return new PackageVersion (aParts, sSuffix);
   }
 

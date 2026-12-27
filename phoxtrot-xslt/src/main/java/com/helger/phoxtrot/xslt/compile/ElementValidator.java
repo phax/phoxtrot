@@ -1171,6 +1171,28 @@ public final class ElementValidator
   }
 
   /**
+   * Check whether a child of a stylesheet module root is ignored with its
+   * content under forwards compatible behaviour (XSLT 3.0 section 3.10): an
+   * XSLT element with an effective version above 3.0 that XSLT 3.0 does not
+   * allow there, an unknown one or one allowed only elsewhere (xsl:expose
+   * outside xsl:package).
+   *
+   * @param aChild
+   *        A child element of xsl:stylesheet, xsl:transform or xsl:package.
+   * @return <code>true</code> if it is ignored.
+   */
+  public static boolean isIgnoredTopLevelElement (@NonNull final XslElement aChild)
+  {
+    if (!aChild.isXsl () || !aChild.isForwardsCompatible ())
+      return false;
+    final String sLocal = aChild.getLocalName ();
+    if (!TOP_LEVEL_DECLARATIONS.contains (sLocal))
+      return true;
+    final ICommonsSet <String> aParents = ALLOWED_PARENTS.get (sLocal);
+    return aParents != null && aChild.getParent () != null && !aParents.contains (aChild.getParent ().getLocalName ());
+  }
+
+  /**
    * Validate a module tree for a processor without schema-awareness; see
    * {@link #validateTree(XslElement, boolean)}.
    *
@@ -1214,7 +1236,7 @@ public final class ElementValidator
         continue;
       }
       final XslElement aChild = (XslElement) aNode;
-      if (bSheet && aChild.isXsl () && !TOP_LEVEL_DECLARATIONS.contains (aChild.getLocalName ()) && aChild.isForwardsCompatible ())
+      if (bSheet && isIgnoredTopLevelElement (aChild))
         continue;
       _validateTreeRecursive (aChild, bSchemaAware, nDepth + 1);
     }
@@ -1225,8 +1247,8 @@ public final class ElementValidator
    * {@link #_validateXslElement(XslElement, boolean)}, each literal result
    * element with {@link #_validateLiteralResultElement(XslElement, boolean)},
    * then its children recursively. An unknown XSLT element in forwards
-   * compatible mode is skipped with its content, and so is an unknown
-   * top-level child of the stylesheet element in forwards compatible mode.
+   * compatible mode is skipped with its content, and so is a top-level child
+   * that {@link #isIgnoredTopLevelElement(XslElement)} ignores.
    * With schema-awareness the content of xsl:import-schema (an inline schema)
    * is not validated. The recursion depth follows the nesting depth of the
    * stylesheet and is limited to {@link StylesheetLoader#MAX_DEPTH}.
