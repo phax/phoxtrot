@@ -30,6 +30,7 @@ import org.jspecify.annotations.NonNull;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+import org.xml.sax.SAXException;
 import org.xml.sax.helpers.AttributesImpl;
 
 import com.helger.collection.commons.CommonsArrayList;
@@ -203,7 +204,7 @@ public final class XdmTreeBuilderNumberingTest
   }
 
   @Test
-  public void testChangeWhileBuilding ()
+  public void testChangeWhileBuilding () throws SAXException
   {
     // A wrapping handler removes a whitespace text node while the tree is
     // built: the numbering made so far is removed and the finished tree is

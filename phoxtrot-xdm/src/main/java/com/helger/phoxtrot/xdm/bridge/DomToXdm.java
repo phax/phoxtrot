@@ -33,6 +33,7 @@ import org.w3c.dom.Node;
 import org.w3c.dom.ProcessingInstruction;
 import org.w3c.dom.Text;
 import org.w3c.dom.TypeInfo;
+import org.xml.sax.SAXException;
 import org.xml.sax.helpers.AttributesImpl;
 import org.xml.sax.helpers.LocatorImpl;
 
@@ -324,7 +325,15 @@ public final class DomToXdm
         aScope.bind (aEntry.getKey (), aEntry.getValue ());
         aBuilder.startPrefixMapping (aEntry.getKey (), aEntry.getValue ());
       }
-    aBuilder.startElement (aName.uri (), aName.local (), aName.getQName (), aSaxAttrs);
+    try
+    {
+      aBuilder.startElement (aName.uri (), aName.local (), aName.getQName (), aSaxAttrs);
+    }
+    catch (final SAXException ex)
+    {
+      // A name that is no qualified name
+      throw new IllegalArgumentException (ex.getMessage (), ex);
+    }
   }
 
   /**
@@ -541,7 +550,15 @@ public final class DomToXdm
           final ProcessingInstruction aPI = (ProcessingInstruction) aNode;
           if (aRecorder != null)
             aRecorder.beforeFlush (aBuilder);
-          aBuilder.processingInstruction (aPI.getTarget (), _nonNull (aPI.getData ()));
+          try
+          {
+            aBuilder.processingInstruction (aPI.getTarget (), _nonNull (aPI.getData ()));
+          }
+          catch (final SAXException ex)
+          {
+            // A target with a colon
+            throw new IllegalArgumentException (ex.getMessage (), ex);
+          }
           if (aRecorder != null)
           {
             aRecorder.afterFlush ();

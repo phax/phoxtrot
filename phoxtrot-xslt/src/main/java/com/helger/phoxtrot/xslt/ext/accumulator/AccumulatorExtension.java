@@ -539,7 +539,7 @@ public final class AccumulatorExtension implements IXsltExtension
       return aValue;
     try
     {
-      return SequenceTypeMatcher.convert (aValue, aAcc.as (), aCtx.getDynamicContext (), "XPTY0004");
+      return SequenceTypeMatcher.convert (aValue, aAcc.as (), aCtx.getDynamicContext (), "XPTY0004", false);
     }
     catch (final XPathException ex)
     {

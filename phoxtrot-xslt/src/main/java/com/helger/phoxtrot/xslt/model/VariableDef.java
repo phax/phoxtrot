@@ -315,7 +315,8 @@ public final class VariableDef
   {
     if (m_aAs == null)
       return aValue;
-    return SequenceTypeMatcher.convert (aValue, m_aAs, aCtx.getDynamicContext (), m_eKind.getTypeErrorCode ());
+    // XSLT 3.0 section 5.2: the function conversion rules without XPath 1.0 compatibility mode
+    return SequenceTypeMatcher.convert (aValue, m_aAs, aCtx.getDynamicContext (), m_eKind.getTypeErrorCode (), false);
   }
 
   /**

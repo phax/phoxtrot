@@ -180,8 +180,37 @@ final class OutputCharset
   }
 
   /**
+   * Serialization 3.1 section 11: a character map that outputs a character
+   * the encoding cannot represent is SERE0008 (go-xslt b5da738).
+   *
+   * @param nMapped
+   *        The mapped code point.
+   * @param sRep
+   *        Its replacement string.
+   * @throws XPathException
+   *         SERE0008 if the encoding cannot represent a character of the
+   *         replacement
+   */
+  private void _checkReplacement (final int nMapped, @NonNull final String sRep)
+  {
+    for (int i = 0; i < sRep.length ();)
+    {
+      final int cp = sRep.codePointAt (i);
+      i += Character.charCount (cp);
+      if (!canEncode (cp))
+        throw XPathException.of ("SERE0008",
+                                 "The character map replaces U+" +
+                                             Integer.toHexString (nMapped) +
+                                             " by a string with U+" +
+                                             Integer.toHexString (cp) +
+                                             ", which the output encoding cannot represent");
+    }
+  }
+
+  /**
    * Apply the character map: mapped characters are written verbatim, the runs
-   * between them are normalised and passed to the escaper.
+   * between them are normalised and passed to the escaper. A replacement with
+   * a character the encoding cannot represent is SERE0008.
    *
    * @param aSB
    *        Target.
@@ -206,6 +235,8 @@ final class OutputCharset
       final String sRep = getMapping (cp);
       if (sRep != null)
       {
+        if (!canEncodeAll ())
+          _checkReplacement (cp, sRep);
         if (i > nRunStart)
           aEscaper.escape (aSB, normalize (s.substring (nRunStart, i)));
         aSB.append (sRep);

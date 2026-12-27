@@ -354,21 +354,26 @@ public final class SequenceTypeMatcherTest
   @Test
   public void testXPath10CompatibilityConversion ()
   {
-    // fn:number for xs:double/xs:numeric, fn:string for xs:string, the first
-    // item for a single item type
-    assertEquals ("NaN", _evalCompat ("format-number('foo', '#')", true));
-    assertEquals ("12", _evalCompat ("format-number('12', '#')", true));
+    // fn:number for xs:double, fn:string for xs:string, the first item for a
+    // single item type (XPath 3.1 section 3.1.5.2); xs:numeric takes the plain
+    // rules
+    assertEquals ("NaN", _evalCompat ("string(math:sqrt('foo'))", true));
+    assertEquals ("2", _evalCompat ("string(math:sqrt('4'))", true));
+    assertEquals ("12", _evalCompat ("format-number(xs:untypedAtomic('12'), '#')", true));
     assertEquals ("3", _evalCompat ("string(string-length((123, 4)))", true));
-    assertEquals ("3", _evalCompat ("string(abs('-3'))", true));
-    try
-    {
-      _evalCompat ("format-number('foo', '#')", false);
-      fail ();
-    }
-    catch (final XPathException ex)
-    {
-      assertEquals ("XPTY0004", ex.getCode ());
-    }
+    for (final String [] aCase : new String [] [] { { "format-number('foo', '#')", "true" },
+                                                    { "format-number('12', '#')", "true" },
+                                                    { "abs('-3')", "true" },
+                                                    { "format-number('foo', '#')", "false" } })
+      try
+      {
+        _evalCompat (aCase[0], Boolean.parseBoolean (aCase[1]));
+        fail (aCase[0]);
+      }
+      catch (final XPathException ex)
+      {
+        assertEquals (aCase[0], "XPTY0004", ex.getCode ());
+      }
   }
 
   @Test

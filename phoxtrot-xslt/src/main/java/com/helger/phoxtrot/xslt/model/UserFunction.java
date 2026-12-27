@@ -16,6 +16,7 @@
  */
 package com.helger.phoxtrot.xslt.model;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -39,7 +40,9 @@ import com.helger.phoxtrot.xpath.eval.RunIndependentValue;
 import com.helger.phoxtrot.xpath.eval.SequenceTypeMatcher;
 import com.helger.phoxtrot.xpath.fn.IXPathFunction;
 import com.helger.phoxtrot.xpath.ops.AtomicComparator;
+import com.helger.phoxtrot.xpath.value.XdmArray;
 import com.helger.phoxtrot.xpath.value.XdmAtomic;
+import com.helger.phoxtrot.xpath.value.XdmMap;
 import com.helger.phoxtrot.xpath.value.XdmSequence;
 import com.helger.phoxtrot.xslt.IXsltTraceListener;
 import com.helger.phoxtrot.xslt.XsltException;
@@ -65,6 +68,8 @@ public final class UserFunction implements IXPathFunction
 {
   /** The maximum number of call values a run-independent function keeps for all runs. */
   private static final int MAX_RUN_INDEPENDENT_VALUES = 256;
+  /** The deepest nesting of maps and arrays in an argument that still gives a memo key. */
+  private static final int MAX_MEMO_KEY_DEPTH = 64;
 
   private final XslElement m_aElement;
   private final XdmQName m_aName;
@@ -282,6 +287,17 @@ public final class UserFunction implements IXPathFunction
   }
 
   /**
+   * XSLT 3.0 section 10.3.2: the arguments of a stylesheet function are converted with XPath 1.0
+   * compatibility mode set to false, also in a call from an element processed with XSLT 1.0
+   * behaviour (go-xslt a19bdde).
+   */
+  @Override
+  public boolean isXPath10ArgumentConversion ()
+  {
+    return false;
+  }
+
+  /**
    * Set whether the results of the function are cached.
    *
    * @param bMemoize
@@ -314,39 +330,116 @@ public final class UserFunction implements IXPathFunction
   }
 
   /**
-   * Build the memo key of a call: one list per argument, holding for each
-   * atomic value its type name plus its map key (so values of different
-   * types never share an entry) and for each node its identity. Two calls
-   * with equal keys get the cached result.
+   * A map as part of a memo key: equal to the key of a map with the same keys
+   * (op:same-key) whose values have equal keys, as F&O 3.1 section 1.7.4
+   * defines identical maps.
+   */
+  @Immutable
+  private record MapKey (@NonNull Map <Object, ICommonsList <Object>> entries)
+  {}
+
+  /**
+   * An array as part of a memo key: equal to the key of an array whose
+   * members have pairwise equal keys (F&O 3.1 section 1.7.4).
+   */
+  @Immutable
+  private record ArrayKey (@NonNull ICommonsList <ICommonsList <Object>> members)
+  {}
+
+  /**
+   * The memo key of one value: per item, for an atomic value its type name
+   * plus its map key (so values of different types never share an entry), for
+   * a node its identity, for a map or an array the keys of its contents (F&O
+   * 3.1 section 1.7.4, "identical"; go-xslt c8a64dc).
+   *
+   * @param nDepth
+   *        The nesting of maps and arrays so far; a value nested deeper than
+   *        {@link #MAX_MEMO_KEY_DEPTH} gives no key.
+   * @return <code>null</code> if the value cannot be part of a key (a function
+   *         item, a nesting too deep, or with <code>bAtomicOnly</code> a node,
+   *         map or array or a value of a schema type).
+   */
+  @Nullable
+  private static ICommonsList <Object> _getValueKeyRecursive (@NonNull final XdmSequence aValue,
+                                                             final boolean bAtomicOnly,
+                                                             final int nDepth)
+  {
+    final ICommonsList <Object> ret = new CommonsArrayList <> (aValue.size ());
+    for (final IXdmItem aItem : aValue)
+      if (aItem instanceof final XdmAtomic aAtomic)
+      {
+        // A value of a schema type is not told apart from its primitive type by the key
+        if (bAtomicOnly && aAtomic.getSchemaType () != null)
+          return null;
+        ret.add (aAtomic.getType ().getQualifiedName () + " " + AtomicComparator.getMapKey (aAtomic));
+      }
+      else
+        if (bAtomicOnly)
+          return null;
+        else
+          if (aItem instanceof final IXdmNode aNode)
+            ret.add (new NodeKey (aNode));
+          else
+            if (aItem instanceof final XdmMap aMap)
+            {
+              // Depth-limited: the arguments may come from the input
+              if (nDepth >= MAX_MEMO_KEY_DEPTH)
+                return null;
+              final Map <Object, ICommonsList <Object>> aEntries = new HashMap <> ();
+              for (final XdmMap.Entry aEntry : aMap.entries ())
+              {
+                final ICommonsList <Object> aEntryValue = _getValueKeyRecursive (aEntry.value (), false, nDepth + 1);
+                if (aEntryValue == null)
+                  return null;
+                aEntries.put (AtomicComparator.getMapKey (aEntry.key ()), aEntryValue);
+              }
+              ret.add (new MapKey (aEntries));
+            }
+            else
+              if (aItem instanceof final XdmArray aArray)
+              {
+                if (nDepth >= MAX_MEMO_KEY_DEPTH)
+                  return null;
+                final ICommonsList <ICommonsList <Object>> aMembers = new CommonsArrayList <> (aArray.size ());
+                for (final XdmSequence aMember : aArray.members ())
+                {
+                  final ICommonsList <Object> aMemberKey = _getValueKeyRecursive (aMember, false, nDepth + 1);
+                  if (aMemberKey == null)
+                    return null;
+                  aMembers.add (aMemberKey);
+                }
+                ret.add (new ArrayKey (aMembers));
+              }
+              else
+              {
+                // A function item: each call is evaluated
+                return null;
+              }
+    return ret;
+  }
+
+  /**
+   * Build the memo key of a call: one list per argument (see
+   * {@link #_getValueKeyRecursive(XdmSequence, boolean, int)}). Two calls with
+   * equal keys get the cached result.
    *
    * @param aArgs
    *        The converted arguments.
    * @param bAtomicOnly
-   *        <code>true</code> if a node makes the arguments unusable as a key.
+   *        <code>true</code> if a node, map or array makes the arguments
+   *        unusable as a key.
    * @return The memo key of the arguments, or <code>null</code> if they cannot
-   *         be used as a key (an argument holds a function item, map or
-   *         array, or with <code>bAtomicOnly</code> a node).
+   *         be used as a key.
    */
   @Nullable
   private static ICommonsList <Object> _getMemoKey (@NonNull final List <XdmSequence> aArgs, final boolean bAtomicOnly)
   {
-    final ICommonsList <Object> ret = new CommonsArrayList <> ();
+    final ICommonsList <Object> ret = new CommonsArrayList <> (aArgs.size ());
     for (final XdmSequence aArg : aArgs)
     {
-      final ICommonsList <Object> aItems = new CommonsArrayList <> ();
-      for (final IXdmItem aItem : aArg)
-        if (aItem instanceof final XdmAtomic aAtomic)
-        {
-          // A value of a schema type is not told apart from its primitive type by the key
-          if (bAtomicOnly && aAtomic.getSchemaType () != null)
-            return null;
-          aItems.add (aAtomic.getType ().getQualifiedName () + " " + AtomicComparator.getMapKey (aAtomic));
-        }
-        else
-          if (!bAtomicOnly && aItem instanceof final IXdmNode aNode)
-            aItems.add (new NodeKey (aNode));
-          else
-            return null;
+      final ICommonsList <Object> aItems = _getValueKeyRecursive (aArg, bAtomicOnly, 0);
+      if (aItems == null)
+        return null;
       ret.add (aItems);
     }
     return ret;
@@ -445,7 +538,9 @@ public final class UserFunction implements IXPathFunction
       return aResult;
     try
     {
-      return SequenceTypeMatcher.convert (aResult, m_aAs, aCtx.getDynamicContext (), "XTTE0780");
+      // XSLT 3.0 section 5.2: without XPath 1.0 compatibility mode, also in a 1.0 stylesheet (go-xslt
+      // a19bdde)
+      return SequenceTypeMatcher.convert (aResult, m_aAs, aCtx.getDynamicContext (), "XTTE0780", false);
     }
     catch (final XPathException ex)
     {

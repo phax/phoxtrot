@@ -2560,7 +2560,9 @@ public final class XPathEvaluator
   }
 
   /**
-   * Partial application: evaluate and convert the bound arguments now.
+   * Partial application: evaluate and convert the bound arguments now, without the conversions of
+   * XPath 1.0 compatibility mode, which has no effect on partial function application (XPath 3.1
+   * section 3.1.5.2).
    */
   @NonNull
   private static XdmSequence _partialApply (@NonNull final IXdmFunction aFunc,
@@ -2573,7 +2575,7 @@ public final class XPathEvaluator
     {
       final AbstractCompiledExpr aArg = aArgs[i];
       if (!(aArg instanceof PlaceholderNode))
-        aBound[i] = XPathOperators.convertArgument (aArg.evaluate (aCtx), aParamTypes.get (i), aCtx, aFunc.getName (), i);
+        aBound[i] = XPathOperators.convertArgument (aArg.evaluate (aCtx), aParamTypes.get (i), aCtx, aFunc.getName (), i, false);
     }
     return XdmSequence.of (new PartialFunctionItem (aFunc, aBound));
   }
@@ -2621,7 +2623,7 @@ public final class XPathEvaluator
     final List <IExpr> aArgExprs = aExpr.args ();
     if (!aSite.hasLiteralArgument (aArgExprs))
       return null;
-    final boolean bCompat = aCtx.getStaticContext ().isXPath10Compatibility ();
+    final boolean bCompat = XPathOperators.isXPath10StaticCall (aDef, aCtx);
     FunctionCallSite.ConvertedLiterals ret = aSite.getConvertedLiterals (aDef, bCompat);
     if (ret == null)
     {
@@ -2635,7 +2637,8 @@ public final class XPathEvaluator
                                                          aParamTypes.get (i),
                                                          aCtx,
                                                          aDef.getName (),
-                                                         i);
+                                                         i,
+                                                         bCompat);
           }
           catch (final XPathException ex)
           {
@@ -2740,7 +2743,9 @@ public final class XPathEvaluator
                                                                                       aDef.getParamTypes ().get (0),
                                                                                       aCtx,
                                                                                       aDef.getName (),
-                                                                                      0)));
+                                                                                      0,
+                                                                                      XPathOperators.isXPath10StaticCall (aDef,
+                                                                                                                          aCtx))));
       aCtx.enterCall ();
       try
       {
@@ -2753,7 +2758,12 @@ public final class XPathEvaluator
         // argument cannot fail, so the call is entered before the conversion here
         return aDef.getImpl ()
                    .call (aCtx,
-                          List.of (XPathOperators.convertArgument (aValue, aDef.getParamTypes ().get (0), aCtx, aDef.getName (), 0)));
+                          List.of (XPathOperators.convertArgument (aValue,
+                                                                   aDef.getParamTypes ().get (0),
+                                                                   aCtx,
+                                                                   aDef.getName (),
+                                                                   0,
+                                                                   XPathOperators.isXPath10StaticCall (aDef, aCtx))));
       }
       finally
       {
@@ -2792,6 +2802,7 @@ public final class XPathEvaluator
       }
 
       final List <SeqType> aParamTypes = aDef.getParamTypes ();
+      final boolean bXPath10 = XPathOperators.isXPath10StaticCall (aDef, aCtx);
       final FunctionCallSite.ConvertedLiterals aLiterals = _getConvertedLiterals (m_aCall, aDef, aCtx);
       if (aArgExprs.length == 1 && FnNumeric.isUntypedAggregate (aDef.getImpl ()) && (aLiterals == null || aLiterals.get (0) == null))
         return _evalAggregate (aDef, aArgExprs[0].evaluate (aCtx), aCtx);
@@ -2803,9 +2814,9 @@ public final class XPathEvaluator
           aArgs[i] = aLiteral;
         else
         {
-          // XPath 1.0 compatibility rules are applied inside convert
+          // XPath 1.0 compatibility rules are applied inside convert (not for stylesheet functions)
           final XdmSequence aValue = aArgExprs[i].evaluate (aCtx);
-          aArgs[i] = XPathOperators.convertArgument (aValue, aParamTypes.get (i), aCtx, aDef.getName (), i);
+          aArgs[i] = XPathOperators.convertArgument (aValue, aParamTypes.get (i), aCtx, aDef.getName (), i, bXPath10);
         }
       }
       return XPathOperators.invokeBuiltIn (aDef, aCtx, _getArgumentList (aArgs));
@@ -3377,7 +3388,8 @@ public final class XPathEvaluator
                                                              aDef.getParamTypes ().get (0),
                                                              aCtx,
                                                              aDef.getName (),
-                                                             0);
+                                                             0,
+                                                             XPathOperators.isXPath10StaticCall (aDef, aCtx));
     return aArg.isEmpty () ? null : (IXdmNode) aArg.get (0);
   }
 
@@ -5663,7 +5675,9 @@ public final class XPathEvaluator
 
   /**
    * Call a function item dynamically: check the arity, apply the function conversion rules to the
-   * arguments, invoke the function within
+   * arguments (without the conversions of XPath 1.0 compatibility mode, which has no effect on
+   * dynamic calls, implicit calls such as those of fn:for-each or the result of an inline function,
+   * XPath 3.1 section 3.1.5.2), invoke the function within
    * {@link DynamicContext#enterCall()}/{@link DynamicContext#leaveCall()}, and convert the result
    * to the declared return type. Maps and arrays are functions of arity one. This is the entry
    * point for higher-order functions in other packages.
@@ -5695,7 +5709,8 @@ public final class XPathEvaluator
       final XdmSequence aKey = SequenceTypeMatcher.convert (aArgs.get (0),
                                                             SequenceTypeMatcher.ANY_ATOMIC_ONE,
                                                             aCtx,
-                                                            "XPTY0004");
+                                                            "XPTY0004",
+                                                            false);
       final XdmSequence ret = aMap.get ((XdmAtomic) aKey.get (0));
       return ret == null ? XdmSequence.EMPTY : ret;
     }
@@ -5704,7 +5719,8 @@ public final class XPathEvaluator
       final XdmSequence aIndex = SequenceTypeMatcher.convert (aArgs.get (0),
                                                               SequenceTypeMatcher.INTEGER_ONE,
                                                               aCtx,
-                                                              "XPTY0004");
+                                                              "XPTY0004",
+                                                              false);
       return _getArrayMember (aArray, (XdmAtomic) aIndex.get (0), aCtx);
     }
 
@@ -5712,7 +5728,7 @@ public final class XPathEvaluator
     final List <SeqType> aParamTypes = aFunc.getParamTypes ();
     final ICommonsList <XdmSequence> aConverted = new CommonsArrayList <> (nArity);
     for (int i = 0; i < nArity; ++i)
-      aConverted.add (XPathOperators.convertArgument (aArgs.get (i), aParamTypes.get (i), aCtx, aFunc.getName (), i));
+      aConverted.add (XPathOperators.convertArgument (aArgs.get (i), aParamTypes.get (i), aCtx, aFunc.getName (), i, false));
     aCtx.checkInterrupt ();
     final XdmSequence aResult;
     aCtx.enterCall ();
@@ -5726,6 +5742,6 @@ public final class XPathEvaluator
     }
     if (aFunc instanceof final AbstractFunctionItem aOwn && aOwn.isResultTrusted ())
       return aResult;
-    return SequenceTypeMatcher.convert (aResult, aFunc.getReturnType (), aCtx, "XPTY0004");
+    return SequenceTypeMatcher.convert (aResult, aFunc.getReturnType (), aCtx, "XPTY0004", false);
   }
 }

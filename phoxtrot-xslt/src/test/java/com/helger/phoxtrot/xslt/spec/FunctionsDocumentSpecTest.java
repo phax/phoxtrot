@@ -70,6 +70,11 @@ public final class FunctionsDocumentSpecTest
       ok ("two documents", "<xsl:template match=\"/\"><xsl:value-of select=\"count(document(('a.xml','sub/c.xml')))\"/></xsl:template>", null, "2"),
       ok ("fragment identifier selects an element by ID", "<xsl:template match=\"/\"><xsl:value-of select=\"name(document('a.xml#bee'))\"/></xsl:template>", null, "b"),
       ok ("unknown fragment selects nothing", "<xsl:template match=\"/\"><xsl:value-of select=\"count(document('a.xml#none'))\"/></xsl:template>", null, "0"),
+      // XSLT 3.0 section 20.1: a fragment of an XML resource that is no XPointer (shorthand
+      // NCName or scheme-based) is XTDE1160 (go-xslt e366e1a)
+      err ("fragment that is no XPointer", "<xsl:template match=\"/\"><xsl:value-of select=\"document('a.xml#1x')\"/></xsl:template>", null, "XTDE1160"),
+      err ("bare fragment that is no XPointer", "<xsl:template match=\"/\"><xsl:value-of select=\"document('#1x', /)\"/></xsl:template>", "<r/>", "XTDE1160"),
+      ok ("scheme-based pointer selects nothing", "<xsl:template match=\"/\"><xsl:value-of select=\"count(document('a.xml#element(/1/2)'))\"/></xsl:template>", null, "0"),
       // A node in the first argument resolves against that node's base URI.
       ok ("node argument resolves against its own base URI", "<xsl:template match=\"/\"><xsl:value-of select=\"document(document('sub/list.xml')/l/h)\"/></xsl:template>", null, "C"),
       // The second argument supplies the base URI for every item.

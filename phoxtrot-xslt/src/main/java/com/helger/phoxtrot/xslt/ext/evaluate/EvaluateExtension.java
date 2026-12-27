@@ -328,7 +328,7 @@ public final class EvaluateExtension implements IXsltExtension
         aDyn = aDyn.withVariable (aEntry.getKey (), aEntry.getValue ());
       XdmSequence aResult = XPathEvaluator.evaluate (aExpr, aDyn);
       if (aAs != null)
-        aResult = SequenceTypeMatcher.convert (aResult, aAs, aDyn, "XPTY0004");
+        aResult = SequenceTypeMatcher.convert (aResult, aAs, aDyn, "XPTY0004", false);
       aRtOut.appendAll (aResult);
     });
   }

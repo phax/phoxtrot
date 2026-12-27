@@ -1,6 +1,6 @@
 # QT3 (`qt3tests`, XPath 3.1 / F&O 3.1): failing cases
 
-All 22,401 applicable cases pass. Measured offline, on JDK 21 and 25, with the native validator of
+22,397 of the 22,401 applicable cases pass; the 4 failing ones are listed below. Measured offline, on JDK 21 and 25, with the native validator of
 `phoxtrot-xsd` as the schema processor (the default of the harness, see below).
 
 The cases that need the feature `fn-load-xquery-module` (the whole test set `fn-load-xquery-module` and
@@ -24,6 +24,17 @@ with 403) was an accepted failure, as in go-xslt. The stability of `fn:unparsed-
 Every failing case is named here in backticks under a heading with its status and reason. `QT3IT` fails on any
 failing case that is not named here, so a regression is loud and a newly accepted failure needs a written reason.
 Remove an entry when its case passes. Status **Open** means winnable later; **Accepted** means a decision not to.
+
+### format-number of a string in XPath 1.0 compatibility mode
+`numberformat15`, `numberformat38`, `numberformat41`, `numberformat42`
+
+**Status:** Accepted (decision of 2026-12-27 to follow the XPath 3.1 text).
+The cases (feature `xpath-1.0-compatibility`, spec XP30+) call `format-number('foo', ...)` and expect `NaN`.
+The first parameter of `fn:format-number` is `xs:numeric?` (F&O 3.1 section 4.7.2), and XPath 3.1 section 3.1.5.2
+applies `fn:number` in XPath 1.0 compatibility mode only when the expected type is `xs:double` or `xs:double?`.
+XPath 2.0 applied it for every numeric expected type, which is the rule these cases were written for.
+phoxtrot follows the 3.1 text, so the string `'foo'` is not of the expected type and the call is XPTY0004.
+Until 2026-12-27 phoxtrot applied `fn:number` for `xs:numeric` as well, and the cases passed.
 
 ### Schema-validated sources with the JDK validator
 `K2-DataFunc-6`, `fn-normalize-space-24`, `fn-string-length-23`, `json-to-xml-016`, `json-to-xml-017`,

@@ -202,6 +202,10 @@ public final class FnResourceSpecTest
       ok ("string(parse-xml-fragment(\"text only\"))", "text only"),
       // namespace well-formedness: unbound element or attribute prefix
       err ("parse-xml(\"<p:a/>\")", "FODC0006"),
+      // Not namespace-well-formed (Namespaces in XML 1.0 section 7; go-xslt 343440b)
+      err ("parse-xml(\"<:a/>\")", "FODC0006"),
+      err ("parse-xml(\"<a><?p:q?></a>\")", "FODC0006"),
+      err ("parse-xml-fragment(\"<?p:q?>\")", "FODC0006"),
       err ("parse-xml(\"<a q:x='1'/>\")", "FODC0006"),
       ok ("namespace-uri(parse-xml(\"<p:a xmlns:p='urn:p'/>\")/*)", "urn:p"),
       ok ("string(parse-xml(\"<a xmlns:q='urn:q' q:x='1'/>\")/*/@*:x)", "1"),

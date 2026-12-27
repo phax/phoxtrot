@@ -284,7 +284,18 @@ public final class FnSerializeSpecTest
     run (JSN_SER_DOC,
       err ("serialize(1, 'x')", "XPTY0004"),
       err ("serialize(1, (/r/*:serialization-parameters, /r/*:serialization-parameters))", "XPTY0004"),
-      err ("serialize(1, map{'use-character-maps':map{'ab':'x'}})", "SEPM0016")
+      err ("serialize(1, map{'use-character-maps':map{'ab':'x'}})", "SEPM0016"),
+      // Serialization 3.1 section 3: json-node-output-method is xml, xhtml, html or text (go-xslt
+      // 9faeaf6, TestOptionParameterErrors)
+      err ("serialize(1, map{'json-node-output-method':'json'})", "SEPM0016"),
+      err ("serialize(1, map{'json-node-output-method':'adaptive'})", "SEPM0016"),
+      err ("serialize(1, map{'json-node-output-method':'foo'})", "SEPM0016"),
+      ok ("serialize(1, map{'json-node-output-method':'html'})", "1"),
+      // Serialization 3.1 section 11: a mapped string the encoding cannot represent is SERE0008
+      // (go-xslt b5da738)
+      err ("serialize('a', map{'method':'text','encoding':'us-ascii','use-character-maps':map{'a':codepoints-to-string(228)}})",
+           "SERE0008"),
+      ok ("serialize('a', map{'method':'text','encoding':'iso-8859-1','use-character-maps':map{'a':'b'}})", "b")
     );
   }
 
@@ -366,5 +377,25 @@ public final class FnSerializeSpecTest
     run (env ().staticSetup (aSC -> aSC.setXmlVersion (EXmlVersion.V11)),
       ok ("serialize(codepoints-to-string((8,12,10,13,9)), map{'method':'json'})", "\"\\b\\f\\n\\r\\t\"")
     );
+  }
+  /**
+   * The URI attributes of Serialization 3.1 appendix D are escaped by the html
+   * method (section 7.2), the same attribute elsewhere is not. Port of go-xslt
+   * TestHTMLURIAttributes (2832d11); value on input stays unescaped although
+   * appendix D lists it (qtspecs issue 21, W3C case output-0724).
+   */
+  @Test
+  public void serializeHtmlUriAttributes ()
+  {
+    run (ok ("serialize(parse-xml('<a name=\"' || codepoints-to-string(233) || '\"/>'), map{'method':'html'})", "<a name=\"%C3%A9\"></a>"),
+      ok ("serialize(parse-xml('<object archive=\"' || codepoints-to-string(233) || '\"/>'), map{'method':'html'})", "<object archive=\"%C3%A9\"></object>"),
+      ok ("serialize(parse-xml('<div datasrc=\"' || codepoints-to-string(233) || '\"/>'), map{'method':'html'})", "<div datasrc=\"%C3%A9\"></div>"),
+      ok ("serialize(parse-xml('<table datasrc=\"' || codepoints-to-string(233) || '\"/>'), map{'method':'html'})", "<table datasrc=\"%C3%A9\"></table>"),
+      ok ("serialize(parse-xml('<script for=\"' || codepoints-to-string(233) || '\"/>'), map{'method':'html'})", "<script for=\"%C3%A9\"></script>"),
+      ok ("serialize(parse-xml('<command icon=\"' || codepoints-to-string(233) || '\"/>'), map{'method':'html'})", "<command icon=\"%C3%A9\"></command>"),
+      ok ("serialize(parse-xml('<html manifest=\"' || codepoints-to-string(233) || '\"/>'), map{'method':'html'})", "<html manifest=\"%C3%A9\"></html>"),
+      ok ("serialize(parse-xml('<embed src=\"' || codepoints-to-string(233) || '\"/>'), map{'method':'html'})", "<embed src=\"%C3%A9\">"),
+      ok ("serialize(parse-xml('<input value=\"' || codepoints-to-string(233) || '\"/>'), map{'method':'html'}) = '<input value=\"' || codepoints-to-string(233) || '\">'", "true"),
+      ok ("serialize(parse-xml('<p name=\"' || codepoints-to-string(233) || '\"/>'), map{'method':'html'}) = '<p name=\"' || codepoints-to-string(233) || '\"></p>'", "true"));
   }
 }

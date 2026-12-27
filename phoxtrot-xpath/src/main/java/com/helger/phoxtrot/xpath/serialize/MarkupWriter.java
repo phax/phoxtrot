@@ -193,30 +193,41 @@ final class MarkupWriter
   static
   {
     final ICommonsMap <String, Set <String>> aMap = new CommonsHashMap <> ();
-    aMap.put ("a", Set.of ("href"));
+    // Serialization 3.1 appendix D (go-xslt 2832d11 added archive, datasrc, for, icon,
+    // manifest, name on a and src on embed). name on a is no URI type, but appendix D asks for it
+    // to be escaped as HTML 4.01 appendix B.2.1 recommends. value on input, also listed there, is
+    // not escaped: qtspecs issue 21, W3C cases output-0724 and attribute-0301
+    aMap.put ("a", Set.of ("href", "name"));
     aMap.put ("applet", Set.of ("codebase"));
     aMap.put ("area", Set.of ("href"));
     aMap.put ("base", Set.of ("href"));
     aMap.put ("blockquote", Set.of ("cite"));
     aMap.put ("body", Set.of ("background"));
-    aMap.put ("button", Set.of ("formaction"));
+    aMap.put ("button", Set.of ("formaction", "datasrc"));
+    aMap.put ("command", Set.of ("icon"));
+    aMap.put ("div", Set.of ("datasrc"));
+    aMap.put ("embed", Set.of ("src"));
+    aMap.put ("html", Set.of ("manifest"));
+    aMap.put ("select", Set.of ("datasrc"));
+    aMap.put ("span", Set.of ("datasrc"));
+    aMap.put ("textarea", Set.of ("datasrc"));
     aMap.put ("del", Set.of ("cite"));
     aMap.put ("form", Set.of ("action"));
     aMap.put ("frame", Set.of ("longdesc", "src"));
     aMap.put ("head", Set.of ("profile"));
     aMap.put ("iframe", Set.of ("longdesc", "src"));
     aMap.put ("img", Set.of ("longdesc", "src", "usemap", "lowsrc", "dynsrc"));
-    aMap.put ("input", Set.of ("src", "usemap", "formaction"));
+    aMap.put ("input", Set.of ("src", "usemap", "formaction", "datasrc"));
     aMap.put ("ins", Set.of ("cite"));
     aMap.put ("link", Set.of ("href"));
-    aMap.put ("object", Set.of ("classid", "codebase", "data", "usemap"));
+    aMap.put ("object", Set.of ("classid", "codebase", "data", "usemap", "archive", "datasrc"));
     aMap.put ("q", Set.of ("cite"));
-    aMap.put ("script", Set.of ("src"));
+    aMap.put ("script", Set.of ("src", "for"));
     aMap.put ("audio", Set.of ("src"));
     aMap.put ("video", Set.of ("src", "poster"));
     aMap.put ("source", Set.of ("src"));
     aMap.put ("track", Set.of ("src"));
-    aMap.put ("table", Set.of ("background"));
+    aMap.put ("table", Set.of ("background", "datasrc"));
     aMap.put ("tbody", Set.of ("background"));
     aMap.put ("td", Set.of ("background"));
     aMap.put ("tfoot", Set.of ("background"));

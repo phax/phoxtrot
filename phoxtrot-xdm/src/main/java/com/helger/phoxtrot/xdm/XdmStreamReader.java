@@ -38,6 +38,7 @@ import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import javax.xml.stream.Location;
 import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
@@ -234,6 +235,16 @@ public final class XdmStreamReader implements AutoCloseable
   }
 
   /**
+   * @return The current position of the reader as text to append to an error message.
+   */
+  @NonNull
+  private String _getLocationSuffix ()
+  {
+    final Location aLoc = m_aReader.getLocation ();
+    return aLoc == null ? "" : " at line " + aLoc.getLineNumber () + ", column " + aLoc.getColumnNumber ();
+  }
+
+  /**
    * Get the shared name instance for a namespace URI and lexical name, creating it on first use
    * with canonical strings, like {@link XdmTreeBuilder} does. The cache key includes the prefix, so
    * that each node keeps the prefix used in the source.
@@ -245,11 +256,13 @@ public final class XdmStreamReader implements AutoCloseable
    * @param sPrefix
    *        Prefix; <code>null</code> or empty for none.
    * @return The name. Never <code>null</code>.
+   * @throws XdmParseException
+   *         if the name is no qualified name
    */
   @NonNull
   private XdmQName _getName (@Nullable final String sUri,
                              @NonNull final String sLocalName,
-                             @Nullable final String sPrefix)
+                             @Nullable final String sPrefix) throws XdmParseException
   {
     final String sRealUri = sUri == null ? "" : sUri;
     final String sRealPrefix = sPrefix == null ? "" : sPrefix;
@@ -265,6 +278,13 @@ public final class XdmStreamReader implements AutoCloseable
     XdmQName ret = aByQName.get (sQName);
     if (ret == null)
     {
+      // A new name: checked once (Namespaces in XML 1.0 section 7; the JDK reader accepts a
+      // leading colon as part of the local name)
+      if (!XmlNames.isNCName (sLocalName) || (!sRealPrefix.isEmpty () && !XmlNames.isNCName (sRealPrefix)))
+        throw new XdmParseException ("Failed to parse XML: the name '" +
+                                     sQName +
+                                     "' is no qualified name (Namespaces in XML 1.0 section 7)" +
+                                     _getLocationSuffix ());
       ret = new XdmQName (sRealUri, sLocalName, _getPrefix (sQName)).getInterned ();
       aByQName.put (sQName, ret);
     }
@@ -578,7 +598,14 @@ public final class XdmStreamReader implements AutoCloseable
             break;
           case XMLStreamConstants.PROCESSING_INSTRUCTION:
           {
-            final XdmQName aTarget = new XdmQName (m_aReader.getPITarget ());
+            final String sTarget = m_aReader.getPITarget ();
+            // Namespaces in XML 1.0 section 7: no PI target contains a colon
+            if (sTarget.indexOf (':') >= 0)
+              throw new XdmParseException ("Failed to parse XML: the processing instruction target '" +
+                                           sTarget +
+                                           "' contains a colon (Namespaces in XML 1.0 section 7)" +
+                                           _getLocationSuffix ());
+            final XdmQName aTarget = new XdmQName (sTarget);
             final String sData = m_aReader.getPIData () == null ? "" : m_aReader.getPIData ();
             _leaf (m_bRecordLocations ? new XdmProcessingInstructionNode.Located (aTarget,
                                                                                   sData,

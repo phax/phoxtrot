@@ -87,6 +87,11 @@ public final class SerializationParamsReader
                                                       SerializationParams.METHOD_TEXT,
                                                       SerializationParams.METHOD_JSON,
                                                       SerializationParams.METHOD_ADAPTIVE);
+  /** The values of json-node-output-method without a namespace (Serialization 3.1 section 3). */
+  private static final Set <String> JSON_NODE_OUTPUT_METHODS = Set.of (SerializationParams.METHOD_XML,
+                                                                      SerializationParams.METHOD_XHTML,
+                                                                      SerializationParams.METHOD_HTML,
+                                                                      SerializationParams.METHOD_TEXT);
 
   @PresentForCodeCoverage
   private static final SerializationParamsReader INSTANCE = new SerializationParamsReader ();
@@ -159,6 +164,19 @@ public final class SerializationParamsReader
   {
     if (!METHODS.contains (sMethod))
       throw XPathException.of (sErrorCode, "Unsupported serialization method '" + sMethod + "'");
+    return sMethod;
+  }
+
+  /**
+   * Serialization 3.1 section 3: json-node-output-method is xml, xhtml, html or
+   * text (or a QName in a namespace, an implementation-defined method, which
+   * phoxtrot has none of).
+   */
+  @NonNull
+  private static String _checkJsonNodeOutputMethod (@NonNull final String sMethod, @NonNull final String sErrorCode)
+  {
+    if (!JSON_NODE_OUTPUT_METHODS.contains (sMethod))
+      throw XPathException.of (sErrorCode, "Unsupported json-node-output-method '" + sMethod + "'");
     return sMethod;
   }
 
@@ -306,7 +324,7 @@ public final class SerializationParamsReader
       {
         final String s = _getMethodValue (aRaw, aCtx);
         if (s != null)
-          aParams.setJsonNodeOutputMethod (s);
+          aParams.setJsonNodeOutputMethod (_checkJsonNodeOutputMethod (s, "SEPM0016"));
         return;
       }
       case "use-character-maps":
@@ -640,7 +658,7 @@ public final class SerializationParamsReader
         if ("method".equals (sName))
           aParams.setMethod (sMethod);
         else
-          aParams.setJsonNodeOutputMethod (sMethod);
+          aParams.setJsonNodeOutputMethod (_checkJsonNodeOutputMethod (sMethod, "SEPM0017"));
         break;
       }
       case "doctype-public":

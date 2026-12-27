@@ -214,7 +214,10 @@ public final class BackwardsCompatibleClaimTest
     // XPath 3.1 section 3.1.5.2
     assertEquals ("3", _run10 ("<xsl:value-of select='substring(/a/b, 1)'/>"));
     assertEquals ("1", _run10 ("<xsl:value-of select='string-length(/a/b)'/>"));
-    assertEquals ("3", _run10 ("<xsl:value-of select=\"round('2.7')\"/>"));
+    // fn:number only for xs:double, not for the xs:numeric of fn:round
+    assertEquals ("3", _run10 ("<xsl:value-of select=\"round(/a/b)\"/>"));
+    assertEquals ("XPTY0004", _code (_sheet ("1.0", "<xsl:value-of select=\"round('2.7')\"/>"), true));
+    assertEquals ("FORG0001", _code (_sheet ("1.0", "<xsl:value-of select=\"round(/a/e)\"/>"), true));
     assertEquals ("3", _run10 ("<xsl:value-of select='number(/a/b)'/>"));
     assertEquals ("false", _run10 ("<xsl:value-of select='boolean(/a/x)'/>"));
     assertEquals ("XPTY0004", _code (_sheet ("3.0", "<xsl:value-of select='substring(/a/b, 1)'/>"), true));

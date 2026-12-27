@@ -93,6 +93,9 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   lets an element without declarations keep the given map (literal result elements share one per instruction, and
   those with the same declarations in the same order one per compilation, `StylesheetCompiler.getSharedLiteralNamespaces`);
   every change goes through `AbstractXdmNode.internalDeclareNamespace`, which copies a shared map first.
+  `NodeCopier.copyNamespaces` gives the element copies below the root of a deep copy the map of a source element
+  that already shares it (`IXdmNode.getSharedDeclaredNamespaces`); a map of its own is copied entry by entry, as the
+  source (perhaps a compiled stylesheet) is never written to mark it shared.
   `IXdmNode.isSharingDeclaredNamespaces` compares the maps by identity: `XdmToDom` and `XdmSaxWriter` skip the
   declarations of an element that shares those of the last element found all bound under the same enclosing frame
   (`NamespaceScope.isDeclaredNamespacesBound`, frame IDs); this relies on a walk binding prefixes only in the frame it
@@ -434,7 +437,13 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   text value templates; the XSLT rules are in `Avt` (first item), `NodeInstructions._compileValueOf`,
   `NumberInstruction` (NaN), `SortKeyDef`, `Engine` keys (`KeyDefinition.isXslt10`, string comparison), the XTSE0680
   check, `XsltTransformer._detectMethod` (no default xhtml) and `XsltStreamability._instr` (roaming and free-ranging).
-  The XPath 1.0 operator semantics stay in `XPathOperators`/`AtomicComparator`/`SequenceTypeMatcher`. XSLT30 harness:
+  The XPath 1.0 operator semantics stay in `XPathOperators`/`AtomicComparator`/`SequenceTypeMatcher`. The argument
+  conversions of the mode (XPath 3.1 section 3.1.5.2: first item, `fn:string` for `xs:string`/`xs:string?`, `fn:number`
+  for `xs:double`/`xs:double?` only, never for `xs:numeric`) apply only to static calls of functions whose
+  `IXPathFunction.isXPath10ArgumentConversion` is true (`XPathOperators.isXPath10StaticCall`; stylesheet functions answer
+  false, XSLT 3.0 section 10.3.2), never to dynamic calls, partial application, implicit calls (`fn:for-each`) or results
+  (`XPathEvaluator.callFunction`); every XSLT conversion to a declared type (variables, parameters, template, function
+  and accumulator results) calls `SequenceTypeMatcher.convert (..., false)` (XSLT 3.0 section 5.2). XSLT30 harness:
   `-Dxslt30.backwardsCompatible=true` (out dir `phoxtrot-xslt-conformance/target/backwards`, accepted file
   `xslt30-backwards.md`; together with another claim it writes to `<that dir>-backwards` and is no gate). The default
   run must keep claiming no backwards compatibility. QT3 sets XPath 1.0 compatibility mode per case for
@@ -600,6 +609,9 @@ for the architecture). Roadmap: `docs/PLAN.md`.
 - `xsl:map` evaluates its content into a `MapExtension.MapContentOutput`: an `xsl:map-entry` puts its entry into the
   one builder directly (no map per entry), any other map is merged, anything else is XTTE3375, a duplicate key
   XTDE3365, raised when the item arrives.
+- `new-each-time="no"`/`cache="yes"`: `UserFunction._getMemoKey` keys atomic values by type and value, nodes by identity,
+  maps and arrays by their contents (F&O 3.1 section 1.7.4, depth-limited); a function item gives no key. The
+  run-independent values across runs take atomic arguments only.
 - `XsltState.forFunctionCall` keeps the state of a stylesheet function body in the calling state (a volatile field,
   computed once): the calls of a loop share it instead of filtering the slots per call. `forTemplateCall` keeps the
   start state of the templates it invokes the same way, `_filterSlots` recognises a list that loses nothing without
@@ -820,6 +832,10 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   `parseUtf8 (byte [], String)` skips the decision (UTF-8 whatever the declaration says, BOM through
   `EUnicodeBOM.BOM_UTF_8`); its fallback is the byte stream with the encoding set to UTF-8, which
   `testUtf8BytesMatchByteStream` compares it with.
+- Namespace well-formedness (Namespaces in XML 1.0 section 7): the JDK parsers refuse most violations; a leading
+  colon in a name and a colon in a PI target are refused by `XdmTreeBuilder` (`_getName` checks a name once, when
+  it enters the name cache; `processingInstruction`, both `SAXParseException`) and `XdmStreamReader` (same places).
+  `DomToXdm` turns them into `IllegalArgumentException`. Test: `NamespaceWellFormedTest`.
 - `XdmParser` keeps one JDK SAX parser per thread and per setting of external entities, taken out of the cache while
   in use (a nested parse on the same thread creates its own) and reset with its handlers cleared afterwards, so the
   cache holds no tree. Every per-parse setting must stay in `_parse` (set on each parse), the factory settings in

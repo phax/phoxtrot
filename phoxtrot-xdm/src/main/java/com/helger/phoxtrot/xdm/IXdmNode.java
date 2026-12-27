@@ -754,6 +754,21 @@ public sealed interface IXdmNode extends IXdmItem permits AbstractXdmNode
   boolean hasDeclaredNamespaces ();
 
   /**
+   * Get the declaration map of this element if it is shared with other elements (see
+   * {@link #declareSharedNamespaces(ICommonsOrderedMap)}) and therefore never changed in place: a
+   * copy of the element can share it too. This default answers <code>null</code>.
+   *
+   * @return The shared map, or <code>null</code> if the element declares nothing or keeps a map of
+   *         its own. The caller must never change it.
+   * @since 0.6.2
+   */
+  @Nullable
+  default ICommonsOrderedMap <String, String> getSharedDeclaredNamespaces ()
+  {
+    return null;
+  }
+
+  /**
    * Check whether this element keeps the same namespace declarations as another element: both
    * share one declaration map (see {@link #declareSharedNamespaces(ICommonsOrderedMap)}, as the
    * elements created by one literal result element do). Answered by identity, without comparing

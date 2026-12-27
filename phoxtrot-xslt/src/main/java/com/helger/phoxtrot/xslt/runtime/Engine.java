@@ -33,6 +33,7 @@ import org.jspecify.annotations.Nullable;
 import com.helger.annotation.concurrent.Immutable;
 import com.helger.annotation.concurrent.NotThreadSafe;
 import com.helger.annotation.style.ReturnsMutableCopy;
+import com.helger.base.string.XmlWhitespace;
 import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.CommonsHashMap;
 import com.helger.collection.commons.CommonsHashSet;
@@ -51,6 +52,7 @@ import com.helger.phoxtrot.xdm.XdmParseException;
 import com.helger.phoxtrot.xdm.XdmQName;
 import com.helger.phoxtrot.xdm.XdmStreamReader;
 import com.helger.phoxtrot.xdm.XdmStreamUnsupportedException;
+import com.helger.phoxtrot.xdm.XmlNames;
 import com.helger.phoxtrot.xpath.XPathException;
 import com.helger.phoxtrot.xpath.ast.EComparisonOp;
 import com.helger.phoxtrot.xpath.collation.CollationRegistry;
@@ -1555,7 +1557,8 @@ public final class Engine
         final XdmSequence aConverted;
         try
         {
-          aConverted = SequenceTypeMatcher.convert (aRaw, aTemplate.getAs (), aCtx.getDynamicContext (), "XTTE0505");
+          // XSLT 3.0 section 5.2: without XPath 1.0 compatibility mode
+          aConverted = SequenceTypeMatcher.convert (aRaw, aTemplate.getAs (), aCtx.getDynamicContext (), "XTTE0505", false);
         }
         catch (final XPathException ex)
         {
@@ -2682,6 +2685,57 @@ public final class Engine
   }
 
   /**
+   * Check the syntax of a scheme-based XPointer (XPointer Framework section 3.3):
+   * one or more parts <code>SchemeName(SchemeData)</code>, separated by optional
+   * whitespace, with balanced parentheses in the data and <code>^</code> escaping
+   * <code>(</code>, <code>)</code> and <code>^</code>.
+   *
+   * @param s
+   *        The fragment identifier.
+   * @return <code>true</code> if it is a scheme-based pointer.
+   */
+  private static boolean _isSchemeBasedPointer (@NonNull final String s)
+  {
+    final int nLen = s.length ();
+    int i = 0;
+    int nParts = 0;
+    while (true)
+    {
+      while (i < nLen && XmlWhitespace.isXmlWhitespace (s.charAt (i)))
+        ++i;
+      if (i == nLen)
+        return nParts > 0;
+      final int nOpen = s.indexOf ('(', i);
+      if (nOpen < 0)
+        return false;
+      if (!XmlNames.isQName (s.substring (i, nOpen)))
+        return false;
+      int nDepth = 1;
+      i = nOpen + 1;
+      while (i < nLen && nDepth > 0)
+      {
+        final char c = s.charAt (i);
+        if (c == '^')
+        {
+          if (i + 1 >= nLen || "()^".indexOf (s.charAt (i + 1)) < 0)
+            return false;
+          ++i;
+        }
+        else
+          if (c == '(')
+            ++nDepth;
+          else
+            if (c == ')')
+              --nDepth;
+        ++i;
+      }
+      if (nDepth > 0)
+        return false;
+      ++nParts;
+    }
+  }
+
+  /**
    * Load a document for document() (cached per run together with fn:doc, whitespace stripped).
    *
    * @param aCtx
@@ -2710,6 +2764,11 @@ public final class Engine
     {
       sDocUri = sUri.substring (0, nHash);
       sFragment = sUri.substring (nHash + 1);
+      // XSLT 3.0 section 20.1: a fragment identifier of an XML resource is an XPointer (RFC 7303
+      // section 5), a shorthand pointer (an NCName) or scheme-based; anything else is XTDE1160
+      // (go-xslt e366e1a, W3C case error-1160a)
+      if (!sFragment.isEmpty () && !XmlNames.isNCName (sFragment) && !_isSchemeBasedPointer (sFragment))
+        throw new XPathException ("XTDE1160", "The fragment identifier '" + sFragment + "' is not a valid XPointer for an XML resource");
     }
     IXdmNode aDoc;
     // The same key as fn:doc, of the same package

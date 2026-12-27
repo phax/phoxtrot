@@ -18,6 +18,7 @@ package com.helger.phoxtrot.xslt.runtime;
 
 import java.io.UncheckedIOException;
 import java.io.Writer;
+import java.util.ArrayDeque;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.jspecify.annotations.NonNull;
@@ -35,7 +36,9 @@ import com.helger.phoxtrot.xpath.XPathException;
 import com.helger.phoxtrot.xpath.serialize.SerializationParams;
 import com.helger.phoxtrot.xpath.serialize.XdmIncrementalSerializer;
 import com.helger.phoxtrot.xpath.value.IXdmFunction;
+import com.helger.phoxtrot.xpath.value.XdmArray;
 import com.helger.phoxtrot.xpath.value.XdmMap;
+import com.helger.phoxtrot.xpath.value.XdmSequence;
 
 /**
  * Writes the principal result tree while it is built and releases every part
@@ -207,15 +210,41 @@ public final class ResultDrain
 
   /**
    * @param aItem
-   *        An item of the principal result.
-   * @return <code>true</code> if sequence normalisation rejects it (SENR0001):
-   *         an attribute or namespace node, a map or a function item.
+   *        An item that is no array.
+   * @return <code>true</code> for an attribute or namespace node, a map or a
+   *         function item.
    */
-  static boolean isNormalizationError (@NonNull final IXdmItem aItem)
+  private static boolean _isNormalizationErrorFlat (@NonNull final IXdmItem aItem)
   {
     return (aItem instanceof final IXdmNode aNode && (aNode.isAttribute () || aNode.getKind () == ENodeKind.NAMESPACE)) ||
            aItem instanceof XdmMap ||
            aItem instanceof IXdmFunction;
+  }
+
+  /**
+   * @param aItem
+   *        An item of the principal or a secondary result.
+   * @return <code>true</code> if sequence normalisation rejects it (SENR0001):
+   *         an attribute or namespace node, a map or a function item, also
+   *         as a member of an array, as arrays are flattened first
+   *         (Serialization 3.1 section 2).
+   */
+  public static boolean isNormalizationError (@NonNull final IXdmItem aItem)
+  {
+    if (!(aItem instanceof final XdmArray aArray))
+      return _isNormalizationErrorFlat (aItem);
+    // Nested arrays are walked with a stack, not by recursion
+    final ArrayDeque <XdmArray> aStack = new ArrayDeque <> ();
+    aStack.push (aArray);
+    while (!aStack.isEmpty ())
+      for (final XdmSequence aMember : aStack.pop ().members ())
+        for (final IXdmItem aMemberItem : aMember)
+          if (aMemberItem instanceof final XdmArray aNested)
+            aStack.push (aNested);
+          else
+            if (_isNormalizationErrorFlat (aMemberItem))
+              return true;
+    return false;
   }
 
   /** @return The output the principal result is written to. */

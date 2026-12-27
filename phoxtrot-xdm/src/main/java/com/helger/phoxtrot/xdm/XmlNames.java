@@ -148,6 +148,25 @@ public final class XmlNames
   }
 
   /**
+   * Check whether a string is a qualified name (Namespaces in XML 1.0 section 4): an NCName, or two
+   * NCNames separated by a colon.
+   *
+   * @param s
+   *        String to check. May be <code>null</code>.
+   * @return <code>true</code> if it matches the <code>QName</code> production.
+   * @since 0.6.2
+   */
+  public static boolean isQName (@Nullable final String s)
+  {
+    if (s == null)
+      return false;
+    final int nColon = s.indexOf (':');
+    if (nColon < 0)
+      return isNCName (s);
+    return isNCName (s.substring (0, nColon)) && isNCName (s.substring (nColon + 1));
+  }
+
+  /**
    * Check whether a string is an XML name.
    *
    * @param s

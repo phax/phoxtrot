@@ -401,7 +401,63 @@ public final class ArgumentConversionTest
     _run (true,
           new String [] [] { { "substring(\"abc\", \"2\")", "want", "bc" },
                              { "contains(1, \"1\")", "want", "true" },
-                             { "abs(\"-3\")", "want", "3" }, });
+                             { "abs(\"-3\")", "code", "XPTY0004" }, });
+  }
+
+  /**
+   * XPath 1.0 compatibility mode converts xs:double with fn:number, never xs:numeric (XPath 3.1
+   * section 3.1.5.2): an array is atomised, a string is no number and an xs:untypedAtomic that is
+   * no number is FORG0001 (go-xslt spec_edges_test.go).
+   */
+  @Test
+  public void testBackwardsCompatibleNumeric ()
+  {
+    _run (true,
+          new String [] [] { { "abs([1])", "want", "1" },
+                             { "abs([1]) instance of xs:integer", "want", "true" },
+                             { "abs(xs:untypedAtomic('z'))", "code", "FORG0001" },
+                             { "round(xs:untypedAtomic('z'))", "code", "FORG0001" },
+                             { "round('abc')", "code", "XPTY0004" },
+                             { "round(r/a)", "want", "3" },
+                             { "abs((r/a, r/n))", "want", "3" },
+                             { "math:sqrt('4')", "want", "2" },
+                             { "math:sqrt('x')", "want", "NaN" }, });
+  }
+
+  /**
+   * XPath 1.0 compatibility mode has no effect on dynamic function calls, partial application
+   * or the implicit calls of fn:for-each and fn:filter (XPath 3.1 section 3.1.5.2, the note
+   * after the conversions); each static call is the control of the lines below it (go-xslt
+   * TestCompat10StaticCallsOnly).
+   */
+  @Test
+  public void testBackwardsCompatibleStaticCallsOnly ()
+  {
+    _run (true,
+          new String [] [] { { "upper-case(12)", "want", "12" },
+                             { "12 => upper-case()", "want", "12" },
+                             { "upper-case#1(12)", "code", "XPTY0004" },
+                             { "12 => (upper-case#1)()", "code", "XPTY0004" },
+                             { "upper-case(?)(12)", "code", "XPTY0004" },
+                             { "fn:upper-case(?)(12)", "code", "XPTY0004" },
+                             { "for-each((1, 2), upper-case#1)", "code", "XPTY0004" },
+                             { "filter((1, 2), contains(?, '1'))", "code", "XPTY0004" },
+                             { "function-lookup(xs:QName('fn:upper-case'), 1)(12)", "code", "XPTY0004" },
+                             { "contains(12, 1)", "want", "true" },
+                             { "let $f := contains#2 return $f(12, 1)", "code", "XPTY0004" },
+                             { "contains(12, ?)('1')", "code", "XPTY0004" },
+                             { "(12 => contains(?))('1')", "code", "XPTY0004" },
+                             { "upper-case(('a', 'b'))", "want", "A" },
+                             { "upper-case#1(('a', 'b'))", "code", "XPTY0004" },
+                             { "abs#1('4')", "code", "XPTY0004" },
+                             { "concat((r/a, r/b), 'z')", "want", "3z" },
+                             { "concat#2((r/a, r/b), 'z')", "code", "XPTY0004" },
+                             { "concat((r/a, r/b), ?)('z')", "code", "XPTY0004" },
+                             { "math:sqrt('4')", "want", "2" },
+                             { "math:sqrt#1('4')", "code", "XPTY0004" },
+                             { "upper-case#1('a')", "want", "A" },
+                             { "(function () as xs:string { 12 })()", "code", "XPTY0004" },
+                             { "map { 'a': 1 }(('a', 'b'))", "code", "XPTY0004" }, });
   }
 
   /** The same calls are errors outside XPath 1.0 compatibility. */

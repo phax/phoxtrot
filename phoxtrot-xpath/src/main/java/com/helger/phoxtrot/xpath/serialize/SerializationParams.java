@@ -239,6 +239,19 @@ public final class SerializationParams
   }
 
   /**
+   * Remove all element names of the cdata-section-elements (back to the default).
+   *
+   * @return this for chaining
+   * @since 0.6.2
+   */
+  @NonNull
+  public SerializationParams removeAllCdataSectionElements ()
+  {
+    m_aCdataSectionElements.clear ();
+    return this;
+  }
+
+  /**
    * Get the doctype-public parameter.
    *
    * @return The public identifier of the document type declaration, <code>null</code> if absent.
@@ -599,6 +612,19 @@ public final class SerializationParams
   {
     ValueEnforcer.notNull (aName, "Name");
     m_aSuppressIndentation.add (aName);
+    return this;
+  }
+
+  /**
+   * Remove all element names of the suppress-indentation elements (back to the default).
+   *
+   * @return this for chaining
+   * @since 0.6.2
+   */
+  @NonNull
+  public SerializationParams removeAllSuppressIndentation ()
+  {
+    m_aSuppressIndentation.clear ();
     return this;
   }
 
