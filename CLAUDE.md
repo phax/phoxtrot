@@ -276,6 +276,13 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   bounds as loops) by `_validateChildren`, `_assessDeclaredChildren` and `XsdValidationRun.elementDeclOf` (the
   declaration of a node before its parent's content is validated, for identity constraints). Test:
   `XsdDeclAttributionTest` (against the model with the particles renamed apart).
+- XSD identity constraints (`XsdIdentityValidator`): a key field on an element whose declaration is nillable is
+  cvc-identity-constraint.4.2.3 only where the governing declaration is certain (`_isFieldOnNillable`); an element
+  field without element or character children takes the default or fixed value of its declaration
+  (`XsdElementDecl.m_aValueConstraintScope` reads a QName in it); a nilled field gives no value (1.1: the target
+  leaves the qualified node set; 1.0: go-xslt's reading, a value that equals nothing, `ETupleState.NILLED`).
+  go-xslt's own XSD conformance cases are copied to `phoxtrot-xsd/src/test/resources/go-xslt-local` and run by
+  `XsdGoXsltLocalCasesTest` (every case must pass).
 - XSD attributes: only `xsi:type`, `xsi:nil`, `xsi:schemaLocation` and `xsi:noNamespaceSchemaLocation` need neither
   an attribute use nor a wildcard (`XsdAttributeValidator.isExemptAttribute`, also for simple-typed elements); every
   `xml:*` attribute needs a use or a wildcard, under 1.0 and 1.1.

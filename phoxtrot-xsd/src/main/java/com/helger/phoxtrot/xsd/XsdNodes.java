@@ -16,6 +16,8 @@
  */
 package com.helger.phoxtrot.xsd;
 
+import java.util.Map;
+
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
@@ -25,6 +27,7 @@ import com.helger.annotation.style.ReturnsMutableCopy;
 import com.helger.collection.commons.ICommonsList;
 import com.helger.collection.commons.ICommonsOrderedMap;
 import com.helger.phoxtrot.xdm.IXdmNode;
+import com.helger.phoxtrot.xdm.XdmQName;
 
 /**
  * Helpers over the {@link IXdmNode} tree of a schema document (the go-xslt
@@ -183,6 +186,25 @@ final class XsdNodes
     }
     final String sNS = lookupPrefix (aNode, "");
     return new XsdName (sNS == null ? "" : sNS, q);
+  }
+
+  /**
+   * go-xslt <code>nsScope</code>: an element of its own with the namespaces in
+   * scope at a node declared on it, which reads QNames as the node would once
+   * the schema document is gone.
+   *
+   * @param aNode
+   *        The node of the schema document.
+   * @return A new parentless element.
+   */
+  @NonNull
+  static IXdmNode namespaceScopeOf (@NonNull final IXdmNode aNode)
+  {
+    final IXdmNode ret = IXdmNode.createElement (new XdmQName ("scope"));
+    for (final Map.Entry <String, String> aEntry : aNode.getInScopeNamespaces ().entrySet ())
+      if (!"xml".equals (aEntry.getKey ()))
+        ret.declareNamespace (aEntry.getKey (), aEntry.getValue ());
+    return ret;
   }
 
   /**

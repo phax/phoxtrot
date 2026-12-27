@@ -1345,6 +1345,8 @@ final class XsdCompiler
       aDecl.m_sFixed = sFixed;
       aDecl.m_bHasFixed = true;
     }
+    if (aDecl.m_bHasDefault || aDecl.m_bHasFixed)
+      aDecl.m_aValueConstraintScope = XsdNodes.namespaceScopeOf (aNode);
     final String sTypeRef = XsdNodes.attr (aNode, "type");
     if (sTypeRef != null)
     {

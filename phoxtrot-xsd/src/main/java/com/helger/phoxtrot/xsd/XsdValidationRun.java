@@ -932,7 +932,7 @@ final class XsdValidationRun
    *         told.
    */
   @Nullable
-  private XsdElementDecl _matchedDecl (@NonNull final IXdmNode aParent,
+  XsdElementDecl matchedDecl (@NonNull final IXdmNode aParent,
                                        @NonNull final ChildModel aModel,
                                        @NonNull final IXdmNode aElement)
   {
@@ -985,7 +985,7 @@ final class XsdValidationRun
         // Fast path: one declaration of the name, or several alike
         if (aModel.m_aSplit == null || !aModel.m_aSplit.contains (aName))
           return aDecl;
-        final XsdElementDecl aMatched = _matchedDecl (aParent, aModel, aElement);
+        final XsdElementDecl aMatched = matchedDecl (aParent, aModel, aElement);
         return aMatched != null ? aMatched : aDecl;
       }
     }
@@ -1007,7 +1007,7 @@ final class XsdValidationRun
    *        The selected node.
    * @return <code>true</code> if the node counts for the constraint.
    */
-  private boolean _icNodeVisible (@NonNull final IXdmNode aNode)
+  boolean isICNodeVisible (@NonNull final IXdmNode aNode)
   {
     for (IXdmNode aCur = aNode; aCur != null && aCur.isElement (); aCur = aCur.getParent ())
     {
@@ -1047,7 +1047,7 @@ final class XsdValidationRun
       return aNodes;
     final ICommonsList <IXdmNode> ret = new CommonsArrayList <> ();
     for (final IXdmNode aNode : aNodes)
-      if (_icNodeVisible (aNode))
+      if (isICNodeVisible (aNode))
         ret.add (aNode);
     return ret;
   }

@@ -243,6 +243,24 @@ final class XsdTestSupport
    */
   static void assertRuleCases (@NonNull final String sWhat, @NonNull final RuleCase... aCases)
   {
+    assertRuleCases (sWhat, false, aCases);
+  }
+
+  /**
+   * Run rule cases: compile each schema under each selected version and
+   * validate the instance; every outcome must be the expected one.
+   *
+   * @param sWhat
+   *        What is tested, for the failure message.
+   * @param bAllCodes
+   *        <code>true</code> to compare the codes of all errors, joined by a
+   *        space, with the rule, <code>false</code> for the code of the first
+   *        error only.
+   * @param aCases
+   *        The cases.
+   */
+  static void assertRuleCases (@NonNull final String sWhat, final boolean bAllCodes, @NonNull final RuleCase... aCases)
+  {
     final ICommonsList <String> aWrong = new CommonsArrayList <> ();
     int nRun = 0;
     for (final RuleCase aCase : aCases)
@@ -260,7 +278,22 @@ final class XsdTestSupport
         try
         {
           final XsdValidationResult aResult = aCompiled.schema ().validateText (aCase.instance ());
-          sGot = aResult.valid () ? "" : aResult.errors ().getFirstOrNull ().code ();
+          if (aResult.valid ())
+            sGot = "";
+          else
+            if (bAllCodes)
+            {
+              final StringBuilder aSB = new StringBuilder ();
+              for (final XsdError aError : aResult.errors ())
+              {
+                if (aSB.length () > 0)
+                  aSB.append (' ');
+                aSB.append (aError.code ());
+              }
+              sGot = aSB.toString ();
+            }
+            else
+              sGot = aResult.errors ().getFirstOrNull ().code ();
         }
         catch (final XsdInvalidException ex)
         {

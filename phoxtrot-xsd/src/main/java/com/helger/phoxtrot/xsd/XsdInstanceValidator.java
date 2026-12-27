@@ -218,7 +218,7 @@ final class XsdInstanceValidator
    *         compared as written, so <code>" true"</code> is not nilled; the
    *         presence check of cvc-elt.3.1 is done by the caller.
    */
-  private static boolean _isNilled (@NonNull final IXdmNode aElement)
+  static boolean isNilled (@NonNull final IXdmNode aElement)
   {
     final String s = XsdNodes.attrNS (aElement, XsdConstants.NS_XSI, "nil");
     if (s == null)
@@ -233,7 +233,7 @@ final class XsdInstanceValidator
    *         expanded name (namespace constraint only, regardless of
    *         processContents). <code>false</code> for an empty list.
    */
-  private static boolean _matchesAnyWildcard (@NonNull final ICommonsList <XsdWildcard> aWildcards,
+  static boolean matchesAnyWildcard (@NonNull final ICommonsList <XsdWildcard> aWildcards,
                                               @NonNull final XsdName aName)
   {
     for (final XsdWildcard aWC : aWildcards)
@@ -439,7 +439,7 @@ final class XsdInstanceValidator
    * @return <code>true</code> if the element has element or character
    *         children.
    */
-  private static boolean _hasValueConstraintContent (@NonNull final IXdmNode aElement)
+  static boolean hasValueConstraintContent (@NonNull final IXdmNode aElement)
   {
     return _hasChildElements (aElement) || _elementHasAnyText (aElement);
   }
@@ -460,7 +460,7 @@ final class XsdInstanceValidator
   {
     // The content is looked at only for a declaration with a value constraint
     // (few have one): without one the value is the text
-    if (aDecl != null && (aDecl.m_bHasFixed || aDecl.m_bHasDefault) && !_hasValueConstraintContent (aElement))
+    if (aDecl != null && (aDecl.m_bHasFixed || aDecl.m_bHasDefault) && !hasValueConstraintContent (aElement))
     {
       String sSupplied = null;
       if (aDecl.m_bHasFixed)
@@ -584,7 +584,7 @@ final class XsdInstanceValidator
                                                     final int nIndex,
                                                     @NonNull final XsdName aName)
   {
-    if (!_matchesAnyWildcard (aModel.m_aSkipWc, aName))
+    if (!matchesAnyWildcard (aModel.m_aSkipWc, aName))
       return false;
     final XsdOpenContent aOC = aModel.m_aOpenContent;
     if (aOC != null && aOC.m_aWildcard != null && XsdOpenContent.MODE_INTERLEAVE.equals (aOC.m_sMode))
@@ -599,7 +599,7 @@ final class XsdInstanceValidator
     // The lax and strict wildcards of the model (the open-content wildcard
     // joins its list unless it is a skip wildcard); the child model already
     // holds them that way
-    if (_matchesAnyWildcard (aModel.m_aLaxWc, aName) || _matchesAnyWildcard (aModel.m_aStrictWc, aName))
+    if (matchesAnyWildcard (aModel.m_aLaxWc, aName) || matchesAnyWildcard (aModel.m_aStrictWc, aName))
       return false;
     return _wildcardParseExists (aRun, aModel.m_aParticle, aOC, aKids, nIndex);
   }
@@ -717,7 +717,7 @@ final class XsdInstanceValidator
       validateElementAgainst (aRun, new XsdElementDecl (aName), aKid, aScopes, null);
       return;
     }
-    if (_matchesAnyWildcard (aModel.m_aStrictWc, aName) && !_matchesAnyWildcard (aModel.m_aLaxWc, aName))
+    if (matchesAnyWildcard (aModel.m_aStrictWc, aName) && !matchesAnyWildcard (aModel.m_aLaxWc, aName))
       throw XsdCompiler.invalid ("cvc-assess-elt", "element " + aName + " has no declaration to assess it against");
   }
 
@@ -908,7 +908,7 @@ final class XsdInstanceValidator
         // else the global declaration's) must then be validly derived from the
         // like-named particle's type, and assessment runs against the global
         // declaration, not the local one
-        if (bCheckEDC && (_matchesAnyWildcard (aModel.m_aLaxWc, aName) || _matchesAnyWildcard (aModel.m_aStrictWc, aName)))
+        if (bCheckEDC && (matchesAnyWildcard (aModel.m_aLaxWc, aName) || matchesAnyWildcard (aModel.m_aStrictWc, aName)))
         {
           final long nCap = _elementCapacityFor (aParticle, aName);
           final Integer aUsed = aElemUsed == null ? null : aElemUsed.get (aName);
@@ -964,7 +964,7 @@ final class XsdInstanceValidator
         continue;
       }
       // A child matched by a processContents="skip" wildcard is not assessed
-      if (_matchesAnyWildcard (aModel.m_aSkipWc, aName))
+      if (matchesAnyWildcard (aModel.m_aSkipWc, aName))
       {
         aRun.markUnassessed (aKid);
         continue;
@@ -980,7 +980,7 @@ final class XsdInstanceValidator
         // can arrive as a substitution-group member is exempt: that
         // attribution is not a wildcard match.
         if (bCheckEDC &&
-            (_matchesAnyWildcard (aModel.m_aLaxWc, aName) || _matchesAnyWildcard (aModel.m_aStrictWc, aName)) &&
+            (matchesAnyWildcard (aModel.m_aLaxWc, aName) || matchesAnyWildcard (aModel.m_aStrictWc, aName)) &&
             !_substMatchesAnyDecl (aRun, aModel, aName))
         {
           final IXsdType aContextType = _baseChainContextType (aRun, aType, aName);
@@ -1021,9 +1021,9 @@ final class XsdInstanceValidator
       // demanded.
       final boolean bHasXsiType = XsdNodes.attrNS (aKid, XsdConstants.NS_XSI, "type") != null;
       if (!bHasXsiType &&
-          _matchesAnyWildcard (aModel.m_aStrictWc, aName) &&
-          !_matchesAnyWildcard (aModel.m_aLaxWc, aName) &&
-          !_matchesAnyWildcard (aModel.m_aSkipWc, aName))
+          matchesAnyWildcard (aModel.m_aStrictWc, aName) &&
+          !matchesAnyWildcard (aModel.m_aLaxWc, aName) &&
+          !matchesAnyWildcard (aModel.m_aSkipWc, aName))
         throw XsdCompiler.invalid ("cvc-assess-elt", "element " + aName + " has no declaration to assess it against");
       // Otherwise (skip/lax wildcard, or strict with xsi:type) accept as-is.
       // Accepting the element as-is is not the same as ignoring its contents:
@@ -1031,7 +1031,7 @@ final class XsdInstanceValidator
       // but for which no declaration can be found is laxly assessed, and lax
       // assessment recurses. Only a processContents="skip" wildcard makes a
       // subtree opaque.
-      if (_matchesAnyWildcard (aModel.m_aLaxWc, aName) && !_matchesAnyWildcard (aModel.m_aSkipWc, aName))
+      if (matchesAnyWildcard (aModel.m_aLaxWc, aName) && !matchesAnyWildcard (aModel.m_aSkipWc, aName))
         _laxAssessSubtree (aRun, aKid, aScopes);
     }
   }
@@ -1461,7 +1461,7 @@ final class XsdInstanceValidator
       // does not matter
       if (!aDecl.m_bNillable)
         throw XsdCompiler.invalid ("cvc-elt.3.1", "element " + aDecl.m_aName + " is not nillable");
-      if (_isNilled (aElement))
+      if (isNilled (aElement))
       {
         // cvc-elt.3.2.1 demands no character children at all - under 1.1 even
         // pure whitespace nils the nil; 1.0 keeps the whitespace-tolerant

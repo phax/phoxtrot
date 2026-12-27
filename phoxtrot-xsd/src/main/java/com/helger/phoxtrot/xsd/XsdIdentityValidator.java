@@ -36,6 +36,7 @@ import com.helger.phoxtrot.xpath.value.EAtomicType;
 import com.helger.phoxtrot.xpath.value.XdmAtomic;
 import com.helger.phoxtrot.xpath.value.XdmDateTimeValue;
 import com.helger.phoxtrot.xpath.value.XdmSequence;
+import com.helger.phoxtrot.xsd.XsdValidationRun.ChildModel;
 
 /**
  * Evaluation of identity constraints on an instance (the run-time half of
@@ -325,22 +326,31 @@ final class XsdIdentityValidator
    * "1" and decimal "1" are distinct keys, while decimal "1.0" and "1.00" are
    * the same one. Without a determinable type it falls back to the collapsed
    * lexical string.
+   *
+   * @param aType
+   *        The simple type of the field value; may be <code>null</code>.
+   * @param aScope
+   *        The node whose in-scope namespaces a QName in the value is read
+   *        with (for an attribute, its element).
+   * @param sValue
+   *        The field value as written.
    */
   @NonNull
-  private static String _fieldKeyValue (@NonNull final XsdValidationRun aRun, @NonNull final IXdmNode aNode)
+  private static String _fieldKeyValue (@Nullable final XsdSimpleType aType,
+                                        @NonNull final IXdmNode aScope,
+                                        @NonNull final String sValue)
   {
-    final XsdSimpleType aType = _declaredTypeOf (aRun, aNode);
     if (aType == null)
-      return XsdWhiteSpace.collapse (_nodeStringValue (aNode));
+      return XsdWhiteSpace.collapse (sValue);
     // The comparison value is the field's value after the type's own
     // whiteSpace processing - xs:string preserves, so "  test  " and " test "
     // are distinct keys
-    final String sRaw = XsdWhiteSpace.apply (aType.effectiveWhiteSpace (), _nodeStringValue (aNode));
+    final String sRaw = XsdWhiteSpace.apply (aType.effectiveWhiteSpace (), sValue);
     switch (aType.m_eVariety)
     {
       case ATOMIC:
       {
-        final String sCanon = _canonAtomic (aType, aNode, sRaw);
+        final String sCanon = _canonAtomic (aType, aScope, sRaw);
         if (sCanon != null)
           return sCanon;
         break;
@@ -357,7 +367,7 @@ final class XsdIdentityValidator
         final StringBuilder aSB = new StringBuilder ();
         for (int i = 0; i < aItems.size (); i++)
         {
-          final String sCanon = _canonAtomic (aType.m_aItem, aNode, aItems.get (i));
+          final String sCanon = _canonAtomic (aType.m_aItem, aScope, aItems.get (i));
           if (sCanon == null)
             return sRaw;
           if (i > 0)
@@ -373,19 +383,207 @@ final class XsdIdentityValidator
   }
 
   /**
-   * go-xslt <code>tupleFor</code>: evaluate the fields against a target node.
+   * go-xslt <code>defaultedContent</code>: the key of an element field whose
+   * value a default or fixed value constraint supplies. A key-sequence holds
+   * the field's [schema actual value] (XSD 1.1 section 3.11.4; 1.0: the values
+   * of its [schema normalized value]), and for an element with neither element
+   * nor character children (white space is character children) that is not
+   * nilled, that is the value constraint of its declaration (cvc-elt.5.1).
+   * Unlike an absent attribute's default, this one counts for a keyref too:
+   * the field did select a node.
    *
-   * @return The serialised key tuple, or <code>null</code> if not every field
-   *         selected exactly one node (incomplete).
-   * @throws XsdInvalidException
-   *         if a field selects more than one node or a node without a simple
-   *         type
+   * @return The key, or <code>null</code> if no value constraint supplies the
+   *         value.
    */
   @Nullable
-  private static String _tupleFor (@NonNull final XsdValidationRun aRun,
-                                   @NonNull final XsdIdentityConstraint aConstraint,
-                                   @NonNull final IXdmNode aTarget)
+  private static String _defaultedContentKey (@NonNull final XsdValidationRun aRun,
+                                              @NonNull final IXdmNode aNode,
+                                              @Nullable final XsdSimpleType aType)
   {
+    if (!aNode.isElement () ||
+        aType == null ||
+        XsdInstanceValidator.hasValueConstraintContent (aNode) ||
+        XsdInstanceValidator.isNilled (aNode))
+      return null;
+    final XsdElementDecl aDecl = aRun.elementDeclOf (aNode);
+    if (aDecl == null || !(aDecl.m_bHasFixed || aDecl.m_bHasDefault))
+      return null;
+    final String sValue = aDecl.m_bHasFixed ? aDecl.m_sFixed : aDecl.m_sDefault;
+    final IXdmNode aScope = aDecl.m_aValueConstraintScope != null ? aDecl.m_aValueConstraintScope : aNode;
+    return _fieldKeyValue (aType, aScope, sValue);
+  }
+
+  /**
+   * go-xslt <code>fieldNilled</code>: whether a field's node is a nilled
+   * element: xsi:nil is true and the governing declaration is nillable
+   * (cvc-elt.3.2).
+   */
+  private static boolean _isFieldNilled (@NonNull final XsdValidationRun aRun, @NonNull final IXdmNode aNode)
+  {
+    if (!aNode.isElement () || !XsdInstanceValidator.isNilled (aNode))
+      return false;
+    final XsdElementDecl aDecl = aRun.elementDeclOf (aNode);
+    return aDecl != null && aDecl.m_bNillable;
+  }
+
+  /**
+   * go-xslt <code>allNillable</code>: whether every element particle of a name
+   * below a particle is declared nillable. Walks the particle tree iteratively.
+   */
+  private static boolean _isAllNillable (@Nullable final XsdParticle aParticle, @NonNull final XsdName aName)
+  {
+    if (aParticle == null)
+      return true;
+    final ICommonsList <XsdParticle> aStack = new CommonsArrayList <> ();
+    aStack.add (aParticle);
+    while (aStack.isNotEmpty ())
+    {
+      final XsdParticle p = aStack.removeLast ();
+      if (p.m_aTerm instanceof final XsdElementDecl aDecl)
+      {
+        if (aDecl.m_aName.equals (aName) && !aDecl.m_bNillable)
+          return false;
+      }
+      else
+        if (p.m_aTerm instanceof final XsdModelGroup aMG)
+          aStack.addAll (aMG.m_aParticles);
+    }
+    return true;
+  }
+
+  /**
+   * go-xslt <code>fieldOnNillable</code>: whether a key's field node is an
+   * element assessed against a nillable declaration, which
+   * cvc-identity-constraint.4.2.3 forbids whether or not the element is
+   * nilled. Key tables are built before the subtree is validated, so the
+   * declaration comes from {@link XsdValidationRun#elementDeclOf}; where it is
+   * open which one governs (the particle cannot be told, a wildcard of the
+   * model may admit the child, an XSD 1.1 type alternative of an ancestor
+   * selects another type), the answer is yes only if every candidate is
+   * nillable: a valid document must not be rejected on a guess.
+   */
+  private static boolean _isFieldOnNillable (@NonNull final XsdValidationRun aRun, @NonNull final IXdmNode aNode)
+  {
+    if (!aNode.isElement ())
+      return false;
+    final XsdElementDecl aDecl = aRun.elementDeclOf (aNode);
+    // Not assessed at all inside a skip wildcard
+    if (aDecl == null || !aDecl.m_bNillable || !aRun.isICNodeVisible (aNode))
+      return false;
+    final IXdmNode aParent = aNode.getParent ();
+    if (aParent == null || !aParent.isElement ())
+      return true;
+    if (aRun.elementTypeOf (aParent) instanceof final XsdComplexType aPT)
+    {
+      final XsdName aName = XsdInstanceValidator.nameOf (aNode);
+      final ChildModel aModel = aRun.childModelOf (aPT);
+      if (aModel.m_aDecls.containsKey (aName))
+      {
+        // Particles of one name need the same type, not the same {nillable}:
+        // the child's position decides, unless its particle cannot be told
+        if (aModel.m_aSplit != null &&
+            aModel.m_aSplit.contains (aName) &&
+            aRun.matchedDecl (aParent, aModel, aNode) == null &&
+            !_isAllNillable (aModel.m_aParticle, aName))
+          return false;
+        // A wildcard of the model may be what admits this child
+        if (XsdInstanceValidator.matchesAnyWildcard (aModel.m_aSkipWc, aName))
+          return false;
+        if (XsdInstanceValidator.matchesAnyWildcard (aModel.m_aLaxWc, aName) ||
+            XsdInstanceValidator.matchesAnyWildcard (aModel.m_aStrictWc, aName))
+        {
+          final XsdElementDecl aGlobal = aRun.getSchema ().m_aElements.get (aName);
+          if (aGlobal == null || !aGlobal.m_bNillable)
+            return false;
+        }
+      }
+    }
+    if (aRun.isXsd11 ())
+    {
+      // elementTypeOf does not apply type alternatives: below an element whose
+      // alternative selects another type, the declaration found may not be
+      // the governing one
+      for (IXdmNode aCur = aParent; aCur != null && aCur.isElement (); aCur = aCur.getParent ())
+      {
+        final XsdElementDecl aCurDecl = aRun.elementDeclOf (aCur);
+        if (aCurDecl == null || aCurDecl.m_aAlternatives.isEmpty ())
+          continue;
+        if (XsdNodes.attrNS (aCur, XsdConstants.NS_XSI, "type") != null)
+          continue; // xsi:type wins over the alternatives
+        final IXsdType aAlternative;
+        try
+        {
+          aAlternative = XsdAssertions.selectAlternativeType (aRun, aCurDecl, aCur);
+        }
+        catch (final XsdInvalidException | XsdUnsupportedException ex)
+        {
+          return false;
+        }
+        if (aAlternative != null && aAlternative != aCurDecl.m_aType)
+          return false;
+      }
+    }
+    return true;
+  }
+
+  /** What became of the key-sequence of a target node (go-xslt <code>tupleState</code>). */
+  private enum ETupleState
+  {
+    /** A field gives no value, so the target is not in the qualified node set. */
+    MISSING,
+    /** Every field has a value. */
+    COMPLETE,
+    /**
+     * XSD 1.0 only: every field selects a node, so the target is in the
+     * qualified node set, but a selected element is nilled. See
+     * {@link XsdIdentityValidator#_tupleFor}.
+     */
+    NILLED
+  }
+
+  /**
+   * The key-sequence of a target node: its state, and the serialised tuple of
+   * a complete one.
+   */
+  @Immutable
+  private record Tuple (@NonNull ETupleState state, @Nullable String tuple)
+  {
+    static final Tuple MISSING = new Tuple (ETupleState.MISSING, null);
+    static final Tuple NILLED = new Tuple (ETupleState.NILLED, null);
+  }
+
+  /**
+   * go-xslt <code>tupleFor</code>: evaluate the fields against a target node.
+   * <p>
+   * A field that selects a nilled element has no value in either version, but
+   * the qualified node set is defined differently (section 3.11.4): XSD 1.1
+   * defines it by the length of the key-sequence, which the nilled element
+   * shortens (the target is not in it: {@link ETupleState#MISSING}). XSD 1.0
+   * asks only that each field selects exactly one element or attribute node
+   * with a simple type, and the key-sequence is the values of their [schema
+   * normalized value], which a nilled element has none of. Like go-xslt, this
+   * keeps the target in the 1.0 qualified node set with a value that equals
+   * nothing ({@link ETupleState#NILLED}); the text does not say how an absent
+   * value compares. A unique accepts it, a key fails (cvc-identity-constraint
+   * 4.2.3, its declaration is nillable), and a keyref finds no matching key
+   * (4.3).
+   *
+   * @return The key-sequence. Never <code>null</code>.
+   * @throws XsdInvalidException
+   *         if a field selects more than one node or a node without a simple
+   *         type, or a key field selects an element whose declaration is
+   *         nillable (cvc-identity-constraint.4.2.3, only for a complete
+   *         tuple)
+   */
+  @NonNull
+  private static Tuple _tupleFor (@NonNull final XsdValidationRun aRun,
+                                  @NonNull final XsdIdentityConstraint aConstraint,
+                                  @NonNull final IXdmNode aTarget)
+  {
+    final boolean bKey = "key".equals (aConstraint.m_sKind);
+    ETupleState eState = ETupleState.COMPLETE;
+    // A key's first field on an element with a nillable declaration
+    IXdmNode aNillable = null;
     // The tuple of a single field is its key, more keys are joined with
     // TUPLE_SEP; the builder is created for the second key only
     String sFirst = "";
@@ -423,17 +621,29 @@ final class XsdIdentityValidator
             sKey = sDefaultKey;
           }
           else
-            return null; // incomplete
+            return Tuple.MISSING;
         }
         else
-          return null; // incomplete
+          return Tuple.MISSING;
       }
       else
       {
         if (aNodes.size () > 1)
           throw XsdCompiler.invalid ("cvc-identity-constraint.3", "field selects more than one node");
-        _fieldTypeOK (aRun, aNodes.get (0));
-        sKey = _fieldKeyValue (aRun, aNodes.get (0));
+        final IXdmNode aNode = aNodes.get (0);
+        _fieldTypeOK (aRun, aNode);
+        if (_isFieldNilled (aRun, aNode))
+        {
+          // The remaining fields are still evaluated: clause 3 holds for each
+          // of them, and one that selects nothing decides in 1.0
+          eState = ETupleState.NILLED;
+          continue;
+        }
+        if (bKey && aNillable == null && _isFieldOnNillable (aRun, aNode))
+          aNillable = aNode;
+        final XsdSimpleType aType = _declaredTypeOf (aRun, aNode);
+        final String sDefaulted = _defaultedContentKey (aRun, aNode, aType);
+        sKey = sDefaulted != null ? sDefaulted : _fieldKeyValue (aType, aNode, _nodeStringValue (aNode));
       }
       if (nField == 0)
         sFirst = sKey;
@@ -444,13 +654,26 @@ final class XsdIdentityValidator
         aSB.append (TUPLE_SEP).append (sKey);
       }
     }
-    return aSB == null ? sFirst : aSB.toString ();
+    if (eState == ETupleState.NILLED)
+      return aRun.isXsd11 () ? Tuple.MISSING : Tuple.NILLED;
+    // Reported only for a complete tuple: the clause is about the members of
+    // the qualified node set, and a target with a field missing is none
+    // (4.2.1 is what it violates)
+    if (aNillable != null)
+      throw XsdCompiler.invalid ("cvc-identity-constraint.4.2.3",
+                                 "key " +
+                                                                  aConstraint.m_aName +
+                                                                  ": a field selects element " +
+                                                                  XsdInstanceValidator.nameOf (aNillable) +
+                                                                  ", which is declared nillable");
+    return new Tuple (ETupleState.COMPLETE, aSB == null ? sFirst : aSB.toString ());
   }
 
   /**
    * go-xslt <code>buildKeyTable</code>: evaluate a key/unique constraint at a
    * scope element, checking uniqueness (and, for a key, that every selected
-   * target has all fields).
+   * target has all fields, none of them an element whose declaration is
+   * nillable).
    *
    * @param aRun
    *        The validation run.
@@ -473,14 +696,20 @@ final class XsdIdentityValidator
     final KeyTable aTable = new KeyTable ();
     for (final IXdmNode aTarget : aTargets)
     {
-      final String sTuple = _tupleFor (aRun, aConstraint, aTarget);
-      if (sTuple == null)
+      final Tuple aTuple = _tupleFor (aRun, aConstraint, aTarget);
+      if (aTuple.state () != ETupleState.COMPLETE)
       {
         if ("key".equals (aConstraint.m_sKind))
-          throw XsdCompiler.invalid ("cvc-identity-constraint.4.2.1", "key " + aConstraint.m_aName + ": a field is missing");
-        continue; // unique: incomplete tuples are not compared
+        {
+          if (aTuple.state () == ETupleState.NILLED)
+            throw XsdCompiler.invalid ("cvc-identity-constraint.4.2.3",
+                                       "key " + aConstraint.m_aName + ": a field selects a nilled element");
+          throw XsdCompiler.invalid ("cvc-identity-constraint.4.2.1",
+                                     "key " + aConstraint.m_aName + ": a field is missing or nilled");
+        }
+        continue; // unique: a tuple without all its values equals no other
       }
-      if (!aTable.add (sTuple))
+      if (!aTable.add (aTuple.tuple ()))
         throw XsdCompiler.invalid ("cvc-identity-constraint.4.1",
                                    "duplicate key/unique value for " + aConstraint.m_aName);
     }
@@ -514,10 +743,12 @@ final class XsdIdentityValidator
                                                                         aScope));
     for (final IXdmNode aTarget : aTargets)
     {
-      final String sTuple = _tupleFor (aRun, aConstraint, aTarget);
-      if (sTuple == null)
+      final Tuple aTuple = _tupleFor (aRun, aConstraint, aTarget);
+      if (aTuple.state () == ETupleState.MISSING)
         continue;
-      if (aRef == null || !aRef.contains (sTuple))
+      // A nilled field (1.0) leaves the target in the qualified node set with
+      // a key-sequence that no entry of the table equals
+      if (aTuple.state () == ETupleState.NILLED || aRef == null || !aRef.contains (aTuple.tuple ()))
         throw XsdCompiler.invalid ("cvc-identity-constraint.4.3", "keyref " + aConstraint.m_aName + " has no matching key");
     }
   }
