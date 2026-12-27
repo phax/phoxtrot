@@ -57,6 +57,7 @@ import com.helger.phoxtrot.xslt.runtime.BufferedOutput;
 import com.helger.phoxtrot.xslt.runtime.ContentOutput;
 import com.helger.phoxtrot.xslt.runtime.Engine;
 import com.helger.phoxtrot.xslt.runtime.IXsltOutput;
+import com.helger.phoxtrot.xslt.runtime.ResultDrain;
 import com.helger.phoxtrot.xslt.runtime.SerializationChecks;
 import com.helger.phoxtrot.xslt.runtime.XsltContext;
 import com.helger.phoxtrot.xslt.runtime.XsltStateKey;
@@ -410,6 +411,9 @@ public final class ResultDocumentExtension implements IXsltExtension
         final String sSeparator = aDef.getValue ("item-separator");
         for (int i = 0; i < aContentBuffer.size (); ++i)
         {
+          // Sequence normalization, as for the principal result without validation
+          if (ResultDrain.isNormalizationError (aContentBuffer.get (i)))
+            throw new XPathException ("SENR0001", "The principal result contains an attribute or namespace node, a map or a function");
           if (i > 0 && sSeparator != null && !"#absent".equals (sSeparator))
             aContent.appendNew (IXdmNode.createText (sSeparator));
           aContent.append (aContentBuffer.get (i));
@@ -538,7 +542,17 @@ public final class ResultDocumentExtension implements IXsltExtension
       {
         final ICommonsList <IXdmItem> aItems = new CommonsArrayList <> ();
         for (int i = 0; i < aBuffer.size (); ++i)
-          aItems.add (aBuffer.get (i));
+        {
+          final IXdmItem aItem = aBuffer.get (i);
+          // Result tree construction is sequence normalization (XSLT 3.0 sections 2.3.6.1 and 25.1)
+          // for a secondary result too
+          if (ResultDrain.isNormalizationError (aItem))
+            throw new XPathException ("SENR0001",
+                                      "The secondary result '" +
+                                                  sKey +
+                                                  "' contains an attribute or namespace node, a map or a function");
+          aItems.add (aItem);
+        }
         aTree = IXdmNode.createDocument ();
         if (!sAbsolute.isEmpty ())
           aTree.setBaseUri (sAbsolute);

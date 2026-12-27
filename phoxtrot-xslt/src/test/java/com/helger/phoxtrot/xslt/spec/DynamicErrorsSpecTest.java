@@ -97,6 +97,15 @@ public final class DynamicErrorsSpecTest
       err ("invalid html-version", _outSheet ("method=\"html\" html-version=\"five\"", "<html/>"), null, "XTSE0020"),
       // SENR0001: a map in a sequence serialized with the xml method.
       err ("map serialized as xml", _outSheet ("method=\"xml\"", "<xsl:sequence select=\"map{}\"/>"), null, "SENR0001"),
+      // Sequence normalization flattens arrays first (Serialization 3.1 section 2), and a
+      // secondary result tree is built by sequence normalization too (XSLT 3.0 sections 2.3.6.1
+      // and 25.1; go-xslt b5da738, TestCoreJSONResults)
+      err ("function in an array of the principal result", _outSheet ("method=\"xml\"", "<xsl:copy-of select=\"[1, abs#1]\"/>"), null, "SENR0001"),
+      err ("map in a secondary xml result", _outSheet ("method=\"xml\"", "<xsl:result-document href=\"a.xml\"><xsl:sequence select=\"map{}\"/></xsl:result-document>"), null, "SENR0001"),
+      err ("attribute in a secondary result", _outSheet ("method=\"xml\"", "<xsl:result-document href=\"a.xml\"><xsl:attribute name=\"a\" select=\"1\"/></xsl:result-document>"), null, "SENR0001"),
+      err ("function in an array of a secondary result", _outSheet ("method=\"xml\"", "<xsl:result-document href=\"a.xml\" method=\"text\"><xsl:sequence select=\"[1, abs#1]\"/></xsl:result-document>"), null, "SENR0001"),
+      err ("map in a secondary json result with build-tree", _outSheet ("method=\"xml\"", "<xsl:result-document href=\"a.xml\" method=\"json\" build-tree=\"yes\"><xsl:sequence select=\"map{}\"/></xsl:result-document>"), null, "SENR0001"),
+      ok ("array in a secondary result is flattened", _outSheet ("method=\"text\"", "<xsl:result-document href=\"a.xml\" method=\"text\"><xsl:sequence select=\"[1, [2]]\"/></xsl:result-document>"), null, ""),
       // XTDE1490: principal output written after an href-less xsl:result-document produced it.
       err ("principal written after result-document", "\n" +
         "<xsl:template match=\"/\"><xsl:result-document>a</xsl:result-document>b</xsl:template>", null, "XTDE1490"),
