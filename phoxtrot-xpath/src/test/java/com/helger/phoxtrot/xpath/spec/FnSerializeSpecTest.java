@@ -381,7 +381,8 @@ public final class FnSerializeSpecTest
   /**
    * The URI attributes of Serialization 3.1 appendix D are escaped by the html
    * method (section 7.2), the same attribute elsewhere is not. Port of go-xslt
-   * TestHTMLURIAttributes (2832d11); value on input is in appendix D too.
+   * TestHTMLURIAttributes (2832d11); value on input stays unescaped although
+   * appendix D lists it (qtspecs issue 21, W3C case output-0724).
    */
   @Test
   public void serializeHtmlUriAttributes ()
@@ -394,7 +395,7 @@ public final class FnSerializeSpecTest
       ok ("serialize(parse-xml('<command icon=\"' || codepoints-to-string(233) || '\"/>'), map{'method':'html'})", "<command icon=\"%C3%A9\"></command>"),
       ok ("serialize(parse-xml('<html manifest=\"' || codepoints-to-string(233) || '\"/>'), map{'method':'html'})", "<html manifest=\"%C3%A9\"></html>"),
       ok ("serialize(parse-xml('<embed src=\"' || codepoints-to-string(233) || '\"/>'), map{'method':'html'})", "<embed src=\"%C3%A9\">"),
-      ok ("serialize(parse-xml('<input value=\"' || codepoints-to-string(233) || '\"/>'), map{'method':'html'})", "<input value=\"%C3%A9\">"),
+      ok ("serialize(parse-xml('<input value=\"' || codepoints-to-string(233) || '\"/>'), map{'method':'html'}) = '<input value=\"' || codepoints-to-string(233) || '\">'", "true"),
       ok ("serialize(parse-xml('<p name=\"' || codepoints-to-string(233) || '\"/>'), map{'method':'html'}) = '<p name=\"' || codepoints-to-string(233) || '\"></p>'", "true"));
   }
 }

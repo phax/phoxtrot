@@ -194,8 +194,9 @@ final class MarkupWriter
   {
     final ICommonsMap <String, Set <String>> aMap = new CommonsHashMap <> ();
     // Serialization 3.1 appendix D (go-xslt 2832d11 added archive, datasrc, for, icon,
-    // manifest, name on a and src on embed; value on input is listed there too). name on a is
-    // no URI type, but appendix D asks for it to be escaped as HTML 4.01 appendix B.2.1 recommends
+    // manifest, name on a and src on embed). name on a is no URI type, but appendix D asks for it
+    // to be escaped as HTML 4.01 appendix B.2.1 recommends. value on input, also listed there, is
+    // not escaped: qtspecs issue 21, W3C cases output-0724 and attribute-0301
     aMap.put ("a", Set.of ("href", "name"));
     aMap.put ("applet", Set.of ("codebase"));
     aMap.put ("area", Set.of ("href"));
@@ -216,7 +217,7 @@ final class MarkupWriter
     aMap.put ("head", Set.of ("profile"));
     aMap.put ("iframe", Set.of ("longdesc", "src"));
     aMap.put ("img", Set.of ("longdesc", "src", "usemap", "lowsrc", "dynsrc"));
-    aMap.put ("input", Set.of ("src", "usemap", "formaction", "datasrc", "value"));
+    aMap.put ("input", Set.of ("src", "usemap", "formaction", "datasrc"));
     aMap.put ("ins", Set.of ("cite"));
     aMap.put ("link", Set.of ("href"));
     aMap.put ("object", Set.of ("classid", "codebase", "data", "usemap", "archive", "datasrc"));
