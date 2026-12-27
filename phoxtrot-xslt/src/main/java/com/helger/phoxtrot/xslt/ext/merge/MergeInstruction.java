@@ -323,9 +323,9 @@ public final class MergeInstruction
                                  aSource.element ());
   }
 
-  /** @return The entries of one input sequence, sorted or checked to be sorted. */
+  /** @return The entries of one input sequence in input order, with their merge key values. */
   @NonNull
-  private static ICommonsList <Entry> _collectEntries (@NonNull final Source aSource,
+  private static ICommonsList <Entry> _computeEntries (@NonNull final Source aSource,
                                                        final int nSource,
                                                        final SortKeyDef.@NonNull Evaluated aKeys,
                                                        @NonNull final XsltContext aAnchor)
@@ -339,13 +339,34 @@ public final class MergeInstruction
       // Merge keys are evaluated with a singleton focus
       ret.add (new Entry (aItem, nSource, _computeKeys (aKeys, aAnchor.withFocus (aItem, 1, 1))));
     }
-    if (aSource.sortBeforeMerge ())
-      ret.sort ( (a, b) -> _compare (aKeys, a.keys (), b.keys ()));
-    else
-      for (int i = 1; i < ret.size (); ++i)
-        if (_compare (aKeys, ret.get (i - 1).keys (), ret.get (i).keys ()) > 0)
-          throw _notSorted (aSource);
     return ret;
+  }
+
+  /**
+   * Sort the entries of one input sequence (sort-before-merge) or check that they are sorted.
+   *
+   * @param aSource
+   *        The merge source of the input.
+   * @param aKeys
+   *        The evaluated merge keys to compare with.
+   * @param aEntries
+   *        The entries in input order; sorted in place.
+   * @return The entries.
+   * @throws XPathException
+   *         XTDE2220 if the entries are not sorted and the source does not sort them
+   */
+  @NonNull
+  private static ICommonsList <Entry> _orderEntries (@NonNull final Source aSource,
+                                                     final SortKeyDef.@NonNull Evaluated aKeys,
+                                                     @NonNull final ICommonsList <Entry> aEntries)
+  {
+    if (aSource.sortBeforeMerge ())
+      aEntries.sort ( (a, b) -> _compare (aKeys, a.keys (), b.keys ()));
+    else
+      for (int i = 1; i < aEntries.size (); ++i)
+        if (_compare (aKeys, aEntries.get (i - 1).keys (), aEntries.get (i).keys ()) > 0)
+          throw _notSorted (aSource);
+    return aEntries;
   }
 
   /** Run the merge action for one merge group. */
@@ -504,8 +525,16 @@ public final class MergeInstruction
         final Source aSource = m_aSources.get (s);
         if (aUris.get (s) == null)
         {
+          // The records of the streams are not known in advance, so the decimals of a merge key are
+          // compared pair by pair here (each pair as the lt operator promotes it), not as the type of
+          // all values of the key as in the buffered run
           for (final XsltContext aAnchor : _getAnchors (aSource, aCtx))
-            aInputs.add (new Input (aSource, s, aEvaluated[s], aAnchor, _collectEntries (aSource, s, aEvaluated[s], aAnchor), null));
+            aInputs.add (new Input (aSource,
+                                    s,
+                                    aEvaluated[s],
+                                    aAnchor,
+                                    _orderEntries (aSource, aEvaluated[s], _computeEntries (aSource, s, aEvaluated[s], aAnchor)),
+                                    null));
           continue;
         }
         final int nDocs = aUris.get (s).size ();
@@ -571,14 +600,34 @@ public final class MergeInstruction
 
     final int nSources = m_aSources.size ();
     final SortKeyDef.Evaluated [] aEvaluated = _evaluateKeys (aCtx);
+    final ICommonsList <ICommonsList <Entry>> aPerInput = new CommonsArrayList <> ();
     final ICommonsList <Entry> aAll = new CommonsArrayList <> ();
     for (int s = 0; s < nSources; ++s)
     {
       final Source aSource = m_aSources.get (s);
       for (final XsltContext aAnchor : _getAnchors (aSource, aCtx))
-        aAll.addAll (_collectEntries (aSource, s, aEvaluated[s], aAnchor));
+      {
+        final ICommonsList <Entry> aEntries = _computeEntries (aSource, s, aEvaluated[s], aAnchor);
+        aPerInput.add (aEntries);
+        aAll.addAll (aEntries);
+      }
       aCtx.getDynamicContext ().checkInterrupt ();
     }
+    // XSLT 3.0 section 15: the merge is the sort of the items of all input sequences by the merge
+    // keys as sort keys, so "all the values in the sequence" of section 13.1.2, whose common type
+    // decides how two decimals compare, are the values of one merge key over all merge sources and
+    // input sequences. This is decided before any input is sorted or checked, and used for those
+    // comparisons too; the key values themselves (current-merge-key) stay as they are.
+    for (int s = 0; s < nSources; ++s)
+      aEvaluated[s] = aEvaluated[s].getWithNumericPromotion (aAll, Entry::keys);
+    for (final ICommonsList <Entry> aEntries : aPerInput)
+    {
+      final int nSource = aEntries.isEmpty () ? 0 : aEntries.getFirstOrNull ().source ();
+      _orderEntries (m_aSources.get (nSource), aEvaluated[nSource], aEntries);
+    }
+    aAll.clear ();
+    for (final ICommonsList <Entry> aEntries : aPerInput)
+      aAll.addAll (aEntries);
 
     // Stable: items with equal keys stay in merge source and input order
     final SortKeyDef.Evaluated aKeys = aEvaluated[0];

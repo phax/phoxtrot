@@ -645,7 +645,14 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   alternative ends in one, and `Engine._buildKeyIndex` then tests only those nodes from the document's name index
   instead of walking the tree (`Engine.getKeyIndexFromNamesCount ()` tells tests which path ran). A key index keeps
   the nodes of each value as one `XdmSequence` in document order without duplicates, which `key()` with one value
-  returns as it is: never change it, and keep a new way of filling the index sorting its entries (`_toSequences`).
+  returns as it is: never change it, and keep a new way of filling the index sorting its entries
+  (`KeyIndexBuilder.build`). Numbers are kept by kind (`Engine.KeyIndex`: xs:decimal/xs:integer by exact value,
+  xs:double, xs:float), as eq is not transitive across kinds; a number is also looked up under the other kinds present,
+  promoted as eq promotes it (decimals by double or float in views built on first need), and only a result merged
+  from several entries is sorted. Composite values with a number are kept apart by the doubles of their numbers and
+  compared atom by atom. Sort keys (`SortKeyDef`): without data-type, decimals in a key column with xs:double (else
+  xs:float) values compare as that type (XSLT 3.0 section 13.1.2, decided once per column, a settings copy only then);
+  xsl:merge decides it over all inputs (buffered run only).
   `CompiledXsltPattern` opens a parenthesised union whose predicates pass `ExprWalker.isFocusFreeBoolean`
   (`(P1 | P2)[q]` is matched as `P1[q] | P2[q]`, the source, priority and alternatives unchanged), so it has union
   paths and final names. A union path of only `child`/`attribute` steps without `position`/`last`/`function-lookup`

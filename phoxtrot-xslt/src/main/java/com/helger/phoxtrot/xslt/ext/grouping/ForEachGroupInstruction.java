@@ -607,13 +607,15 @@ public final class ForEachGroupInstruction
     final XdmAtomic [] [] aValues = new XdmAtomic [nSize] [];
     for (int i = 0; i < nSize; ++i)
       aValues[i] = aKeys.computeKeys (_groupContext (aBase, aGroups.get (i), i + 1, nSize));
+    // Decimals among xs:double or xs:float values of a key compare as those (XSLT 3.0 section 13.1.2)
+    final SortKeyDef.Evaluated aCompareKeys = aKeys.getWithNumericPromotion (Arrays.asList (aValues), x -> x);
     // The JDK sort (stable TimSort) on boxed positions: it detects runs in the input and needs far
     // fewer calls of the expensive key comparison than CollectionSort.getSortedIndices on sorted,
     // reversed or nearly sorted input
     final ICommonsList <Integer> aOrder = new CommonsArrayList <> (nSize);
     for (int i = 0; i < nSize; ++i)
       aOrder.add (Integer.valueOf (i));
-    aOrder.sort ( (x, y) -> aKeys.compare (aValues[x.intValue ()], aValues[y.intValue ()]));
+    aOrder.sort ( (x, y) -> aCompareKeys.compare (aValues[x.intValue ()], aValues[y.intValue ()]));
     final ICommonsList <Group> ret = new CommonsArrayList <> (nSize);
     for (final Integer aIdx : aOrder)
       ret.add (aGroups.get (aIdx.intValue ()));
