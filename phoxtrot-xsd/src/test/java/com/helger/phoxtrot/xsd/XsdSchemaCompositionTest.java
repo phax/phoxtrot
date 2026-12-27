@@ -46,7 +46,6 @@ public final class XsdSchemaCompositionTest
   private static final int VER_BOTH = XsdTestSupport.VER_BOTH;
   private static final int VER_10 = XsdTestSupport.VER_10;
   private static final int VER_11 = XsdTestSupport.VER_11;
-  private static final int SKIP_BUG = XsdTestSupport.SKIP_BUG;
 
   private static final Case [] CASES = {
     new Case ("chameleon-include", VER_BOTH, XS_TNS + "<xs:include schemaLocation=\"common.xsd\"/><xs:element name=\"root\" type=\"t:Code\"/></xs:schema>", true,
@@ -113,7 +112,7 @@ public final class XsdSchemaCompositionTest
     new Case ("redefine-missing-component", VER_BOTH, XS_NO_NS + "<xs:redefine schemaLocation=\"redef-base.xsd\">\n" +
                "		    <xs:simpleType name=\"Nope\"><xs:restriction base=\"Nope\"/></xs:simpleType></xs:redefine></xs:schema>", false),
     new Case ("redefine-namespace-mismatch", VER_BOTH, XS_TNS + "<xs:redefine schemaLocation=\"wrongns.xsd\"/></xs:schema>", false),
-    new Case ("override-1.0", VER_10 + SKIP_BUG, XS_NO_NS + "<xs:override schemaLocation=\"override-base.xsd\"/></xs:schema>", false),
+    new Case ("override-1.0", VER_10, XS_NO_NS + "<xs:override schemaLocation=\"override-base.xsd\"/></xs:schema>", false),
     new Case ("override", VER_11, XS_NO_NS + "<xs:override schemaLocation=\"override-base.xsd\">\n" +
                "		    <xs:element name=\"e\" type=\"xs:string\"/>\n" +
                "		    <xs:element name=\"f\" type=\"xs:int\"/>\n" +

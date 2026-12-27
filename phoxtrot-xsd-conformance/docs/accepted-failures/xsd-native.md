@@ -44,10 +44,6 @@ cross-document tests.
 **Status:** Accepted (questioned in the suite).
 Expected invalid; the suite's own description reads "Currently invalid, but see bug 6202 against the spec".
 
-### `particlesZ026`
-**Status:** Accepted.
-The test-suite task force declared the outcome implementation-determined (W3C bug 4071).
-
 ### `particlesZ033_g`
 **Status:** Accepted.
 Expected invalid, but no XSD 1.1 rule it violates can be found: XSD 1.1 allows the competition between an element and a

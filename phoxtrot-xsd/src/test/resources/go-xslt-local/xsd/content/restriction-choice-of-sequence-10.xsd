@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+
+    Copyright (C) 2026 Philip Helger (www.helger.com)
+    philip[at]helger[dot]com
+
+    Licensed under the Apache License, Version 2.0 (the "License");
+    you may not use this file except in compliance with the License.
+    You may obtain a copy of the License at
+
+            http://www.apache.org/licenses/LICENSE-2.0
+
+    Unless required by applicable law or agreed to in writing, software
+    distributed under the License is distributed on an "AS IS" BASIS,
+    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+    See the License for the specific language governing permissions and
+    limitations under the License.
+
+-->
+<!-- Origin: go-xslt (Tim Riep, Apache License 2.0), test/conformance/localtests/xsd/content/restriction-choice-of-sequence-10.xsd of v0.5.2. -->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:complexType name="A">
+    <xs:sequence><xs:element name="a" type="xs:string" minOccurs="0"/></xs:sequence>
+  </xs:complexType>
+  <xs:complexType name="B">
+    <xs:complexContent><xs:extension base="A">
+      <xs:choice maxOccurs="unbounded"><xs:element name="b" type="xs:string"/></xs:choice>
+    </xs:extension></xs:complexContent>
+  </xs:complexType>
+  <xs:complexType name="C">
+    <xs:complexContent><xs:restriction base="B">
+      <xs:choice maxOccurs="unbounded"><xs:element name="b" type="xs:string"/></xs:choice>
+    </xs:restriction></xs:complexContent>
+  </xs:complexType>
+</xs:schema>

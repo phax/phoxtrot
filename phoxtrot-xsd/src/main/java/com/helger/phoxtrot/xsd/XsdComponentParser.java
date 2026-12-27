@@ -21,8 +21,10 @@ import org.jspecify.annotations.Nullable;
 
 import com.helger.annotation.concurrent.NotThreadSafe;
 import com.helger.collection.commons.CommonsArrayList;
+import com.helger.collection.commons.CommonsHashMap;
 import com.helger.collection.commons.CommonsHashSet;
 import com.helger.collection.commons.ICommonsList;
+import com.helger.collection.commons.ICommonsMap;
 import com.helger.collection.commons.ICommonsOrderedMap;
 import com.helger.collection.commons.ICommonsSet;
 import com.helger.phoxtrot.xdm.IXdmNode;
@@ -387,13 +389,6 @@ final class XsdComponentParser
                                    "attribute " + aRefName + " is in a namespace this schema does not import");
       if (aDecl == null)
       {
-        // Chameleon repair
-        final XsdName aAlt = m_aC.chamAlt (aRefName);
-        if (aAlt != null)
-          aDecl = m_aC.m_aSchema.m_aAttributes.get (aAlt);
-      }
-      if (aDecl == null)
-      {
         // The XML and XLink namespaces provide built-in attributes
         aDecl = _builtinAttrDecl (aRefName);
         if (aDecl == null)
@@ -516,13 +511,15 @@ final class XsdComponentParser
     final ICommonsList <XsdAttributeUse> aUses = new CommonsArrayList <> ();
     XsdWildcard aWC = null;
     XsdWildcard aLocalWC = null;
-    final ICommonsSet <XsdName> aSeen = new CommonsHashSet <> ();
+    // The uses by name: {attribute uses} is a set (1.1 section 3.4.2.4), so
+    // one use reached through two attribute groups is there once
+    final ICommonsMap <XsdName, XsdAttributeUse> aSeen = new CommonsHashMap <> ();
     for (final IXdmNode aChild : XsdNodes.children (aNode))
     {
       if (XsdNodes.isXS (aChild, "attribute"))
       {
         final XsdAttributeUse aUse = _parseAttrUse (aChild);
-        if (!aSeen.add (aUse.m_aDecl.m_aName))
+        if (aSeen.putIfAbsent (aUse.m_aDecl.m_aName, aUse) != null)
           throw XsdCompiler.invalid ("", "duplicate attribute " + aUse.m_aDecl.m_aName);
         aUses.add (aUse);
       }
@@ -544,20 +541,19 @@ final class XsdComponentParser
             aAG = aOrig;
           }
           if (aAG == null)
-          {
-            // Chameleon repair
-            final XsdName aAlt = m_aC.chamAlt (aAGName);
-            if (aAlt != null)
-              aAG = m_aC.m_aAttrGroups.get (aAlt);
-          }
-          if (aAG == null)
             throw XsdCompiler.invalid ("", "unresolved attributeGroup ref " + sRef);
-          // ct-props-correct.4: two attribute uses of the same name, however
-          // they are reached, are an error
+          // ct-props-correct.4: two distinct attribute uses of the same name,
+          // however they are reached, are an error; the same use reached again
+          // is no second one
           for (final XsdAttributeUse aGroupUse : aAG.m_aUses)
-            if (!aSeen.add (aGroupUse.m_aDecl.m_aName))
-              throw XsdCompiler.invalid ("ct-props-correct.4", "duplicate attribute " + aGroupUse.m_aDecl.m_aName);
-          aUses.addAll (aAG.m_aUses);
+          {
+            final XsdAttributeUse aPrev = aSeen.putIfAbsent (aGroupUse.m_aDecl.m_aName, aGroupUse);
+            if (aPrev == null)
+              aUses.add (aGroupUse);
+            else
+              if (aPrev != aGroupUse)
+                throw XsdCompiler.invalid ("ct-props-correct.4", "duplicate attribute " + aGroupUse.m_aDecl.m_aName);
+          }
           aWC = intersectWildcards (aWC, aAG.m_aWildcard, m_aC.isXsd11 ());
         }
         else
@@ -594,14 +590,6 @@ final class XsdComponentParser
                                      "element " + aRefName + " is in a namespace this schema does not import");
         return aDecl;
       }
-      // Chameleon repair
-      final XsdName aAlt = m_aC.chamAlt (aRefName);
-      if (aAlt != null)
-      {
-        final XsdElementDecl aAltDecl = m_aC.m_aSchema.m_aElements.get (aAlt);
-        if (aAltDecl != null)
-          return aAltDecl;
-      }
       throw XsdCompiler.invalid ("", "unresolved element ref " + aRefName);
     }
     final String sName = XsdNodes.declName (aNode);
@@ -626,10 +614,12 @@ final class XsdComponentParser
     final XsdElementDecl aDecl = new XsdElementDecl (new XsdName (sNS, sName));
     m_aC.fillElementCommon (aDecl, aNode);
     // A local element's fixed/default must fit its type
-    m_aC.checkValueConstraint (aDecl.m_aType, aNode);
+    m_aC.checkElementValue (aDecl, aNode);
     aDecl.m_bAbstract = XsdNodes.attrIs (aNode, "abstract", "true");
     aDecl.m_aConstraints = m_aC.m_aIdentity.parseIdentityConstraints (aNode);
     aDecl.m_aAlternatives = parseAlternatives (aNode);
+    if (aDecl.m_aAlternatives.isNotEmpty ())
+      m_aC.m_aAlternated.add (aDecl);
     return aDecl;
   }
 
@@ -662,8 +652,13 @@ final class XsdComponentParser
         case "sequence":
         case "choice":
         case "any":
-          aMG.m_aParticles.add (parseParticle (aChild));
+        {
+          // A particle with maxOccurs="0" is no component (3.9.2)
+          final XsdParticle aParticle = parseParticle (aChild);
+          if (aParticle.m_nMax != 0)
+            aMG.m_aParticles.add (aParticle);
           break;
+        }
         default:
           break;
       }
@@ -750,42 +745,34 @@ final class XsdComponentParser
     if (aBase instanceof final XsdSimpleType aBST && XsdDerivation.EXTENSION.equals (aCT.m_sDerivation))
       XsdSimpleTypeParser.checkSimpleFinal (aBST, XsdDerivation.EXTENSION);
     aCT.m_aBaseType = aBase;
+    // Effective simple type: an inline restriction simple type, else the
+    // base's
+    XsdSimpleType aSimple = simpleContentType (aBase);
     final IXdmNode aInline = XsdNodes.firstXSChild (aBody, "simpleType");
     if (aInline != null)
     {
       final XsdSimpleType aST = new XsdSimpleType ();
       m_aC.m_aSimpleTypes.parseSimpleTypeInto (aST, aInline);
-      // derivation-ok-restriction 5.1.1: provably impossible - a list or union
-      // standing where an atomic content type is required
-      final XsdSimpleType aBST = simpleContentType (aBase);
-      if (aBST != null &&
-          XsdDerivation.RESTRICTION.equals (aCT.m_sDerivation) &&
-          (aST.m_eVariety == EXsdVariety.LIST || aST.m_eVariety == EXsdVariety.UNION) &&
-          aBST.m_eVariety == EXsdVariety.ATOMIC &&
-          aBST.resolvePrim () != EAtomicType.ANY_ATOMIC_TYPE)
-        throw XsdCompiler.invalid ("derivation-ok-restriction.5.1.1",
-                                   "the inline simple type is not derived from the base's content type");
-      aCT.m_aSimpleType = aST;
+      // derivation-ok-restriction 5.1.1: checked once every type is complete
+      if (XsdDerivation.RESTRICTION.equals (aCT.m_sDerivation))
+        m_aC.m_aInlinedSimpleTypes.add (new XsdCompiler.InlinedSimple (aST, aBase));
+      aSimple = aST;
+    }
+    if (aSimple != null)
+    {
+      // A restriction may narrow the simple type with facets: the inline one,
+      // or else the base's (3.4.2)
+      aCT.m_aSimpleType = aSimple;
+      if (aRes != null && _hasFacetChildren (aBody))
+      {
+        final XsdSimpleType aNST = new XsdSimpleType ();
+        XsdSimpleTypeParser.linkBase (aNST, aSimple);
+        m_aC.m_aSimpleTypes.restrictSimple (aNST, aBody);
+        aCT.m_aSimpleType = aNST;
+      }
     }
     else
-    {
-      final XsdSimpleType aBST = simpleContentType (aBase);
-      if (aBST != null)
-      {
-        // A restriction may narrow the base's simple type with facets
-        if (aRes != null && _hasFacetChildren (aBody))
-        {
-          final XsdSimpleType aNST = new XsdSimpleType ();
-          aNST.m_aBase = aBST;
-          m_aC.m_aSimpleTypes.parseFacets (aNST, aBody);
-          aCT.m_aSimpleType = aNST;
-        }
-        else
-          aCT.m_aSimpleType = aBST;
-      }
-      else
-        aCT.m_aSimpleType = XsdSimpleType.anySimpleType ();
-    }
+      aCT.m_aSimpleType = XsdSimpleType.anySimpleType ();
     final XsdEffectiveAttributes aAttrs = _parseAttributes (aBody);
     aCT.m_aAttrUses = aAttrs.uses ();
     aCT.m_aAttrWildcard = aAttrs.wildcard ();
@@ -1301,13 +1288,6 @@ final class XsdComponentParser
           {
             // Reference to a redefined group from inside the redefine
             aGroup = aOrig;
-          }
-          if (aGroup == null)
-          {
-            // Chameleon repair
-            final XsdName aAlt = m_aC.chamAlt (aGroupName);
-            if (aAlt != null)
-              aGroup = m_aC.m_aGroups.get (aAlt);
           }
           if (aGroup == null)
             throw XsdCompiler.invalid ("", "unresolved group ref " + sRef);

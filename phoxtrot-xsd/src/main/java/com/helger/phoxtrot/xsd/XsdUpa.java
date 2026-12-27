@@ -16,6 +16,8 @@
  */
 package com.helger.phoxtrot.xsd;
 
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Set;
 
@@ -70,6 +72,44 @@ final class XsdUpa
   {
     private final ICommonsMap <XsdModelGroup, XsdParticle> m_aActive = new CommonsHashMap <> ();
     private int m_nBudget = UNFOLD_BUDGET;
+    /**
+     * Per particle of a second copy of a group written out twice, its twin in
+     * the first copy; <code>null</code> while no group was written out twice.
+     */
+    private ICommonsMap <XsdParticle, XsdParticle> m_aTwins;
+    /** The unfolded model, or the original when the budget ran out. */
+    private XsdParticle m_aResult;
+
+    /**
+     * go-xslt <code>pair</code>: record the particles of a copy as the twins of
+     * those of the first copy of the same particle.
+     *
+     * @param aFirst
+     *        The particle in the first copy.
+     * @param aSecond
+     *        The same particle in the second copy.
+     * @param aOpen
+     *        The groups of the second copy already paired, which ends a cycle.
+     * @param nDepth
+     *        Current nesting depth, checked against the model limits.
+     */
+    private void _pair (@NonNull final XsdParticle aFirst,
+                        @NonNull final XsdParticle aSecond,
+                        @NonNull final Set <XsdModelGroup> aOpen,
+                        final int nDepth)
+    {
+      XsdModelLimits.checkDepth (nDepth);
+      final XsdParticle aOrig = m_aTwins.get (aFirst);
+      final XsdParticle aA = aOrig != null ? aOrig : aFirst;
+      m_aTwins.put (aSecond, aA);
+      if (!(aA.m_aTerm instanceof final XsdModelGroup aGA) ||
+          !(aSecond.m_aTerm instanceof final XsdModelGroup aGB) ||
+          !aOpen.add (aGB))
+        return;
+      final int nCount = Math.min (aGA.m_aParticles.size (), aGB.m_aParticles.size ());
+      for (int i = 0; i < nCount; i++)
+        _pair (aGA.m_aParticles.get (i), aGB.m_aParticles.get (i), aOpen, nDepth + 1);
+    }
 
     /**
      * Copy one particle and, recursively, the model group it holds. Every call
@@ -94,9 +134,34 @@ final class XsdUpa
     {
       if (aParticle == null)
         return null;
+      XsdModelLimits.checkDepth (nDepth);
+      if (aParticle.m_aTerm instanceof final XsdModelGroup aFixedMG &&
+          aParticle.m_nMax > 1 &&
+          aParticle.m_nMin == aParticle.m_nMax &&
+          !m_aActive.containsKey (aFixedMG))
+      {
+        // A group that occurs a fixed number of times, more than once, is
+        // written out twice: what follows its last child is another round of
+        // it, or what comes after the group, and the number of rounds read
+        // says which, so the two are no competitors. In the second copy each
+        // particle is the twin of its original, which is one particle of the
+        // schema, no competitor either
+        final XsdParticle aOnce = new XsdParticle (1, 1, aFixedMG);
+        final XsdParticle aA = unfold (aOnce, nDepth + 1);
+        final XsdParticle aB = unfold (aOnce, nDepth + 1);
+        if (m_nBudget > 0)
+        {
+          if (m_aTwins == null)
+            m_aTwins = new CommonsHashMap <> ();
+          _pair (aA, aB, Collections.newSetFromMap (new IdentityHashMap <> ()), nDepth + 1);
+        }
+        final XsdModelGroup aSeq = new XsdModelGroup (EXsdCompositor.SEQUENCE);
+        aSeq.m_aParticles.add (aA);
+        aSeq.m_aParticles.add (aB);
+        return new XsdParticle (1, 1, aSeq);
+      }
       if (m_nBudget <= 0)
         return aParticle;
-      XsdModelLimits.checkDepth (nDepth);
       m_nBudget--;
       final XsdParticle aNew = new XsdParticle (aParticle.m_nMin, aParticle.m_nMax, aParticle.m_aTerm);
       if (!(aParticle.m_aTerm instanceof final XsdModelGroup aMG))
@@ -185,16 +250,24 @@ final class XsdUpa
    *
    * @param aRoot
    *        The effective particle.
-   * @return The unfolded copy, or <code>aRoot</code> itself when the budget was
-   *         exhausted.
+   * @return The unfolder with the unfolded copy (or <code>aRoot</code> itself
+   *         when the budget was exhausted) and the twins of the particles of
+   *         groups written out twice.
    */
   @NonNull
-  private static XsdParticle _unfold (@NonNull final XsdParticle aRoot)
+  private static Unfolder _unfold (@NonNull final XsdParticle aRoot)
   {
     final Unfolder aUnfolder = new Unfolder ();
-    final XsdParticle ret = aUnfolder.unfold (aRoot, 0);
+    final XsdParticle aUnfolded = aUnfolder.unfold (aRoot, 0);
     // Budget exhausted: check the shared tree, as go-xslt does
-    return aUnfolder.m_nBudget <= 0 || ret == null ? aRoot : ret;
+    if (aUnfolder.m_nBudget <= 0 || aUnfolded == null)
+    {
+      aUnfolder.m_aResult = aRoot;
+      aUnfolder.m_aTwins = null;
+    }
+    else
+      aUnfolder.m_aResult = aUnfolded;
+    return aUnfolder;
   }
 
   /**
@@ -585,9 +658,23 @@ final class XsdUpa
    *         (code <code>cos-nonambig</code>) on the first collision
    */
   private static void _noCollision (@NonNull final XsdSchema aSchema,
-                                    @NonNull final ICommonsList <XsdParticle> aSet,
+                                    @NonNull final ICommonsList <XsdParticle> aRawSet,
+                                    @Nullable final Map <XsdParticle, XsdParticle> aTwins,
                                     @NonNull final Map <XsdElementDecl, ICommonsSet <XsdName>> aNamesCache)
   {
+    // A twin stands for its original: one particle of the schema
+    final ICommonsList <XsdParticle> aSet;
+    if (aTwins == null)
+      aSet = aRawSet;
+    else
+    {
+      aSet = new CommonsArrayList <> (aRawSet.size ());
+      for (final XsdParticle aPos : aRawSet)
+      {
+        final XsdParticle aOrig = aTwins.get (aPos);
+        aSet.add (aOrig != null ? aOrig : aPos);
+      }
+    }
     final ICommonsMap <XsdName, XsdParticle> aByName = new CommonsHashMap <> ();
     final ICommonsList <XsdParticle> aWilds = new CommonsArrayList <> ();
     for (final XsdParticle aPos : aSet)
@@ -658,15 +745,17 @@ final class XsdUpa
   {
     if (aRoot == null)
       return;
-    final XsdParticle aUnfolded = _unfold (aRoot);
+    final Unfolder aUnfolder = _unfold (aRoot);
+    final XsdParticle aUnfolded = aUnfolder.m_aResult;
+    final ICommonsMap <XsdParticle, XsdParticle> aTwins = aUnfolder.m_aTwins;
     final ICommonsMap <XsdParticle, ICommonsList <XsdParticle>> aFollow = new CommonsLinkedHashMap <> ();
     _follow (aUnfolded, aFollow, new CommonsHashSet <> (), 0);
 
     final ICommonsList <XsdParticle> aFirst = _firstOf (aUnfolded);
     final ICommonsMap <XsdElementDecl, ICommonsSet <XsdName>> aNamesCache = new CommonsHashMap <> ();
-    _noCollision (aSchema, aFirst, aNamesCache);
+    _noCollision (aSchema, aFirst, aTwins, aNamesCache);
     for (final ICommonsList <XsdParticle> aSet : aFollow.values ())
-      _noCollision (aSchema, aSet, aNamesCache);
+      _noCollision (aSchema, aSet, aTwins, aNamesCache);
   }
 
   /**

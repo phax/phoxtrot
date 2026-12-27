@@ -46,11 +46,6 @@ final class XsdSchemaDocument
   String m_sFinalDefault = "";
   String m_sBlockDefault = "";
   /**
-   * The document declared no targetNamespace of its own but adopted one from
-   * an including schema (chameleon include).
-   */
-  boolean m_bChameleon;
-  /**
    * The namespaces this document declares an xs:import for (empty string for
    * an import without namespace).
    */

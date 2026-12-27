@@ -213,7 +213,7 @@ final class XsdComponentChecks
         // simple-content base may only add attributes (1.1: not even that)
         if (XsdDerivation.EXTENSION.equals (aCT.m_sDerivation) &&
             b.m_eKind == EXsdContentKind.SIMPLE &&
-            (!isEmptyParticle (aCT.m_aParticle) || m_aC.isXsd11 ()))
+            (!isEmptyAsWritten (aCT.m_aParticle) || m_aC.isXsd11 ()))
           throw XsdCompiler.invalid ("cos-ct-extends.1.4.2.2",
                                      "an extension of the simple-content type " +
                                                                b.m_aName +
@@ -221,7 +221,7 @@ final class XsdComponentChecks
         // cos-ct-extends.1.4.3.2.2.1: an extension may not change mixedness
         if (XsdDerivation.EXTENSION.equals (aCT.m_sDerivation) &&
             !b.isAnyType () &&
-            !isEmptyParticle (aSchema.effectiveParticle (b)))
+            (b.m_eKind == EXsdContentKind.MIXED || !isEmptyParticle (aSchema.effectiveParticle (b))))
         {
           final boolean bDerivedMixed = aCT.m_eKind == EXsdContentKind.MIXED;
           final boolean bBaseMixed = b.m_eKind == EXsdContentKind.MIXED;
@@ -327,7 +327,7 @@ final class XsdComponentChecks
     if (!(aCT.m_aBaseType instanceof final XsdComplexType aBase))
       return;
     final XsdParticle aBaseP = m_aC.m_aSchema.effectiveParticle (aBase);
-    if (isEmptyParticle (aBaseP) || isEmptyParticle (aCT.m_aParticle))
+    if (isEmptyAsWritten (aBaseP) || isEmptyAsWritten (aCT.m_aParticle))
       return;
     final boolean bBaseAll = isAllParticle (aBaseP);
     final boolean bDerAll = isAllParticle (aCT.m_aParticle);
@@ -346,26 +346,6 @@ final class XsdComponentChecks
       if (bBaseAll != bDerAll)
         throw XsdCompiler.invalid ("cos-all-limited.1.2",
                                    "an extension may not combine xs:all with another compositor");
-  }
-
-  /**
-   * go-xslt <code>directBuiltinPrim</code>: the primitive of a direct reference to a built-in
-   * atomic type (no user derivation, no facets), or <code>null</code>.
-   */
-  @Nullable
-  private static EAtomicType _directBuiltinPrim (@Nullable final XsdSimpleType aType)
-  {
-    if (aType == null ||
-        !aType.m_bBaseBuiltin ||
-        aType.m_aBase != null ||
-        !aType.m_aName.local ().isEmpty () ||
-        aType.m_eVariety != EXsdVariety.ATOMIC ||
-        aType.m_aFacets.any ())
-      return null;
-    final EAtomicType p = xsdPrimitiveOf (aType.resolvePrim ());
-    if (p == EAtomicType.ANY_ATOMIC_TYPE || p == EAtomicType.UNTYPED_ATOMIC)
-      return null;
-    return p;
   }
 
   /**
@@ -554,17 +534,14 @@ final class XsdComponentChecks
     if (aBS == null && aDS == null)
     {
       // Complex vs complex: the named derived chain must reach the named base
-      if (!(aBase instanceof final XsdComplexType aBC) ||
-          !(aDerived instanceof final XsdComplexType aDC) ||
-          aBC.m_aName.isZero () ||
-          aDC.m_aName.isZero ())
+      if (!(aBase instanceof final XsdComplexType aBC) || !(aDerived instanceof final XsdComplexType aDC))
         return true;
       if (aBC.isAnyType ())
         return true;
       XsdComplexType aCur = aDC;
       for (int n = 0; n < MAX_CHAIN; n++)
       {
-        if (aCur == aBC || aCur.m_aName.equals (aBC.m_aName))
+        if (aCur == aBC || (aCur.m_aName.equals (aBC.m_aName) && !aBC.m_aName.isZero ()))
           return true;
         if (bRestrictionOnly && XsdDerivation.EXTENSION.equals (aCur.m_sDerivation))
           return false;
@@ -578,8 +555,6 @@ final class XsdComponentChecks
     {
       // Base simple, derived complex: the complex chain must reach a simple
       // type deriving from the base
-      if (aBS.m_aName.isZero ())
-        return true;
       IXsdType aCur = aDerived;
       for (int n = 0; n < MAX_CHAIN; n++)
       {
@@ -600,7 +575,7 @@ final class XsdComponentChecks
     if (aBS == null)
     {
       // Base complex, derived simple: only anyType
-      if (!(aBase instanceof final XsdComplexType aBC) || aBC.m_aName.isZero ())
+      if (!(aBase instanceof final XsdComplexType aBC))
         return true;
       return aBC.isAnyType ();
     }
@@ -628,18 +603,20 @@ final class XsdComponentChecks
     }
     if (aDS.m_eVariety != aBS.m_eVariety)
       return false;
+    // Same-variety list/union: derivation is only via the restriction chain
     if (aBS.m_eVariety != EXsdVariety.ATOMIC)
-      return aBS.m_aName.isZero ();
+      return false;
     final EAtomicType eBP = aBS.resolvePrim ();
     if (eBP == EAtomicType.ANY_ATOMIC_TYPE)
       return true;
     // A user-defined base is reached only through the chain; the built-in
     // hierarchy applies only to a plain built-in reference
+    // (xs:dateTimeStamp is the one built-in with a facet of its own)
     if (!(aBS.m_bBaseBuiltin &&
           aBS.m_aBase == null &&
           aBS.m_aName.isZero () &&
-          !aBS.m_aFacets.any () &&
-          !aBS.m_bDeclared))
+          !aBS.m_bDeclared &&
+          (!aBS.m_aFacets.any () || aBS.m_ePrim == EAtomicType.DATE_TIME_STAMP)))
       return false;
     return XsdDerivation.atomDerivesFrom (aDS.resolvePrim (), eBP);
   }
@@ -919,14 +896,32 @@ final class XsdComponentChecks
    */
   void checkAttrDerivation ()
   {
-    for (final IXsdType aType : m_aC.m_aSchema.m_aTypes.values ())
+    // Named and anonymous complex types
+    for (final XsdComplexType aCT : m_aC.m_aAllCTs)
     {
-      if (!(aType instanceof final XsdComplexType aCT) || !XsdDerivation.RESTRICTION.equals (aCT.m_sDerivation))
+      if (!(aCT.m_aBaseType instanceof final XsdComplexType aBase) || aCT.m_aAttrUses.isEmpty ())
         continue;
-      if (!(aCT.m_aBaseType instanceof final XsdComplexType aBase))
+      final ICommonsList <XsdAttributeUse> aBaseUses = m_aC.m_aSchema.effectiveAttrs (aBase).uses ();
+      if (XsdDerivation.EXTENSION.equals (aCT.m_sDerivation))
+      {
+        // ct-props-correct.4: an extension has the attribute uses of its base
+        // as well as its own (3.4.2), and no two of them the same name. One
+        // use that both have from one attribute group is one.
+        for (final XsdAttributeUse aBU : aBaseUses)
+          for (final XsdAttributeUse aDU : aCT.m_aAttrUses)
+            if (aDU != aBU &&
+                !aDU.m_bProhibited &&
+                !aBU.m_bProhibited &&
+                aDU.m_aDecl != aBU.m_aDecl &&
+                aDU.m_aDecl.m_aName.equals (aBU.m_aDecl.m_aName))
+              throw XsdCompiler.invalid ("ct-props-correct.4",
+                                         "attribute " + aDU.m_aDecl.m_aName + " is declared by the base type already");
+        continue;
+      }
+      if (!XsdDerivation.RESTRICTION.equals (aCT.m_sDerivation))
         continue;
       final ICommonsMap <XsdName, XsdAttributeUse> aByName = new CommonsHashMap <> ();
-      for (final XsdAttributeUse aUse : m_aC.m_aSchema.effectiveAttrs (aBase).uses ())
+      for (final XsdAttributeUse aUse : aBaseUses)
         aByName.put (aUse.m_aDecl.m_aName, aUse);
       for (final XsdAttributeUse aDU : aCT.m_aAttrUses)
       {
@@ -952,9 +947,10 @@ final class XsdComponentChecks
    */
   void checkFinalDerivation ()
   {
-    for (final IXsdType aType : m_aC.m_aSchema.m_aTypes.values ())
+    // Named and anonymous complex types
+    for (final XsdComplexType aCT : m_aC.m_aAllCTs)
     {
-      if (!(aType instanceof final XsdComplexType aCT) || aCT.m_sDerivation.isEmpty ())
+      if (aCT.m_sDerivation.isEmpty ())
         continue;
       if (aCT.m_aBaseType instanceof final XsdComplexType aBase && aBase.m_aFinal.contains (aCT.m_sDerivation))
         throw XsdCompiler.invalid ("", "derivation by " + aCT.m_sDerivation + " from a final base type is not allowed");
@@ -977,6 +973,27 @@ final class XsdComponentChecks
     if (aParticle.m_aTerm instanceof final XsdModelGroup aMG)
       return aMG.m_aParticles.isEmpty ();
     return false;
+  }
+
+  /**
+   * go-xslt <code>emptyAsWritten</code>: whether a particle makes an empty
+   * {content type} by the XML mapping rules of complex content (XSD 1.0 and
+   * 1.1 3.4.2): none at all, maxOccurs="0", or a model group without
+   * children written in place (no group reference) that is no xs:choice with
+   * minOccurs other than 0 (such a choice can match nothing at all).
+   *
+   * @param aParticle
+   *        The particle of a complex type. May be <code>null</code>.
+   * @return <code>true</code> if the content type is empty as written.
+   */
+  static boolean isEmptyAsWritten (@Nullable final XsdParticle aParticle)
+  {
+    if (aParticle == null || aParticle.m_nMax == 0)
+      return true;
+    return aParticle.m_aTerm instanceof final XsdModelGroup aMG &&
+           !aParticle.m_bGroupRef &&
+           aMG.m_aParticles.isEmpty () &&
+           (aMG.m_eCompositor != EXsdCompositor.CHOICE || aParticle.m_nMin == 0);
   }
 
   /**
@@ -1003,15 +1020,8 @@ final class XsdComponentChecks
     {
       if (aCur.m_eKind != EXsdContentKind.EMPTY && aCur.m_eKind != EXsdContentKind.ELEMENT_ONLY)
         return false;
-      final XsdParticle aParticle = aCur.m_aParticle;
-      if (aParticle != null && aParticle.m_nMax != 0)
-      {
-        if (!(aParticle.m_aTerm instanceof final XsdModelGroup aMG) ||
-            aParticle.m_bGroupRef ||
-            aMG.m_aParticles.isNotEmpty () ||
-            (aMG.m_eCompositor == EXsdCompositor.CHOICE && aParticle.m_nMin > 0))
-          return false;
-      }
+      if (!isEmptyAsWritten (aCur.m_aParticle))
+        return false;
       if (!XsdDerivation.EXTENSION.equals (aCur.m_sDerivation))
         return true;
       if (!(aCur.m_aBaseType instanceof final XsdComplexType aBase))
@@ -1148,7 +1158,10 @@ final class XsdComponentChecks
         continue;
       final XsdParticle aBaseP = aSchema.effectiveParticle (aBase);
       final XsdRestrictionChecker aRC = new XsdRestrictionChecker (aSchema);
-      if (!aRC.particleRestrictsOK (aCT.m_aParticle, aBaseP))
+      // An empty {content type} restricts one that is empty or can be
+      // (derivation-ok-restriction 5.3), however the emptiness is written
+      final boolean bEmptyOK = isEmptyAsWritten (aCT.m_aParticle) && (aBaseP == null || particleEmptiable (aBaseP, 0));
+      if (!bEmptyOK && !aRC.particleRestrictsOK (aCT.m_aParticle, aBaseP))
         throw XsdCompiler.invalid ("", "content model is not a valid restriction of base type " + aBase.m_aName);
       _checkRestrictionAttributes (aCT, aBase);
     }
@@ -1211,8 +1224,8 @@ final class XsdComponentChecks
 
   /**
    * go-xslt <code>checkSubstitutionGroups</code>: a member's type must be validly derived from the
-   * head's (provably impossible cases only), and the head's {final} bars a member reaching the
-   * head's type by an excluded method.
+   * head's (e-props-correct.4), and the head's {final} bars a member reaching the head's type by an
+   * excluded method.
    */
   void checkSubstitutionGroups ()
   {
@@ -1225,46 +1238,16 @@ final class XsdComponentChecks
         continue;
       for (final XsdElementDecl aMember : aEntry.getValue ())
       {
-        if (aMember.m_aType == null || aMember.m_aType == aHead.m_aType)
+        if (aMember.m_aType == null || XsdDerivation.typeIdentityEqual (aMember.m_aType, aHead.m_aType))
           continue;
-        if (aMember.m_aType instanceof final XsdSimpleType aST)
-        {
-          if (aHead.m_aType instanceof final XsdSimpleType aHT)
-          {
-            final boolean bAtomicHead = aHT.m_eVariety == EXsdVariety.ATOMIC &&
-                                        aHT.resolvePrim () != EAtomicType.ANY_ATOMIC_TYPE;
-            if (((aST.m_eVariety == EXsdVariety.UNION || aST.m_eVariety == EXsdVariety.LIST) && bAtomicHead) ||
-                (aHT.m_eVariety == EXsdVariety.LIST && aST.m_eVariety != EXsdVariety.LIST))
-              throw XsdCompiler.invalid ("e-props-correct.4",
-                                         "element " +
-                                                              aMember.m_aName +
-                                                              ": type is not derived from the type of substitution-group head " +
-                                                              aHeadName);
-            // Two direct built-in atomic types with different primitives can
-            // never stand in a derivation chain
-            final EAtomicType eSP = _directBuiltinPrim (aST);
-            final EAtomicType eHP = _directBuiltinPrim (aHT);
-            if (eSP != null && eHP != null && eSP != eHP)
-              throw XsdCompiler.invalid ("e-props-correct.4",
-                                         "element " +
-                                                              aMember.m_aName +
-                                                              ": type is not derived from the type of substitution-group head " +
-                                                              aHeadName);
-          }
-          if (aHead.m_aType instanceof final XsdComplexType aHC && !aHC.m_aName.isZero () && !aHC.isAnyType ())
-            throw XsdCompiler.invalid ("e-props-correct.4",
-                                       "element " +
-                                                            aMember.m_aName +
-                                                            ": a simple type cannot derive from complex head type of " +
-                                                            aHeadName);
-        }
-        if (aMember.m_aType instanceof final XsdComplexType aMC &&
-            aMC.m_eKind != EXsdContentKind.SIMPLE &&
-            aHead.m_aType instanceof XsdSimpleType)
+        if (aMember.m_aType == XsdSimpleType.ABSENT || aHead.m_aType == XsdSimpleType.ABSENT)
+          continue;
+        // e-props-correct.4
+        if (!XsdDerivation.derivesFrom (aMember.m_aType, aHead.m_aType))
           throw XsdCompiler.invalid ("e-props-correct.4",
                                      "element " +
                                                           aMember.m_aName +
-                                                          ": a complex type cannot derive from the simple head type of " +
+                                                          ": type is not derived from the type of substitution-group head " +
                                                           aHeadName);
         for (final String sMethod : XsdDerivation.derivationMethodsTo (aMember.m_aType, aHead.m_aType))
           if (aHead.m_aFinal.contains (sMethod))

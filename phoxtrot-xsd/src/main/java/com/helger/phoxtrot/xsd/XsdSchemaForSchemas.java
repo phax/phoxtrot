@@ -17,6 +17,7 @@
 package com.helger.phoxtrot.xsd;
 
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import com.helger.annotation.concurrent.Immutable;
 import com.helger.annotation.style.PresentForCodeCoverage;
@@ -63,7 +64,24 @@ final class XsdSchemaForSchemas
   private static final ICommonsSet <String> XSD11_ONLY_ELEMENTS = new CommonsHashSet <> ("openContent",
                                                                                          "defaultOpenContent",
                                                                                          "assert",
-                                                                                         "alternative");
+                                                                                         "alternative",
+                                                                                         "override");
+  /**
+   * The attributes XSD 1.1 added, by element; in a 1.0 schema they are an
+   * error. notNamespace and notQName are not among them: the W3C suite runs
+   * its cases of both (s3_10_*) under 1.0 as well and wants them obeyed.
+   */
+  private static final ICommonsMap <String, ICommonsSet <String>> XSD11_ONLY_ATTRS = new CommonsHashMap <> ();
+  /** The attributes of a schema document whose value is a QName or a list of them. */
+  private static final ICommonsSet <String> QNAME_ATTRS = new CommonsHashSet <> ("type",
+                                                                                "ref",
+                                                                                "base",
+                                                                                "refer",
+                                                                                "itemType",
+                                                                                "memberTypes",
+                                                                                "substitutionGroup",
+                                                                                "defaultAttributes",
+                                                                                "notQName");
   /**
    * The permitted child elements of XSD elements with an unambiguous content
    * model (annotation added everywhere except where noted); elements absent
@@ -102,6 +120,16 @@ final class XsdSchemaForSchemas
 
   static
   {
+    XSD11_ONLY_ATTRS.put ("schema", new CommonsHashSet <> ("defaultAttributes", "xpathDefaultNamespace"));
+    XSD11_ONLY_ATTRS.put ("element", new CommonsHashSet <> ("targetNamespace"));
+    XSD11_ONLY_ATTRS.put ("attribute", new CommonsHashSet <> ("targetNamespace", "inheritable"));
+    XSD11_ONLY_ATTRS.put ("complexType", new CommonsHashSet <> ("defaultAttributesApply"));
+    XSD11_ONLY_ATTRS.put ("key", new CommonsHashSet <> ("ref"));
+    XSD11_ONLY_ATTRS.put ("keyref", new CommonsHashSet <> ("ref"));
+    XSD11_ONLY_ATTRS.put ("unique", new CommonsHashSet <> ("ref"));
+    XSD11_ONLY_ATTRS.put ("selector", new CommonsHashSet <> ("xpathDefaultNamespace"));
+    XSD11_ONLY_ATTRS.put ("field", new CommonsHashSet <> ("xpathDefaultNamespace"));
+
     ENUM_ATTR_VALUES.put ("form", new CommonsHashSet <> ("qualified", "unqualified"));
     ENUM_ATTR_VALUES.put ("elementFormDefault", new CommonsHashSet <> ("qualified", "unqualified"));
     ENUM_ATTR_VALUES.put ("attributeFormDefault", new CommonsHashSet <> ("qualified", "unqualified"));
@@ -892,6 +920,8 @@ final class XsdSchemaForSchemas
         }
         if ("xmlns".equals (XsdNodes.attrOrEmpty (aEl, "name")))
           throw XsdCompiler.invalid ("", "an attribute declaration must not be named xmlns");
+        if (XsdNodes.hasAttr (aEl, "targetNamespace") && XsdNodes.hasAttr (aEl, "form"))
+          throw XsdCompiler.invalid ("src-attribute.6.2", "xs:attribute has both targetNamespace and form");
         break;
       }
       case "element":
@@ -922,6 +952,29 @@ final class XsdSchemaForSchemas
           for (final String sAttr : new String [] { "abstract", "final", "substitutionGroup" })
             if (XsdNodes.hasAttr (aEl, sAttr))
               throw XsdCompiler.invalid ("", sAttr + " is not allowed on a local element");
+        if (XsdNodes.hasAttr (aEl, "targetNamespace") && XsdNodes.hasAttr (aEl, "form"))
+          throw XsdCompiler.invalid ("src-element.4.2", "xs:element has both targetNamespace and form");
+        break;
+      }
+      case "alternative":
+      {
+        // Type Alternative Representation OK (1.1 section 3.12.3): one and
+        // only one of a type attribute, a complexType or a simpleType child
+        int nTypes = XsdNodes.hasAttr (aEl, "type") ? 1 : 0;
+        if (_hasXSChild (aEl, "simpleType"))
+          nTypes++;
+        if (_hasXSChild (aEl, "complexType"))
+          nTypes++;
+        if (nTypes != 1)
+          throw XsdCompiler.invalid ("src-ta", "xs:alternative must have either a type attribute or one inline type");
+        break;
+      }
+      case "whiteSpace":
+      {
+        // The value is an xs:NMTOKEN of preserve, replace and collapse
+        final String sValue = XsdWhiteSpace.collapse (XsdNodes.attrOrEmpty (aEl, "value"));
+        if (!"preserve".equals (sValue) && !"replace".equals (sValue) && !"collapse".equals (sValue))
+          throw XsdCompiler.invalid ("", "facet xs:whiteSpace has an invalid value " + XsdLexHelper.quote (sValue));
         break;
       }
       default:
@@ -1063,6 +1116,32 @@ final class XsdSchemaForSchemas
     }
   }
 
+  /**
+   * go-xslt <code>unboundPrefix</code>: the first name of a QName (list)
+   * attribute value whose prefix is not bound where it is written. Such a name
+   * is no QName and names nothing (src-resolve).
+   *
+   * @return The name, or <code>null</code> if every prefix is bound.
+   */
+  @Nullable
+  private static String _getUnboundPrefixName (@NonNull final IXdmNode aEl, @NonNull final String sValue)
+  {
+    // Fast path: no prefix at all
+    if (sValue.indexOf (':') < 0)
+      return null;
+    for (final String sName : XsdLexHelper.xmlFields (sValue))
+    {
+      final int i = sName.indexOf (':');
+      if (i > 0)
+      {
+        final String sPrefix = sName.substring (0, i);
+        if (!"xml".equals (sPrefix) && XsdNodes.lookupPrefix (aEl, sPrefix) == null)
+          return sName;
+      }
+    }
+    return null;
+  }
+
   /** The checks of one XSD element (go-xslt <code>validateSchemaAttrs</code> minus the recursion). */
   private static void _checkElement (@NonNull final IXdmNode aEl, @NonNull final EXsdVersion eVersion)
   {
@@ -1076,8 +1155,21 @@ final class XsdSchemaForSchemas
           // Foreign and xsi attributes are permitted
           continue;
         }
-        if (!aAllowed.contains (XsdNodes.localName (a)))
-          throw XsdCompiler.invalid ("", "attribute " + XsdLexHelper.quote (XsdNodes.localName (a)) + " is not allowed on xs:" + sElem);
+        final String sAttr = XsdNodes.localName (a);
+        if (!aAllowed.contains (sAttr))
+          throw XsdCompiler.invalid ("", "attribute " + XsdLexHelper.quote (sAttr) + " is not allowed on xs:" + sElem);
+        if (eVersion == EXsdVersion.V10)
+        {
+          final ICommonsSet <String> aOnly11 = XSD11_ONLY_ATTRS.get (sElem);
+          if (aOnly11 != null && aOnly11.contains (sAttr))
+            throw XsdCompiler.invalid ("", "attribute " + XsdLexHelper.quote (sAttr) + " of xs:" + sElem + " is not allowed in XSD 1.0");
+        }
+        if (QNAME_ATTRS.contains (sAttr))
+        {
+          final String sUnbound = _getUnboundPrefixName (aEl, a.getValue ());
+          if (sUnbound != null)
+            throw XsdCompiler.invalid ("src-resolve", "undefined namespace prefix in " + XsdLexHelper.quote (sUnbound));
+        }
       }
     final String sLang = XsdNodes.attrNS (aEl, XsdConstants.NS_XML, "lang");
     if (sLang != null && !XsdLexical.isLanguage (sLang))

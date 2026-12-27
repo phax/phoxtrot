@@ -177,14 +177,16 @@ final class XsdDerivation
     {
       if (!aSA.m_aName.isZero () && aSA.m_aName.equals (aSB.m_aName))
         return true;
+      // Two direct references to the same built-in denote the same type, also
+      // xs:dateTimeStamp, which has a facet of its own
       return aSA.m_aName.isZero () &&
              aSB.m_aName.isZero () &&
              aSA.m_bBaseBuiltin &&
              aSB.m_bBaseBuiltin &&
              aSA.m_aBase == null &&
              aSB.m_aBase == null &&
-             !aSA.m_aFacets.any () &&
-             !aSB.m_aFacets.any () &&
+             !aSA.m_bDeclared &&
+             !aSB.m_bDeclared &&
              aSA.m_ePrim == aSB.m_ePrim;
     }
     return false;
@@ -254,10 +256,9 @@ final class XsdDerivation
           aSBase.m_eVariety == EXsdVariety.ATOMIC &&
           aSBase.m_ePrim == EAtomicType.ANY_ATOMIC_TYPE)
       {
-        // ... except xs:anyType, which sits above it
-        if (aType instanceof final XsdComplexType aCType && aCType.isAnyType ())
-          return false;
-        return true;
+        // ... but no complex type without simple content (xs:anyType sits
+        // above it)
+        return !(aType instanceof final XsdComplexType aCType) || aCType.m_eKind == EXsdContentKind.SIMPLE;
       }
       if (aType instanceof final XsdSimpleType aSType)
         return simpleDerivesFromMode (aSType, aSBase, bUnionSubst);
@@ -268,7 +269,15 @@ final class XsdDerivation
       if (typeIdentityEqual (aCur, aBase))
         return true;
       if (aCur instanceof final XsdComplexType aCT)
+      {
         aCur = aCT.m_aBaseType;
+        // Type Derivation OK (Complex) 2.3.2: from a simple type on, the
+        // relation is the one of simple types
+        if (aCur instanceof final XsdSimpleType aCS &&
+            aBase instanceof final XsdSimpleType aBS &&
+            simpleDerivesFromMode (aCS, aBS, bUnionSubst))
+          return true;
+      }
       else
         if (aCur instanceof final XsdSimpleType aST)
           aCur = aST.m_aBase;

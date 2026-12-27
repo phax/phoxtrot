@@ -17,9 +17,13 @@
     limitations under the License.
 
 -->
-<!-- Origin: go-xslt (Tim Riep, Apache License 2.0), test/conformance/localtests/xsd/suite.xml of v0.5.1. -->
+<!-- Origin: go-xslt (Tim Riep, Apache License 2.0), test/conformance/localtests/xsd/suite.xml of v0.5.1, testSetRefs of v0.5.2. -->
 <!-- go-xslt's own XSD cases, in the catalog format of the W3C suite (xsdtests)
      and run by the same code; see test/conformance/README.md. -->
 <testSuite xmlns="http://www.w3.org/XML/2004/xml-schema-test-suite/" xmlns:xlink="http://www.w3.org/1999/xlink" name="go-xslt local" releaseDate="2026-12-25" schemaVersion="1.0 1.1">
   <testSetRef xlink:type="simple" xlink:href="identity/key-nillable.testSet"/>
+  <testSetRef xlink:type="simple" xlink:href="content/restriction.testSet"/>
+  <testSetRef xlink:type="simple" xlink:href="datatypes/facet-values.testSet"/>
+  <testSetRef xlink:type="simple" xlink:href="composition/composition.testSet"/>
+  <testSetRef xlink:type="simple" xlink:href="documents/documents.testSet"/>
 </testSuite>
