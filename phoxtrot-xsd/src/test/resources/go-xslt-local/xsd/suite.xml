@@ -26,4 +26,5 @@
   <testSetRef xlink:type="simple" xlink:href="identity/key-values.testSet"/>
   <testSetRef xlink:type="simple" xlink:href="identity/key-defaults.testSet"/>
   <testSetRef xlink:type="simple" xlink:href="identity/key-tables.testSet"/>
+  <testSetRef xlink:type="simple" xlink:href="datatypes/instance-type.testSet"/>
 </testSuite>

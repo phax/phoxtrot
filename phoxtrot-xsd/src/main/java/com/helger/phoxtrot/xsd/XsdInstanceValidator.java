@@ -1032,7 +1032,22 @@ final class XsdInstanceValidator
           !matchesAnyWildcard (aModel.m_aLaxWc, aName) &&
           !matchesAnyWildcard (aModel.m_aSkipWc, aName))
         throw XsdCompiler.invalid ("cvc-assess-elt", "element " + aName + " has no declaration to assess it against");
-      // Otherwise (skip/lax wildcard, or strict with xsi:type) accept as-is.
+      // An xsi:type governs an element that no declaration governs (XSD 1.1
+      // section 3.3.4.1, 1.0 section 3.3.4 clause 1.2, as for a lax wildcard
+      // below): the element is validated against that type
+      if (bHasXsiType && !matchesAnyWildcard (aModel.m_aLaxWc, aName))
+      {
+        try
+        {
+          validateAsType (aRun, resolveInstanceType (aRun, aKid, XsdNodes.attrNS (aKid, XsdConstants.NS_XSI, "type")), aKid);
+        }
+        catch (final XsdInvalidException ex)
+        {
+          soft (aRun, ex, aKid);
+        }
+        continue;
+      }
+      // Otherwise (skip/lax wildcard) accept as-is.
       // Accepting the element as-is is not the same as ignoring its contents:
       // XSD 1.0 section 3.3.4 clause 2 says an element a lax wildcard admits
       // but for which no declaration can be found is laxly assessed, and lax
