@@ -290,7 +290,12 @@ public final class FnSerializeSpecTest
       err ("serialize(1, map{'json-node-output-method':'json'})", "SEPM0016"),
       err ("serialize(1, map{'json-node-output-method':'adaptive'})", "SEPM0016"),
       err ("serialize(1, map{'json-node-output-method':'foo'})", "SEPM0016"),
-      ok ("serialize(1, map{'json-node-output-method':'html'})", "1")
+      ok ("serialize(1, map{'json-node-output-method':'html'})", "1"),
+      // Serialization 3.1 section 11: a mapped string the encoding cannot represent is SERE0008
+      // (go-xslt b5da738)
+      err ("serialize('a', map{'method':'text','encoding':'us-ascii','use-character-maps':map{'a':codepoints-to-string(228)}})",
+           "SERE0008"),
+      ok ("serialize('a', map{'method':'text','encoding':'iso-8859-1','use-character-maps':map{'a':'b'}})", "b")
     );
   }
 
