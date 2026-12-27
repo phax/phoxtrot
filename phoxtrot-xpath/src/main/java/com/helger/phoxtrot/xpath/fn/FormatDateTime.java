@@ -312,7 +312,9 @@ public final class FormatDateTime
 
   /**
    * Separate the presentation modifier from an optional trailing ",min-max"
-   * width modifier, split at the last comma whose tail parses as a width.
+   * width modifier, split at the last comma: F&O 3.1 section 9.8.4.1 treats it
+   * as introducing the width modifier, so a tail that is no width is FOFD1340
+   * (go-xslt 9faeaf6).
    */
   @NonNull
   private static Width _splitWidth (@NonNull final String sRest)
@@ -332,7 +334,7 @@ public final class FormatDateTime
         continue;
       final int n = _parsePositiveInt (p);
       if (n < 0)
-        return new Width (sRest, 0, 0);
+        throw _err ("Invalid width modifier '" + sTail + "'");
       if (n == 0)
         throw _err ("Zero width modifier");
       aVals[i] = Math.min (n, MAX_WIDTH);

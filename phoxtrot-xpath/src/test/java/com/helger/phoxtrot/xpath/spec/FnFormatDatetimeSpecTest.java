@@ -259,6 +259,11 @@ public final class FnFormatDatetimeSpecTest
   public void testFormatDTErrors ()
   {
     run (err ("format-date(xs:date('2002-12-31'), '[Y')", "FOFD1340"),
+        // The last comma introduces the width modifier (F&O 3.1 section 9.8.4.1; go-xslt 9faeaf6)
+        err ("format-date(xs:date('2024-01-02'), '[M,x]')", "FOFD1340"),
+        err ("format-date(xs:date('2024-01-02'), '[MNn,]')", "FOFD1340"),
+        err ("format-date(xs:date('2024-01-02'), '[Y9,999,1-]')", "FOFD1340"),
+        ok ("format-date(xs:date('2024-01-02'), '[Y9,999,*]')", "2,024"),
         err ("format-date(xs:date('2002-12-31'), '[]')", "FOFD1340"),
         err ("format-date(xs:date('2002-12-31'), '[X]')", "FOFD1340"),
         err ("format-date(xs:date('2002-12-31'), '[Y,0]')", "FOFD1340"),

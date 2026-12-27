@@ -284,7 +284,13 @@ public final class FnSerializeSpecTest
     run (JSN_SER_DOC,
       err ("serialize(1, 'x')", "XPTY0004"),
       err ("serialize(1, (/r/*:serialization-parameters, /r/*:serialization-parameters))", "XPTY0004"),
-      err ("serialize(1, map{'use-character-maps':map{'ab':'x'}})", "SEPM0016")
+      err ("serialize(1, map{'use-character-maps':map{'ab':'x'}})", "SEPM0016"),
+      // Serialization 3.1 section 3: json-node-output-method is xml, xhtml, html or text (go-xslt
+      // 9faeaf6, TestOptionParameterErrors)
+      err ("serialize(1, map{'json-node-output-method':'json'})", "SEPM0016"),
+      err ("serialize(1, map{'json-node-output-method':'adaptive'})", "SEPM0016"),
+      err ("serialize(1, map{'json-node-output-method':'foo'})", "SEPM0016"),
+      ok ("serialize(1, map{'json-node-output-method':'html'})", "1")
     );
   }
 
