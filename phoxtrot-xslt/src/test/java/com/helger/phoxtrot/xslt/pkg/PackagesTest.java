@@ -23,6 +23,9 @@ import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 import org.junit.Test;
 
+import com.helger.collection.commons.CommonsArrayList;
+import com.helger.collection.commons.ICommonsList;
+import com.helger.phoxtrot.xdm.IXdmItem;
 import com.helger.phoxtrot.xdm.IXdmNode;
 import com.helger.phoxtrot.xpath.XPathException;
 import com.helger.phoxtrot.xpath.context.IResourceResolver;
@@ -170,5 +173,86 @@ public final class PackagesTest
     {
       assertEquals ("XPST0017", ex.getCode ());
     }
+  }
+
+  /**
+   * @return The resolver of the documents of {@link #testStripSpacePerPackage()}:
+   *         <code>urn:d</code> is <code>&lt;r&gt; &lt;a/&gt; &lt;/r&gt;</code>, the
+   *         collection <code>urn:c</code> holds another copy of it.
+   */
+  @NonNull
+  private static IResourceResolver _createSpaceResolver ()
+  {
+    return new IResourceResolver ()
+    {
+      @Nullable
+      public IXdmNode resolveDocument (@NonNull final ResourceUri aUri)
+      {
+        if (!"urn:d".equals (aUri.absoluteUri ()))
+          return null;
+        final IXdmNode ret = XsltTestHelper.parse ("<r> <a/> </r>");
+        ret.setDocumentUri (aUri.absoluteUri ());
+        return ret;
+      }
+
+      @Nullable
+      public String resolveText (@NonNull final ResourceUri aUri, @Nullable final String sEncoding)
+      {
+        return null;
+      }
+
+      @Override
+      @Nullable
+      public ICommonsList <? extends IXdmItem> resolveCollection (@NonNull final ResourceUri aUri)
+      {
+        return "urn:c".equals (aUri.absoluteUri ()) ? new CommonsArrayList <> (XsltTestHelper.parse ("<r> <a/> </r>"))
+                                                    : null;
+      }
+    };
+  }
+
+  /**
+   * @return The output of a principal package that counts the text children of
+   *         the documents read by its own fn:doc, document() and fn:collection
+   *         calls after those of a used package, each with the given
+   *         xsl:strip-space elements (none if <code>null</code>).
+   */
+  @NonNull
+  private static String _runStripSpace (@Nullable final String sLibStrip, @Nullable final String sPrincipalStrip)
+  {
+    final String sCount = "count(doc('urn:d')/*/text()), count(document('urn:d')/*/text()), count(collection('urn:c')/*/text())";
+    final String sLib = "<xsl:package name='urn:strip' package-version='1.0' version='3.0'" +
+                        " xmlns:xsl='http://www.w3.org/1999/XSL/Transform' xmlns:f='urn:f'>" +
+                        (sLibStrip == null ? "" : "<xsl:strip-space elements='" + sLibStrip + "'/>") +
+                        "<xsl:function name='f:count' visibility='public'><xsl:sequence select=\"" +
+                        sCount +
+                        "\"/></xsl:function></xsl:package>";
+    final String sPrincipal = "<xsl:package version='3.0' xmlns:xsl='http://www.w3.org/1999/XSL/Transform' xmlns:f='urn:f'>" +
+                              "<xsl:output method='text'/>" +
+                              (sPrincipalStrip == null ? "" : "<xsl:strip-space elements='" + sPrincipalStrip + "'/>") +
+                              "<xsl:use-package name='urn:strip'/>" +
+                              "<xsl:template name='xsl:initial-template' visibility='public'>" +
+                              "<xsl:value-of select=\"f:count(), " +
+                              sCount +
+                              "\"/></xsl:template></xsl:package>";
+    final XsltCompileOptions aOptions = new XsltCompileOptions ().addPackage (new XsltCompileOptions.PackageSource (sLib,
+                                                                                                                  null,
+                                                                                                                  null));
+    return XsltCompiler.compile (sPrincipal, aOptions)
+                       .transform (new XsltTransformRequest ().setResolver (_createSpaceResolver ()))
+                       .principalSerialized ();
+  }
+
+  @Test
+  public void testStripSpacePerPackage ()
+  {
+    // XSLT 3.0 section 4.4: the xsl:strip-space declarations of a package apply
+    // to the documents read by the fn:doc, document() and fn:collection calls
+    // written in that package, and to no others
+    assertEquals ("0 0 0 2 2 2", _runStripSpace ("*", null));
+    assertEquals ("2 2 2 0 0 0", _runStripSpace (null, "*"));
+    assertEquals ("2 2 2 0 0 0", _runStripSpace ("", "*"));
+    assertEquals ("0 0 0 0 0 0", _runStripSpace ("*", "*"));
+    assertEquals ("2 2 2 2 2 2", _runStripSpace (null, null));
   }
 }

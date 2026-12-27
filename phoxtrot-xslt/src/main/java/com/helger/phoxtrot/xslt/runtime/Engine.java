@@ -82,6 +82,7 @@ import com.helger.phoxtrot.xslt.XsltTransformRequest;
 import com.helger.phoxtrot.xslt.XsltTransformResult;
 import com.helger.phoxtrot.xslt.model.AttributeSet;
 import com.helger.phoxtrot.xslt.model.CompiledStylesheet;
+import com.helger.phoxtrot.xslt.model.DocumentScope;
 import com.helger.phoxtrot.xslt.model.EOnNoMatch;
 import com.helger.phoxtrot.xslt.model.KeyDefinition;
 import com.helger.phoxtrot.xslt.model.Mode;
@@ -512,6 +513,9 @@ public final class Engine
   private final XsltTransformRequest m_aRequest;
   private final DynamicContext m_aRootDyn;
   private final DynamicContext m_aPatternDyn;
+  // The resolvers of the document scopes of library packages, created on first use (see
+  // getDocumentResolver), null before
+  private ICommonsMap <DocumentScope, IResourceResolver> m_aScopeResolvers;
   // The pattern context with the static context of the last pattern matched (getPatternContext
   // (StaticContext))
   private DynamicContext m_aLastPatternDyn;
@@ -593,7 +597,7 @@ public final class Engine
     if (aRequest.getCurrentDateTime () != null)
       aDyn.setCurrentDateTime (aRequest.getCurrentDateTime ());
     aDyn.setInterrupt (aRequest.getInterrupt ());
-    aDyn.setResourceResolver (new StrippingResolver (aRequest.getResolver ()));
+    aDyn.setResourceResolver (new StrippingResolver (aRequest.getResolver (), aSheet.getSpaceRules ()));
     aDyn.setParseXmlEntityResolver (aRequest.getParseXmlEntityResolver ());
     aDyn.setContextGlobalVariableResolver (this::_resolveGlobal);
     final String sOutputUri = aRequest.getBaseOutputUri ();
@@ -605,24 +609,44 @@ public final class Engine
   }
 
   /**
-   * A resolver that applies xsl:strip-space to the documents it returns, so that documents read by
-   * document() and fn:doc are stripped too.
+   * A resolver that applies the xsl:strip-space and xsl:preserve-space declarations of one package
+   * to the documents it returns, so that documents read by document(), fn:doc and fn:collection are
+   * stripped too (XSLT 3.0 section 4.4).
    */
   @Immutable
-  private final class StrippingResolver implements IResourceResolver
+  private static final class StrippingResolver implements IResourceResolver
   {
     private final IResourceResolver m_aDelegate;
+    private final SpaceRules m_aRules;
+    // Optimisation: decided once instead of per document
+    private final boolean m_bStrips;
 
-    StrippingResolver (@Nullable final IResourceResolver aDelegate)
+    StrippingResolver (@Nullable final IResourceResolver aDelegate, @NonNull final SpaceRules aRules)
     {
       m_aDelegate = aDelegate;
+      m_aRules = aRules;
+      m_bStrips = !aRules.isNoStripping ();
+    }
+
+    /**
+     * @return The document itself if the rules strip nothing, else the result of
+     *         {@link WhitespaceStripper#strip(IXdmNode, SpaceRules)}.
+     */
+    @NonNull
+    static IXdmNode strip (@NonNull final IXdmNode aDoc, @NonNull final SpaceRules aRules)
+    {
+      if (aRules.isNoStripping ())
+        return aDoc;
+      return WhitespaceStripper.strip (aDoc, aRules);
     }
 
     @Nullable
     public IXdmNode resolveDocument (@NonNull final ResourceUri aUri)
     {
       final IXdmNode aDoc = m_aDelegate == null ? null : m_aDelegate.resolveDocument (aUri);
-      return aDoc == null ? null : stripWhitespace (aDoc);
+      if (aDoc == null || !m_bStrips)
+        return aDoc;
+      return WhitespaceStripper.strip (aDoc, m_aRules);
     }
 
     /**
@@ -642,11 +666,24 @@ public final class Engine
       return m_aDelegate == null ? null : m_aDelegate.resolveText (aUri, sEncoding);
     }
 
+    /**
+     * The roots of the trees in a collection are stripped like documents (XSLT 3.0 section 4.4:
+     * "Any document containing a node that is returned by [...] collection"); other items are
+     * returned as they are.
+     */
     @Override
     @Nullable
     public ICommonsList <? extends IXdmItem> resolveCollection (@NonNull final ResourceUri aUri)
     {
-      return m_aDelegate == null ? null : m_aDelegate.resolveCollection (aUri);
+      final ICommonsList <? extends IXdmItem> aItems = m_aDelegate == null ? null : m_aDelegate.resolveCollection (aUri);
+      if (aItems == null || !m_bStrips)
+        return aItems;
+      final ICommonsList <IXdmItem> ret = new CommonsArrayList <> (aItems.size ());
+      for (final IXdmItem aItem : aItems)
+        ret.add (aItem instanceof final IXdmNode aNode && aNode.getParent () == null ? WhitespaceStripper.strip (aNode,
+                                                                                                                 m_aRules)
+                                                                                     : aItem);
+      return ret;
     }
 
     @Override
@@ -1093,10 +1130,7 @@ public final class Engine
   @NonNull
   public IXdmNode stripWhitespace (@NonNull final IXdmNode aDoc)
   {
-    final SpaceRules aRules = m_aSheet.getSpaceRules ();
-    if (aRules.isNoStripping ())
-      return aDoc;
-    return WhitespaceStripper.strip (aDoc, aRules);
+    return StrippingResolver.strip (aDoc, m_aSheet.getSpaceRules ());
   }
 
   /**
@@ -2630,6 +2664,24 @@ public final class Engine
   }
 
   /**
+   * Get the resolver of the documents and collections of a library package with its own available
+   * documents: the resolver of the request, with the whitespace stripping of the package. Created
+   * once per run and package.
+   *
+   * @param aScope
+   *        The available documents of the package. May not be <code>null</code>.
+   * @return The resolver, never <code>null</code>.
+   */
+  @NonNull
+  public IResourceResolver getDocumentResolver (@NonNull final DocumentScope aScope)
+  {
+    if (m_aScopeResolvers == null)
+      m_aScopeResolvers = new CommonsHashMap <> ();
+    return m_aScopeResolvers.computeIfAbsent (aScope,
+                                              k -> new StrippingResolver (m_aRequest.getResolver (), k.spaceRules ()));
+  }
+
+  /**
    * Load a document for document() (cached per run together with fn:doc, whitespace stripped).
    *
    * @param aCtx
@@ -2637,13 +2689,18 @@ public final class Engine
    * @param aUri
    *        The URI, possibly with a fragment identifier, with the reference as written and its base
    *        URI.
+   * @param aScope
+   *        The available documents of the library package that reads the document,
+   *        <code>null</code> for those of the top-level package.
    * @return The document (or the element identified by the fragment), or <code>null</code> if the
    *         fragment identifies nothing.
    * @throws XPathException
    *         FODC0002 if the document cannot be retrieved
    */
   @Nullable
-  public IXdmNode getDocument (@NonNull final XsltContext aCtx, @NonNull final ResourceUri aUri)
+  public IXdmNode getDocument (@NonNull final XsltContext aCtx,
+                               @NonNull final ResourceUri aUri,
+                               @Nullable final DocumentScope aScope)
   {
     final String sUri = aUri.absoluteUri ();
     String sDocUri = sUri;
@@ -2655,7 +2712,8 @@ public final class Engine
       sFragment = sUri.substring (nHash + 1);
     }
     IXdmNode aDoc;
-    final String sKey = "fn:doc#" + sDocUri;
+    // The same key as fn:doc, of the same package
+    final String sKey = aScope == null ? "fn:doc#" + sDocUri : "fn:doc#" + aScope.cacheScope () + sDocUri;
     final ICommonsMap <String, Object> aCache = m_aRootDyn.getRunCache ();
     if (aCache.get (sKey) instanceof final IXdmNode aCached)
       aDoc = aCached;
@@ -2670,12 +2728,14 @@ public final class Engine
           break;
         }
       if (aDoc != null)
-        aDoc = stripWhitespace (aDoc);
+        aDoc = StrippingResolver.strip (aDoc, aScope == null ? m_aSheet.getSpaceRules () : aScope.spaceRules ());
       else
       {
         final int nHrefHash = aUri.href ().indexOf ('#');
         final String sHref = nHrefHash >= 0 ? aUri.href ().substring (0, nHrefHash) : aUri.href ();
-        aDoc = m_aRootDyn.getResourceResolver ().resolveDocument (ResourceUri.of (sDocUri, sHref, aUri.baseUri ()));
+        final IResourceResolver aResolver = aScope == null ? m_aRootDyn.getResourceResolver ()
+                                                           : getDocumentResolver (aScope);
+        aDoc = aResolver.resolveDocument (ResourceUri.of (sDocUri, sHref, aUri.baseUri ()));
         if (aDoc == null)
           throw new XPathException ("FODC0002", "The document '" + sDocUri + "' cannot be retrieved");
       }
@@ -2707,11 +2767,33 @@ public final class Engine
   }
 
   /**
+   * Load a document for document() with the available documents of the top-level package: see
+   * {@link #getDocument(XsltContext, ResourceUri, DocumentScope)}.
+   *
+   * @param aCtx
+   *        Context.
+   * @param aUri
+   *        The URI, possibly with a fragment identifier.
+   * @return The document (or the element identified by the fragment), or <code>null</code> if the
+   *         fragment identifies nothing.
+   * @throws XPathException
+   *         FODC0002 if the document cannot be retrieved
+   */
+  @Nullable
+  public IXdmNode getDocument (@NonNull final XsltContext aCtx, @NonNull final ResourceUri aUri)
+  {
+    return getDocument (aCtx, aUri, null);
+  }
+
+  /**
    * Open a document for streamed processing with the resolver of the request, applying
    * xsl:strip-space while it is read.
    *
    * @param aUri
    *        The URI of the document.
+   * @param aScope
+   *        The available documents of the library package that reads the document,
+   *        <code>null</code> for those of the top-level package: whose xsl:strip-space applies.
    * @return The open reader, or <code>null</code> if the document is to be read in full (no
    *         resolver that streams it, a fragment identifier, or a document the reader does not
    *         stream).
@@ -2719,13 +2801,13 @@ public final class Engine
    *         FODC0002 if the document cannot be read
    */
   @Nullable
-  public XdmStreamReader openStreamedDocument (@NonNull final ResourceUri aUri)
+  public XdmStreamReader openStreamedDocument (@NonNull final ResourceUri aUri, @Nullable final DocumentScope aScope)
   {
     final String sAbsoluteUri = aUri.absoluteUri ();
     final IResourceResolver aResolver = m_aRequest.getResolver ();
     if (aResolver == null || sAbsoluteUri.indexOf ('#') >= 0)
       return null;
-    final SpaceRules aRules = m_aSheet.getSpaceRules ();
+    final SpaceRules aRules = aScope == null ? m_aSheet.getSpaceRules () : aScope.spaceRules ();
     try
     {
       return aResolver.openDocumentStream (aUri, aRules.isNoStripping () ? null : aRules::isStripped);
@@ -2739,6 +2821,22 @@ public final class Engine
       throw new XPathException ("FODC0002",
                                 "The document '" + sAbsoluteUri + "' cannot be retrieved: " + ex.getMessage ());
     }
+  }
+
+  /**
+   * Open a document for streamed processing with the available documents of the top-level package:
+   * see {@link #openStreamedDocument(ResourceUri, DocumentScope)}.
+   *
+   * @param aUri
+   *        The URI of the document.
+   * @return The open reader, or <code>null</code> if the document is to be read in full.
+   * @throws XPathException
+   *         FODC0002 if the document cannot be read
+   */
+  @Nullable
+  public XdmStreamReader openStreamedDocument (@NonNull final ResourceUri aUri)
+  {
+    return openStreamedDocument (aUri, null);
   }
 
   /**

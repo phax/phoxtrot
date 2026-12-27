@@ -131,6 +131,23 @@ public final class SpaceRules
   }
 
   /**
+   * Check whether these rules strip the same whitespace text nodes as others: both strip nothing, or
+   * both have the same rules in the same order. Rules that differ only in a way that does not change
+   * the result (another import precedence, say) count as different, which only means that documents
+   * are read once more.
+   *
+   * @param aOther
+   *        The other rules. May not be <code>null</code>.
+   * @return <code>true</code> if a document stripped by either set of rules is the same.
+   */
+  public boolean isSameStripping (@NonNull final SpaceRules aOther)
+  {
+    if (isNoStripping () && aOther.isNoStripping ())
+      return true;
+    return m_aRules.equals (aOther.m_aRules);
+  }
+
+  /**
    * Get all rules in the order they were added.
    *
    * @return All rules (do not modify).

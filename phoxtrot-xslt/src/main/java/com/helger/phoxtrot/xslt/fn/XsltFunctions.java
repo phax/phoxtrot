@@ -38,14 +38,17 @@ import com.helger.phoxtrot.xpath.context.StaticContext;
 import com.helger.phoxtrot.xpath.eval.NodeSorter;
 import com.helger.phoxtrot.xpath.fn.FnAccessor;
 import com.helger.phoxtrot.xpath.fn.FnContext;
+import com.helger.phoxtrot.xpath.fn.FnResource;
 import com.helger.phoxtrot.xpath.fn.FnUri;
 import com.helger.phoxtrot.xpath.fn.FunctionLibrary;
+import com.helger.phoxtrot.xpath.fn.IXPathFunction;
 import com.helger.phoxtrot.xpath.ops.Atomizer;
 import com.helger.phoxtrot.xpath.value.EAtomicType;
 import com.helger.phoxtrot.xpath.value.XdmAtomic;
 import com.helger.phoxtrot.xpath.value.XdmSequence;
 import com.helger.phoxtrot.xslt.compile.XsltElementSpecs;
 import com.helger.phoxtrot.xslt.compile.XsltExtensionRegistry;
+import com.helger.phoxtrot.xslt.model.DocumentScope;
 import com.helger.phoxtrot.xslt.runtime.Engine;
 import com.helger.phoxtrot.xslt.runtime.NamespaceFixup;
 import com.helger.phoxtrot.xslt.runtime.NodeCopier;
@@ -477,6 +480,9 @@ public final class XsltFunctions
    *        Dynamic context of the call.
    * @param aArgs
    *        The URI references and the optional base node.
+   * @param aScope
+   *        The available documents of the library package of the call,
+   *        <code>null</code> for those of the top-level package.
    * @return The documents (or fragment nodes), sorted and deduplicated.
    * @throws XPathException
    *         XTDE1162 if a relative reference has no base URI to be resolved
@@ -485,7 +491,9 @@ public final class XsltFunctions
    *         retrieved.
    */
   @NonNull
-  private static XdmSequence _document (@NonNull final DynamicContext aCtx, @NonNull final List <XdmSequence> aArgs)
+  private static XdmSequence _document (@NonNull final DynamicContext aCtx,
+                                         @NonNull final List <XdmSequence> aArgs,
+                                         @Nullable final DocumentScope aScope)
   {
     final XsltContext aXCtx = _xslt (aCtx, "document");
     final Engine aEngine = aXCtx.getEngine ();
@@ -521,7 +529,7 @@ public final class XsltFunctions
         {
           throw new XPathException ("FODC0005", "Invalid URI '" + sTrimmed + "' in document()");
         }
-        final IXdmNode aDoc = aEngine.getDocument (aXCtx, ResourceUri.of (sUri, sTrimmed, sBase));
+        final IXdmNode aDoc = aEngine.getDocument (aXCtx, ResourceUri.of (sUri, sTrimmed, sBase), aScope);
         if (aDoc != null)
           aResult.add (aDoc);
       }
@@ -925,6 +933,27 @@ public final class XsltFunctions
   }
 
   /**
+   * Register <code>document()</code>, <code>fn:doc</code>, <code>fn:doc-available</code> and
+   * <code>fn:collection</code> again in the function library of a library package that has its own
+   * available documents (XSLT 3.0 section 4.4), so that the calls in that package read and cache
+   * their documents with the package's whitespace stripping.
+   *
+   * @param aLib
+   *        The function library of the package. May not be <code>null</code>.
+   * @param aScope
+   *        The available documents of the package. May not be <code>null</code>.
+   */
+  public static void registerDocumentScope (@NonNull final FunctionLibrary aLib, @NonNull final DocumentScope aScope)
+  {
+    final IXPathFunction aDocument = (aCtx, aArgs) -> _document (aCtx, aArgs, aScope);
+    aLib.register (NS, "document", "(item()*) as node()*", aDocument);
+    aLib.register (NS, "document", "(item()*, node()) as node()*", aDocument);
+    FnResource.registerDocumentFunctions (aLib,
+                                          aCtx -> _xslt (aCtx, "doc").getEngine ().getDocumentResolver (aScope),
+                                          aScope.cacheScope ());
+  }
+
+  /**
    * Register the XSLT functions available during a transformation (including
    * the static ones).
    *
@@ -937,8 +966,9 @@ public final class XsltFunctions
     aLib.register (NS, "current", "() as item()", FnContext.XSLT_CURRENT, true);
     aLib.register (NS, "key", "(xs:string, xs:anyAtomicType*) as node()*", XsltFunctions::_key, true);
     aLib.register (NS, "key", "(xs:string, xs:anyAtomicType*, node()) as node()*", XsltFunctions::_key);
-    aLib.register (NS, "document", "(item()*) as node()*", XsltFunctions::_document);
-    aLib.register (NS, "document", "(item()*, node()) as node()*", XsltFunctions::_document);
+    final IXPathFunction aDocument = (aCtx, aArgs) -> _document (aCtx, aArgs, null);
+    aLib.register (NS, "document", "(item()*) as node()*", aDocument);
+    aLib.register (NS, "document", "(item()*, node()) as node()*", aDocument);
     // A dynamic call (regex-group#1) has no captured substrings (XSLT 3.0
     // section 5.3.4), whatever xsl:analyze-string encloses the call
     aLib.register (NS,

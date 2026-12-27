@@ -68,6 +68,7 @@ import com.helger.phoxtrot.xslt.instr.SequenceConstructor;
 import com.helger.phoxtrot.xslt.instr.LocalVariable;
 import com.helger.phoxtrot.xslt.model.AttributeSet;
 import com.helger.phoxtrot.xslt.model.CompiledStylesheet;
+import com.helger.phoxtrot.xslt.model.DocumentScope;
 import com.helger.phoxtrot.xslt.model.EOnNoMatch;
 import com.helger.phoxtrot.xslt.model.KeyDefinition;
 import com.helger.phoxtrot.xslt.model.Mode;
@@ -249,6 +250,8 @@ public final class StylesheetCompiler
   // The namespace declarations of the literal result elements, one map per content in declaration order
   private final ICommonsMap <List <Map.Entry <String, String>>, ICommonsOrderedMap <String, String>> m_aLiteralNamespaces = new CommonsHashMap <> ();
   private final ICommonsMap <PackageUnit, FunctionLibrary> m_aUnitLibraries = new CommonsHashMap <> ();
+  // The xsl:strip-space and xsl:preserve-space declarations of the library packages that have any
+  private final ICommonsMap <PackageUnit, SpaceRules> m_aUnitSpaceRules = new CommonsHashMap <> ();
   private final ICommonsMap <XslElement, FunctionLibrary> m_aDeclLibraries = new CommonsHashMap <> ();
   private final ICommonsMap <XslElement, XdmQName> m_aOriginalNames = new CommonsHashMap <> ();
   private final ICommonsMap <XdmQName, VariableDef> m_aLastGlobals = new CommonsHashMap <> ();
@@ -775,6 +778,34 @@ public final class StylesheetCompiler
   }
 
   /**
+   * Give a library package that strips whitespace differently from the
+   * top-level package its own available documents (XSLT 3.0 section 4.4: its
+   * xsl:strip-space and xsl:preserve-space declarations affect only the
+   * documents read by document(), <code>fn:doc</code>,
+   * <code>fn:collection</code> and xsl:source-document appearing in it):
+   * those functions are registered again in its function library with a
+   * {@link DocumentScope}, which the package's xsl:source-document finds in
+   * the compiled stylesheet. A package that strips as the top-level package
+   * does keeps the functions of the stylesheet library, so a stylesheet whose
+   * packages agree pays nothing for it.
+   *
+   * @param aUnit
+   *        A library package.
+   * @param aLib
+   *        Its function library.
+   */
+  private void _registerDocumentScope (@NonNull final PackageUnit aUnit, @NonNull final FunctionLibrary aLib)
+  {
+    final SpaceRules aOwn = m_aUnitSpaceRules.get (aUnit);
+    final SpaceRules aRules = aOwn != null ? aOwn : new SpaceRules ();
+    if (aRules.isSameStripping (m_aStylesheet.getSpaceRules ()))
+      return;
+    final DocumentScope aScope = new DocumentScope (aRules, "{" + m_aPackages.getUnits ().indexOf (aUnit) + "}");
+    XsltFunctions.registerDocumentScope (aLib, aScope);
+    m_aStylesheet.documentScopes ().put (aUnit, aScope);
+  }
+
+  /**
    * Build the function libraries that differ from the stylesheet-wide one. In
    * a multi-package compilation every package gets a child library, registered
    * as its scope with the package model, in which the functions the package
@@ -810,7 +841,10 @@ public final class StylesheetCompiler
             aLib.registerParsed (aFunc.getName (), aSig.paramTypes (), aSig.returnType (), aFunc, true);
           }
         if (aUnit != m_aPackages.getPrincipal ())
+        {
           _restrictLookupInUsedPackage (aUnit, aLib);
+          _registerDocumentScope (aUnit, aLib);
+        }
         m_aUnitLibraries.put (aUnit, aLib);
       }
     for (final Map.Entry <XslElement, UserFunction> aEntry : m_aOriginalFunctions.entrySet ())
@@ -1884,12 +1918,29 @@ public final class StylesheetCompiler
   }
 
   /**
+   * @param aEl
+   *        An xsl:strip-space or xsl:preserve-space declaration.
+   * @return The rules of the package it is written in: those of the stylesheet
+   *         for the top-level package, else those of the library package
+   *         (created on first use).
+   */
+  @NonNull
+  private SpaceRules _getSpaceRulesFor (@NonNull final XslElement aEl)
+  {
+    if (!m_aPackages.isMultiPackage () || m_aPackages.isInPrincipal (aEl))
+      return m_aStylesheet.getSpaceRules ();
+    return m_aUnitSpaceRules.computeIfAbsent (m_aPackages.getUnit (aEl), k -> new SpaceRules ());
+  }
+
+  /**
    * Add the whitespace stripping rules of an xsl:strip-space or
    * xsl:preserve-space declaration (XSLT 3.0 section 4.4.2), one per name test
    * in the elements attribute: <code>*</code>, <code>*:local</code>,
    * <code>prefix:*</code>, <code>Q{uri}*</code> or an EQName. An unprefixed
    * name is put into the namespace of an inherited xpath-default-namespace
-   * (section 5.1.2). Each rule carries the declaration's import precedence.
+   * (section 5.1.2). Each rule carries the declaration's import precedence and
+   * goes into the rules of the package the declaration is written in (section
+   * 4.4).
    *
    * @param aEl
    *        The declaration.
@@ -1934,7 +1985,8 @@ public final class StylesheetCompiler
                 aName = new XdmQName (sXpathDefault.trim (), aName.localName ());
               aRule = new SpaceRules.Rule (aName.namespaceUri (), aName.localName (), false, false, bStrip, aEl.getPrecedence ());
             }
-      for (final SpaceRules.Rule aOther : m_aStylesheet.getSpaceRules ().rules ())
+      final SpaceRules aRules = _getSpaceRulesFor (aEl);
+      for (final SpaceRules.Rule aOther : aRules.rules ())
         if (aOther.strip () != bStrip &&
             aOther.precedence () == aRule.precedence () &&
             aOther.namespaceUri ().equals (aRule.namespaceUri ()) &&
@@ -1942,7 +1994,7 @@ public final class StylesheetCompiler
             aOther.anyNamespace () == aRule.anyNamespace () &&
             aOther.anyLocalName () == aRule.anyLocalName ())
           throw XsltException.at (aEl, "XTSE0270", "Conflicting xsl:strip-space and xsl:preserve-space for '" + sToken + "'");
-      m_aStylesheet.getSpaceRules ().addRule (aRule);
+      aRules.addRule (aRule);
     }
   }
 
@@ -2089,11 +2141,9 @@ public final class StylesheetCompiler
       }
       case "key" -> _compileKey (aEl);
       case "output" -> _compileOutput (aEl);
-      case "strip-space" -> _compileSpace (aEl, true);
-      case "preserve-space" -> _compileSpace (aEl, false);
       case "attribute-set" -> _compileAttributeSet (aEl);
       case "global-context-item" -> _compileGlobalContextItem (aEl);
-      case "decimal-format", "namespace-alias", "mode", "include", "import" ->
+      case "decimal-format", "namespace-alias", "mode", "include", "import", "strip-space", "preserve-space" ->
       {
         // handled before
       }
@@ -2502,6 +2552,9 @@ public final class StylesheetCompiler
           case "namespace-alias" -> _prepareNamespaceAlias (aEl);
           case "decimal-format" -> aDecimalFormats.add (aEl);
           case "variable", "param" -> _prepareGlobal (aEl);
+          // Before the package function scopes, which depend on them
+          case "strip-space" -> _compileSpace (aEl, true);
+          case "preserve-space" -> _compileSpace (aEl, false);
           default ->
           {
             // later
