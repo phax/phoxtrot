@@ -360,6 +360,54 @@ final class XsdSimpleTypeValidator
   }
 
   /**
+   * Whether a value of the type can hold an xs:QName or xs:NOTATION value: an
+   * atomic type of such a primitive, a list of such items or a union with
+   * such a member. Beyond {@link #MAX_DEPTH} the answer is <code>true</code>,
+   * which only takes the general path.
+   */
+  private static boolean _mayHoldQNameRecursive (@Nullable final XsdSimpleType aType, final int nDepth)
+  {
+    if (aType == null)
+      return false;
+    if (nDepth > MAX_DEPTH)
+      return true;
+    switch (aType.m_eVariety)
+    {
+      case ATOMIC:
+      {
+        final EAtomicType ePrim = aType.resolvePrim ();
+        return ePrim == EAtomicType.QNAME || ePrim == EAtomicType.NOTATION;
+      }
+      case LIST:
+        return _mayHoldQNameRecursive (aType.m_aItem, nDepth + 1);
+      case UNION:
+        for (final XsdSimpleType aMember : aType.m_aMembers)
+          if (_mayHoldQNameRecursive (aMember, nDepth + 1))
+            return true;
+        return false;
+      default:
+        return false;
+    }
+  }
+
+  /**
+   * @param aFacets
+   *        The facets with the enumeration.
+   * @param aItems
+   *        The items of the list value.
+   * @param aItem
+   *        The item type; may be <code>null</code>.
+   * @param aAt
+   *        The instance node for QName/NOTATION prefixes; may be
+   *        <code>null</code>.
+   * @param bQNames
+   *        Whether an item can be a QName, which is then compared as an
+   *        expanded name with the enumeration entry read in its own
+   *        namespaces, so equal lexicals are not enough.
+   * @param nDepth
+   *        The current nesting depth.
+   * @param eVersion
+   *        The XSD version of the schema.
    * @return <code>true</code> if the list value items equal one of the
    *         enumerated lists item by item in the value space of the item type
    *         (without an item type the lexical comparison of the caller stays).
@@ -367,22 +415,29 @@ final class XsdSimpleTypeValidator
   private static boolean _listEnumMatch (@NonNull final XsdFacetSet aFacets,
                                          @NonNull final ICommonsList <String> aItems,
                                          @Nullable final XsdSimpleType aItem,
+                                         @Nullable final IXdmNode aAt,
+                                         final boolean bQNames,
                                          final int nDepth,
                                          @NonNull final EXsdVersion eVersion)
   {
     if (aItem == null)
       return false;
-    for (final String sEnum : aFacets.m_aEnumeration)
+    for (int nEnum = 0; nEnum < aFacets.m_aEnumeration.size (); nEnum++)
     {
-      final ICommonsList <String> aEnumItems = XsdLexHelper.xmlFields (sEnum);
+      final ICommonsList <String> aEnumItems = XsdLexHelper.xmlFields (aFacets.m_aEnumeration.get (nEnum));
       if (aEnumItems.size () != aItems.size ())
         continue;
+      final IXdmNode aEnumScope = bQNames && nEnum < aFacets.m_aEnumScope.size () ? aFacets.m_aEnumScope.get (nEnum)
+                                                                                  : null;
       boolean bEqual = true;
       for (int i = 0; i < aEnumItems.size (); i++)
       {
         final String sE = aEnumItems.get (i);
         final String sI = aItems.get (i);
-        if (!sE.equals (sI) && !_valuesEqualRecursive (aItem, sI, aItem, sE, nDepth + 1, eVersion))
+        // Fast path: equal lexicals are equal values, unless a prefix is read
+        // with other namespaces
+        if ((bQNames || !sE.equals (sI)) &&
+            !_valuesEqualRecursive (aItem, sI, aAt, aItem, sE, aEnumScope, nDepth + 1, eVersion))
         {
           bEqual = false;
           break;
@@ -467,6 +522,10 @@ final class XsdSimpleTypeValidator
                                            @NonNull final EXsdVersion eVersion)
   {
     final ICommonsList <String> aItems = XsdLexHelper.xmlFields (sValue);
+    // Items that can be QNames are compared as expanded names where the
+    // namespaces of the instance are known (Datatypes 1.1 section 3.3.18), not
+    // by their lexicals
+    final boolean bQNames = aAt != null && _mayHoldQNameRecursive (aType.m_aItem, nDepth + 1);
     // Every restriction step's facets apply (a derived list must still honour
     // the base's, e.g. the built-in list types' minLength 1); item checks run
     // once against the resolved item type
@@ -477,18 +536,25 @@ final class XsdSimpleTypeValidator
       if (n > MAX_CHAIN)
         throw _tooDeep ();
       XsdFacetValidator.checkListLength (s.m_aFacets, aItems.size ());
-      try
+      if (bQNames && s.m_aFacets.m_bHasEnum)
       {
-        XsdFacetValidator.checkPatternEnumIn (s.m_aFacets, sValue, EAtomicType.STRING, aAt);
+        XsdFacetValidator.checkPatternIn (s.m_aFacets, sValue);
+        if (!_listEnumMatch (s.m_aFacets, aItems, aType.m_aItem, aAt, true, nDepth, eVersion))
+          throw XsdFacetValidator.enumerationError (sValue);
       }
-      catch (final XsdInvalidException ex)
-      {
-        // The patterns passed (they are checked first); the enumeration
-        // compares values, so "01 2" is the enumerated "1 2" of an xs:int list
-        if (!"cvc-enumeration-valid".equals (ex.getError ().code ()) ||
-            !_listEnumMatch (s.m_aFacets, aItems, aType.m_aItem, nDepth, eVersion))
-          throw ex;
-      }
+      else
+        try
+        {
+          XsdFacetValidator.checkPatternEnumIn (s.m_aFacets, sValue, EAtomicType.STRING, aAt);
+        }
+        catch (final XsdInvalidException ex)
+        {
+          // The patterns passed (they are checked first); the enumeration
+          // compares values, so "01 2" is the enumerated "1 2" of an xs:int list
+          if (!"cvc-enumeration-valid".equals (ex.getError ().code ()) ||
+              !_listEnumMatch (s.m_aFacets, aItems, aType.m_aItem, aAt, false, nDepth, eVersion))
+            throw ex;
+        }
       if (s.m_aAssertions.isNotEmpty ())
         bHasAsserts = true;
       s = s.m_aBase;
@@ -602,7 +668,7 @@ final class XsdSimpleTypeValidator
           throw ex;
         }
       }
-      if (aStep.m_aFacets.m_bHasEnum && !_unionEnumMatch (aStep, sValue, aAccepting, nDepth, eVersion))
+      if (aStep.m_aFacets.m_bHasEnum && !_unionEnumMatch (aStep, sValue, aAt, aAccepting, nDepth, eVersion))
         throw XsdFacetValidator.enumerationError (sValue);
       if (aStep.m_aAssertions.isNotEmpty ())
       {
@@ -830,10 +896,15 @@ final class XsdSimpleTypeValidator
    *        The type of the first lexical.
    * @param sA
    *        The first raw lexical.
+   * @param aAtA
+   *        The node whose namespaces a QName in the first lexical is read
+   *        with; <code>null</code> to compare QNames by their lexicals.
    * @param aTypeB
    *        The type of the second lexical.
    * @param sB
    *        The second raw lexical.
+   * @param aAtB
+   *        The same for the second lexical.
    * @param nDepth
    *        The current nesting depth.
    * @param eVersion
@@ -845,8 +916,10 @@ final class XsdSimpleTypeValidator
    */
   private static boolean _valuesEqualRecursive (@NonNull final XsdSimpleType aTypeA,
                                                 @NonNull final String sA,
+                                                @Nullable final IXdmNode aAtA,
                                                 @NonNull final XsdSimpleType aTypeB,
                                                 @NonNull final String sB,
+                                                @Nullable final IXdmNode aAtB,
                                                 final int nDepth,
                                                 @NonNull final EXsdVersion eVersion)
   {
@@ -855,12 +928,12 @@ final class XsdSimpleTypeValidator
     if (aTypeA.m_eVariety == EXsdVariety.UNION)
     {
       final XsdSimpleType aMember = _firstMember (aTypeA, sA, eVersion);
-      return aMember != null && _valuesEqualRecursive (aMember, sA, aTypeB, sB, nDepth + 1, eVersion);
+      return aMember != null && _valuesEqualRecursive (aMember, sA, aAtA, aTypeB, sB, aAtB, nDepth + 1, eVersion);
     }
     if (aTypeB.m_eVariety == EXsdVariety.UNION)
     {
       final XsdSimpleType aMember = _firstMember (aTypeB, sB, eVersion);
-      return aMember != null && _valuesEqualRecursive (aTypeA, sA, aMember, sB, nDepth + 1, eVersion);
+      return aMember != null && _valuesEqualRecursive (aTypeA, sA, aAtA, aMember, sB, aAtB, nDepth + 1, eVersion);
     }
     final boolean bListA = aTypeA.m_eVariety == EXsdVariety.LIST;
     final boolean bListB = aTypeB.m_eVariety == EXsdVariety.LIST;
@@ -879,7 +952,14 @@ final class XsdSimpleTypeValidator
             return false;
           continue;
         }
-        if (!_valuesEqualRecursive (aTypeA.m_aItem, aFA.get (i), aTypeB.m_aItem, aFB.get (i), nDepth + 1, eVersion))
+        if (!_valuesEqualRecursive (aTypeA.m_aItem,
+                                     aFA.get (i),
+                                     aAtA,
+                                     aTypeB.m_aItem,
+                                     aFB.get (i),
+                                     aAtB,
+                                     nDepth + 1,
+                                     eVersion))
           return false;
       }
       return true;
@@ -891,8 +971,8 @@ final class XsdSimpleTypeValidator
       final ICommonsList <String> aItems = XsdLexHelper.xmlFields (bListA ? sA : sB);
       if (aItems.size () != 1 || aList.m_aItem == null)
         return false;
-      return bListA ? _valuesEqualRecursive (aList.m_aItem, aItems.get (0), aTypeB, sB, nDepth + 1, eVersion)
-                    : _valuesEqualRecursive (aTypeA, sA, aList.m_aItem, aItems.get (0), nDepth + 1, eVersion);
+      return bListA ? _valuesEqualRecursive (aList.m_aItem, aItems.get (0), aAtA, aTypeB, sB, aAtB, nDepth + 1, eVersion)
+                    : _valuesEqualRecursive (aTypeA, sA, aAtA, aList.m_aItem, aItems.get (0), aAtB, nDepth + 1, eVersion);
     }
     final EAtomicType ePrimA = aTypeA.resolvePrim ();
     final EAtomicType ePrimB = aTypeB.resolvePrim ();
@@ -900,6 +980,11 @@ final class XsdSimpleTypeValidator
       return false;
     final String sNA = XsdWhiteSpace.apply (aTypeA.effectiveWhiteSpace (), sA);
     final String sNB = XsdWhiteSpace.apply (aTypeB.effectiveWhiteSpace (), sB);
+    // The value of an xs:QName or xs:NOTATION is an expanded name (Datatypes
+    // 1.1 section 3.3.18): with the namespaces of both sides at hand, the
+    // prefixes are resolved, and equal lexicals need not be equal values
+    if (aAtA != null && aAtB != null && (ePrimA == EAtomicType.QNAME || ePrimA == EAtomicType.NOTATION))
+      return XsdNodes.resolveQName (aAtA, sNA).equals (XsdNodes.resolveQName (aAtB, sNB));
     // Fast path: equal normalised lexicals of one primitive are one value
     if (sNA.equals (sNB))
       return true;
@@ -918,6 +1003,11 @@ final class XsdSimpleTypeValidator
    *        The union step that carries the enumeration.
    * @param sValue
    *        The value as given to the union.
+   * @param aAt
+   *        The instance node for QName/NOTATION prefixes; may be
+   *        <code>null</code>. With it a QName value is compared as an expanded
+   *        name with the literal read in the namespaces of its enumeration
+   *        facet (Datatypes 1.1 section 3.3.18).
    * @param aAccepting
    *        The member that accepted the value.
    * @param nDepth
@@ -928,19 +1018,28 @@ final class XsdSimpleTypeValidator
    */
   private static boolean _unionEnumMatch (@NonNull final XsdSimpleType aStep,
                                           @NonNull final String sValue,
+                                          @Nullable final IXdmNode aAt,
                                           @NonNull final XsdSimpleType aAccepting,
                                           final int nDepth,
                                           @NonNull final EXsdVersion eVersion)
   {
+    final XsdFacetSet aFacets = aStep.m_aFacets;
+    final boolean bQNames = aAt != null && _mayHoldQNameRecursive (aStep, nDepth + 1);
     // Fast path: a literal spelled like the value has the same first member
     // and the same value, without validating the literals against the members
-    for (final String sEnum : aStep.m_aFacets.m_aEnumeration)
-      if (sEnum.equals (sValue))
-        return true;
-    for (final String sEnum : aStep.m_aFacets.m_aEnumeration)
+    // - unless a QName prefix in it is read with other namespaces
+    if (!bQNames)
+      for (final String sEnum : aFacets.m_aEnumeration)
+        if (sEnum.equals (sValue))
+          return true;
+    for (int nEnum = 0; nEnum < aFacets.m_aEnumeration.size (); nEnum++)
     {
+      final String sEnum = aFacets.m_aEnumeration.get (nEnum);
+      final IXdmNode aEnumScope = bQNames && nEnum < aFacets.m_aEnumScope.size () ? aFacets.m_aEnumScope.get (nEnum)
+                                                                                  : null;
       final XsdSimpleType aEnumMember = _firstMember (aStep, sEnum, eVersion);
-      if (aEnumMember != null && _valuesEqualRecursive (aAccepting, sValue, aEnumMember, sEnum, nDepth + 1, eVersion))
+      if (aEnumMember != null &&
+          _valuesEqualRecursive (aAccepting, sValue, aAt, aEnumMember, sEnum, aEnumScope, nDepth + 1, eVersion))
         return true;
     }
     return false;
@@ -1063,7 +1162,7 @@ final class XsdSimpleTypeValidator
                              @NonNull final String sFixed,
                              @NonNull final EXsdVersion eVersion)
   {
-    return _valuesEqualRecursive (aType, sContent, aType, sFixed, 0, eVersion);
+    return _valuesEqualRecursive (aType, sContent, null, aType, sFixed, null, 0, eVersion);
   }
 
   /**

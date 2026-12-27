@@ -21,6 +21,7 @@ import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.CommonsHashSet;
 import com.helger.collection.commons.ICommonsList;
 import com.helger.collection.commons.ICommonsSet;
+import com.helger.phoxtrot.xdm.IXdmNode;
 
 /**
  * The constraining facets declared at one restriction step of a simple type
@@ -47,6 +48,13 @@ final class XsdFacetSet
    * xs:QName/xs:NOTATION-based type.
    */
   ICommonsList <String> m_aEnumQName = new CommonsArrayList <> ();
+  /**
+   * The namespaces in scope at each enumeration entry (an element of its own,
+   * {@link XsdNodes#namespaceScopeOf}, shared by the entries of one
+   * restriction that declare none themselves), one per entry: a QName in a
+   * list or union value is compared with them as an expanded name.
+   */
+  ICommonsList <IXdmNode> m_aEnumScope = new CommonsArrayList <> ();
   boolean m_bHasEnum;
 
   int m_nLength;
@@ -116,6 +124,7 @@ final class XsdFacetSet
     ret.m_aPatternSrc = m_aPatternSrc.getClone ();
     ret.m_aEnumeration = m_aEnumeration.getClone ();
     ret.m_aEnumQName = m_aEnumQName.getClone ();
+    ret.m_aEnumScope = m_aEnumScope.getClone ();
     ret.m_bHasEnum = m_bHasEnum;
     ret.m_nLength = m_nLength;
     ret.m_nMinLength = m_nMinLength;
