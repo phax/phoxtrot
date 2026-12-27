@@ -17,9 +17,11 @@
 package com.helger.phoxtrot.xdm;
 
 import java.io.BufferedInputStream;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.SequenceInputStream;
 import java.net.URI;
 import java.nio.charset.Charset;
 import java.nio.charset.CharsetDecoder;
@@ -977,6 +979,15 @@ public final class XdmStreamReader implements AutoCloseable
     aBIS.mark (MAX_DECLARATION_BYTES);
     final byte [] aHead = aBIS.readNBytes (MAX_DECLARATION_BYTES);
     aBIS.reset ();
+    // The encoding name is checked, and a version number 1.x other than 1.0 and 1.1 is read as 1.0
+    // (XML 1.0 section 2.8), where the StAX parser refuses it
+    final byte [] aReplacedHead = XmlDeclaration.getReplacedHead (aHead, 0, aHead.length);
+    InputStream aIn = aBIS;
+    if (aReplacedHead != null)
+    {
+      aBIS.skipNBytes (aReplacedHead.length);
+      aIn = new SequenceInputStream (new ByteArrayInputStream (aReplacedHead), aBIS);
+    }
     final boolean bUtf8Bom = aHead.length >= UTF8_BOM.length &&
                              Arrays.equals (aHead, 0, UTF8_BOM.length, UTF8_BOM, 0, UTF8_BOM.length);
     final Charset aCharset = _getAliasCharset (sEncoding != null ? sEncoding
@@ -986,15 +997,15 @@ public final class XdmStreamReader implements AutoCloseable
     if (aCharset != null && (!bUtf8Bom || aCharset.equals (StandardCharsets.UTF_8)))
     {
       if (bUtf8Bom)
-        aBIS.skipNBytes (UTF8_BOM.length);
+        aIn.skipNBytes (UTF8_BOM.length);
       // Replaced as by the Java reader of the SAX parser, so that both read the same characters
       final CharsetDecoder aDecoder = aCharset.newDecoder ()
                                               .onMalformedInput (CodingErrorAction.REPLACE)
                                               .onUnmappableCharacter (CodingErrorAction.REPLACE);
-      return aFactory.createXMLStreamReader (sSystemId, new InputStreamReader (aBIS, aDecoder));
+      return aFactory.createXMLStreamReader (sSystemId, new InputStreamReader (aIn, aDecoder));
     }
-    return sEncoding != null ? aFactory.createXMLStreamReader (aBIS, sEncoding)
-                             : aFactory.createXMLStreamReader (sSystemId, aBIS);
+    return sEncoding != null ? aFactory.createXMLStreamReader (aIn, sEncoding)
+                             : aFactory.createXMLStreamReader (sSystemId, aIn);
   }
 
   /**
@@ -1043,7 +1054,7 @@ public final class XdmStreamReader implements AutoCloseable
     try
     {
       if (aSource.getCharacterStream () != null)
-        aReader = aFactory.createXMLStreamReader (sSystemId, aSource.getCharacterStream ());
+        aReader = aFactory.createXMLStreamReader (sSystemId, new XmlDeclarationReader (aSource.getCharacterStream ()));
       else
       {
         InputStream aIS = aSource.getByteStream ();
