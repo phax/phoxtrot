@@ -407,7 +407,13 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   text value templates; the XSLT rules are in `Avt` (first item), `NodeInstructions._compileValueOf`,
   `NumberInstruction` (NaN), `SortKeyDef`, `Engine` keys (`KeyDefinition.isXslt10`, string comparison), the XTSE0680
   check, `XsltTransformer._detectMethod` (no default xhtml) and `XsltStreamability._instr` (roaming and free-ranging).
-  The XPath 1.0 operator semantics stay in `XPathOperators`/`AtomicComparator`/`SequenceTypeMatcher`. XSLT30 harness:
+  The XPath 1.0 operator semantics stay in `XPathOperators`/`AtomicComparator`/`SequenceTypeMatcher`. The argument
+  conversions of the mode (XPath 3.1 section 3.1.5.2: first item, `fn:string` for `xs:string`/`xs:string?`, `fn:number`
+  for `xs:double`/`xs:double?` only, never for `xs:numeric`) apply only to static calls of functions whose
+  `IXPathFunction.isXPath10ArgumentConversion` is true (`XPathOperators.isXPath10StaticCall`; stylesheet functions answer
+  false, XSLT 3.0 section 10.3.2), never to dynamic calls, partial application, implicit calls (`fn:for-each`) or results
+  (`XPathEvaluator.callFunction`); every XSLT conversion to a declared type (variables, parameters, template, function
+  and accumulator results) calls `SequenceTypeMatcher.convert (..., false)` (XSLT 3.0 section 5.2). XSLT30 harness:
   `-Dxslt30.backwardsCompatible=true` (out dir `phoxtrot-xslt-conformance/target/backwards`, accepted file
   `xslt30-backwards.md`; together with another claim it writes to `<that dir>-backwards` and is no gate). The default
   run must keep claiming no backwards compatibility. QT3 sets XPath 1.0 compatibility mode per case for

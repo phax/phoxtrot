@@ -48,9 +48,9 @@ import com.helger.phoxtrot.xpath.value.XdmSequence;
  * <li>Then the value must match the type, including its cardinality
  * (<code>?</code>, <code>*</code>, <code>+</code> or exactly one), otherwise
  * the call fails with XPTY0004 before the implementation runs.</li>
- * <li>In XPath 1.0 compatibility mode (see
- * {@link com.helger.phoxtrot.xpath.context.StaticContext#setXPath10Compatibility(boolean)})
- * the XPath 1.0 rules come first: for an expected single atomic value only the
+ * <li>In a static call in XPath 1.0 compatibility mode (see
+ * {@link com.helger.phoxtrot.xpath.context.StaticContext#setXPath10Compatibility(boolean)}, and
+ * {@link #isXPath10ArgumentConversion()}) the XPath 1.0 rules come first: for an expected single atomic value only the
  * first item is used, and it is converted with <code>fn:string</code> for
  * <code>xs:string</code> and with <code>fn:number</code> for
  * <code>xs:double</code>.</li>
@@ -116,6 +116,22 @@ public interface IXPathFunction
   default boolean isRunIndependent (@NonNull final DynamicContext aCtx)
   {
     return false;
+  }
+
+  /**
+   * Are the arguments of a static call of this function converted with the conversions of XPath
+   * 1.0 compatibility mode when the call is evaluated in that mode (XPath 3.1 section 3.1.5.2)?
+   * This default is <code>true</code>. A stylesheet function answers <code>false</code>: XSLT 3.0
+   * section 10.3.2 converts its arguments with XPath 1.0 compatibility mode set to false. Dynamic
+   * calls never use the mode, whatever this method says.
+   *
+   * @return <code>true</code> if static calls in XPath 1.0 compatibility mode convert the
+   *         arguments with its rules.
+   * @since 0.6.2
+   */
+  default boolean isXPath10ArgumentConversion ()
+  {
+    return true;
   }
 
   /**

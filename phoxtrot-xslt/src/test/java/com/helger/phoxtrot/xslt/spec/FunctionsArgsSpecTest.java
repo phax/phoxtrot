@@ -87,4 +87,85 @@ public final class FunctionsArgsSpecTest
       err ("system-property#1 dynamic call", _val ("system-property#1(1)"), SRC, "XPTY0004"),
       err ("upper-case#1 dynamic call", _val ("let $f := upper-case#1 return $f(1)"), SRC, "XPTY0004"));
   }
+
+  private static String _val10 (final String sSelect)
+  {
+    return "<xsl:stylesheet version=\"1.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\">\n" +
+           "<xsl:output method=\"text\"/><xsl:key name=\"k\" match=\"i\" use=\".\"/>\n" +
+           "<xsl:template match=\"/\">[<xsl:value-of select=\"" +
+           sSelect +
+           "\"/>]</xsl:template></xsl:stylesheet>";
+  }
+
+  /**
+   * XPath 1.0 compatibility mode converts the arguments of static calls only, of the XSLT-defined
+   * functions as of the F&amp;O ones (XPath 3.1 section 3.1.5.2). Port of go-xslt
+   * <code>TestCompatArgumentsOfXSLTFunctions</code>.
+   */
+  @Test
+  public void testCompatArgumentsOfXsltFunctions ()
+  {
+    final String sSrc = "<doc><n>k</n><n>x</n><i>1</i><i>b</i></doc>";
+    specRunAll (ok ("static number", _val10 ("unparsed-entity-uri(12)"), sSrc, "[]"),
+                err ("reference", _val10 ("unparsed-entity-uri#1(12)"), sSrc, "XPTY0004"),
+                err ("partial", _val10 ("unparsed-entity-uri(?)(12)"), sSrc, "XPTY0004"),
+                err ("lookup",
+                     _val10 ("function-lookup(QName('http://www.w3.org/2005/xpath-functions', 'unparsed-entity-uri'), 1)(12)"),
+                     sSrc,
+                     "XPTY0004"),
+                err ("for-each", _val10 ("for-each(12, unparsed-entity-uri#1)"), sSrc, "XPTY0004"),
+                ok ("key, static, first of two names", _val10 ("key(doc/n, 'b')"), sSrc, "[b]"),
+                err ("key, reference, two names", _val10 ("key#2(doc/n, 'b')"), sSrc, "XPTY0004"),
+                ok ("key, reference", _val10 ("key#2('k', 'b')"), sSrc, "[b]"),
+                ok ("key, partial", _val10 ("key('k', ?)('b')"), sSrc, "[b]"),
+                ok ("built-in, static", _val10 ("upper-case(12)"), sSrc, "[12]"),
+                err ("built-in, reference", _val10 ("upper-case#1(12)"), sSrc, "XPTY0004"));
+  }
+
+  private static String _func10 (final String sAs, final String sSelect)
+  {
+    return "<xsl:stylesheet version=\"1.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\" " +
+           "xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xmlns:f=\"urn:f\">\n" +
+           "<xsl:output method=\"text\"/>\n" +
+           "<xsl:function name=\"f:x\" version=\"3.0\"><xsl:param name=\"a\" as=\"" +
+           sAs +
+           "\"/><xsl:sequence select=\"count($a), string($a)\"/></xsl:function>\n" +
+           "<xsl:template match=\"/\">[<xsl:value-of select=\"" +
+           sSelect +
+           "\" separator=\" \"/>]</xsl:template></xsl:stylesheet>";
+  }
+
+  /**
+   * The arguments of a stylesheet function are converted without XPath 1.0 compatibility mode,
+   * also in a call written where the mode is on (XSLT 3.0 section 10.3.2), and so is its result
+   * (section 5.2). Port of go-xslt <code>TestCompatModeSparesStylesheetFunctions</code>.
+   */
+  @Test
+  public void testCompatModeSparesStylesheetFunctions ()
+  {
+    final String sSrc = "<doc><n>1</n><n>2</n></doc>";
+    specRunAll (err ("number for a string", _func10 ("xs:string", "f:x(12)"), sSrc, "XPTY0004"),
+                err ("two nodes for a string", _func10 ("xs:string", "f:x(doc/n)"), sSrc, "XPTY0004"),
+                err ("two nodes for a node", _func10 ("node()", "f:x(doc/n)"), sSrc, "XPTY0004"),
+                err ("string for a double", _func10 ("xs:double", "f:x('12')"), sSrc, "XPTY0004"),
+                ok ("empty for an optional string", _func10 ("xs:string?", "f:x(())"), sSrc, "[0 ]"),
+                ok ("untyped node for a double", _func10 ("xs:double", "f:x(doc/n[2])"), sSrc, "[1 2]"),
+                ok ("built-in, for comparison", _func10 ("item()*", "upper-case(doc/n)"), sSrc, "[1]"),
+                err ("result of the wrong type",
+                     "<xsl:stylesheet version=\"1.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\" " +
+                                                 "xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xmlns:f=\"urn:f\">\n" +
+                                                 "<xsl:output method=\"text\"/>\n" +
+                                                 "<xsl:function name=\"f:x\" as=\"xs:string\"><xsl:sequence select=\"1, 2\"/></xsl:function>\n" +
+                                                 "<xsl:template match=\"/\"><xsl:value-of select=\"f:x()\"/></xsl:template></xsl:stylesheet>",
+                     sSrc,
+                     "XTTE0780"),
+                err ("variable of the wrong type",
+                     "<xsl:stylesheet version=\"1.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\" " +
+                                                   "xmlns:xs=\"http://www.w3.org/2001/XMLSchema\">\n" +
+                                                   "<xsl:output method=\"text\"/>\n" +
+                                                   "<xsl:template match=\"/\"><xsl:variable name=\"v\" as=\"xs:string\" select=\"12\"/>" +
+                                                   "<xsl:value-of select=\"$v\"/></xsl:template></xsl:stylesheet>",
+                     sSrc,
+                     "XTTE0570"));
+  }
 }

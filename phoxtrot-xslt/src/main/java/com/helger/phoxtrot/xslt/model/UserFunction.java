@@ -282,6 +282,17 @@ public final class UserFunction implements IXPathFunction
   }
 
   /**
+   * XSLT 3.0 section 10.3.2: the arguments of a stylesheet function are converted with XPath 1.0
+   * compatibility mode set to false, also in a call from an element processed with XSLT 1.0
+   * behaviour (go-xslt a19bdde).
+   */
+  @Override
+  public boolean isXPath10ArgumentConversion ()
+  {
+    return false;
+  }
+
+  /**
    * Set whether the results of the function are cached.
    *
    * @param bMemoize
@@ -445,7 +456,9 @@ public final class UserFunction implements IXPathFunction
       return aResult;
     try
     {
-      return SequenceTypeMatcher.convert (aResult, m_aAs, aCtx.getDynamicContext (), "XTTE0780");
+      // XSLT 3.0 section 5.2: without XPath 1.0 compatibility mode, also in a 1.0 stylesheet (go-xslt
+      // a19bdde)
+      return SequenceTypeMatcher.convert (aResult, m_aAs, aCtx.getDynamicContext (), "XTTE0780", false);
     }
     catch (final XPathException ex)
     {

@@ -1521,7 +1521,8 @@ public final class Engine
         final XdmSequence aConverted;
         try
         {
-          aConverted = SequenceTypeMatcher.convert (aRaw, aTemplate.getAs (), aCtx.getDynamicContext (), "XTTE0505");
+          // XSLT 3.0 section 5.2: without XPath 1.0 compatibility mode
+          aConverted = SequenceTypeMatcher.convert (aRaw, aTemplate.getAs (), aCtx.getDynamicContext (), "XTTE0505", false);
         }
         catch (final XPathException ex)
         {

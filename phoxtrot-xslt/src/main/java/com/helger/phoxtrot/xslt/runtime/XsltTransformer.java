@@ -841,7 +841,8 @@ public final class XsltTransformer
         aArgs.add (SequenceTypeMatcher.convert (m_aRequest.functionArgs ().get (i),
                                                 aDef.getParamTypes ().get (i),
                                                 aCtx.getDynamicContext (),
-                                                "XPTY0004"));
+                                                "XPTY0004",
+                                                false));
       aPrincipal.appendAll (aFunc.invoke (aEngine.createRootContext (), aArgs));
     }
     else

@@ -1139,9 +1139,11 @@ public final class SequenceTypeMatcher
    * The XPath 1.0 compatibility mode conversions (XPath 3.1 section 3.1.5.2),
    * applied to a value that is not of the expected type: the first item for a
    * single item type, then fn:string for xs:string or xs:string? and fn:number
-   * for xs:double or xs:double? (and xs:numeric, whose members include
-   * xs:double). A sequence type that allows several items (such as the
-   * xs:string* of fn:id) gets neither.
+   * for xs:double or xs:double? only, as the text says: an xs:numeric
+   * parameter (fn:abs, fn:round, ...) takes the plain rules, so an
+   * xs:untypedAtomic that is no number is FORG0001 and a string XPTY0004. A
+   * sequence type that allows several items (such as the xs:string* of fn:id)
+   * gets neither.
    */
   @NonNull
   private static XdmSequence _applyXPath10Conversions (@NonNull final XdmSequence aSeq, @NonNull final SeqType aType)
@@ -1157,7 +1159,7 @@ public final class SequenceTypeMatcher
       if (eTarget == EAtomicType.STRING)
         ret = XdmSequence.of (XdmAtomic.string (ret.isEmpty () ? "" : Atomizer.getStringValue (ret.getFirst ())));
       else
-        if (eTarget == EAtomicType.DOUBLE || eTarget == EAtomicType.NUMERIC)
+        if (eTarget == EAtomicType.DOUBLE)
         {
           double dValue = Double.NaN;
           final XdmSequence aAtoms = Atomizer.atomize (ret);
@@ -1197,6 +1199,38 @@ public final class SequenceTypeMatcher
                                      @NonNull final DynamicContext aCtx,
                                      @NonNull final String sErrorCode)
   {
+    return convert (aSeq, aType, aCtx, sErrorCode, aCtx.getStaticContext ().isXPath10Compatibility ());
+  }
+
+  /**
+   * Apply the function conversion rules with or without the conversions of XPath 1.0
+   * compatibility mode. XPath 3.1 section 3.1.5.2 applies them only to the arguments of static
+   * function calls in that mode, never to dynamic calls, partial application, implicit calls (such
+   * as those of fn:for-each) or the result of an inline function, and XSLT 3.0 (section 5.2, "function
+   * conversion rules") never applies them to variables, parameters, template and
+   * function results or the arguments of stylesheet functions.
+   *
+   * @param aSeq
+   *        The supplied value.
+   * @param aType
+   *        The required type.
+   * @param aCtx
+   *        Context.
+   * @param sErrorCode
+   *        The error code for a mismatch (XPTY0004 for arguments).
+   * @param bXPath10Compatibility
+   *        <code>true</code> to apply the XPath 1.0 compatibility conversions first,
+   *        <code>false</code> for the plain rules, whatever the static context says.
+   * @return The converted value.
+   * @since 0.6.2
+   */
+  @NonNull
+  public static XdmSequence convert (@NonNull final XdmSequence aSeq,
+                                     @NonNull final SeqType aType,
+                                     @NonNull final DynamicContext aCtx,
+                                     @NonNull final String sErrorCode,
+                                     final boolean bXPath10Compatibility)
+  {
     if (_isItemStar (aType))
       return aSeq;
     if (aType.empty ())
@@ -1207,7 +1241,7 @@ public final class SequenceTypeMatcher
     }
     // XPath 3.1 section 3.1.5.2: in XPath 1.0 compatibility mode the extra
     // conversions come first, for every value not of the expected type
-    if (aCtx.getStaticContext ().isXPath10Compatibility ())
+    if (bXPath10Compatibility)
     {
       // Optimisation: a value that already matches is what the conversions without the compatibility rules return
       // unchanged (every atomic value of the target type or a subtype stays, a matching function item is not coerced,

@@ -414,7 +414,13 @@ public final class StylesheetLoader
       {
         final StaticContext aSC = _createStaticContext (aEl);
         final SeqType aType = XPathParser.parseSequenceType (sAs, aSC);
-        aValue = SequenceTypeMatcher.convert (aValue, aType, new DynamicContext (aSC), "XTTE0590");
+        // XSLT 3.0 sections 9.1 and 9.6: a static variable whose value does not match is XTTE0570
+        // as for any variable, a static parameter XTTE0590 (go-xslt a6af485)
+        aValue = SequenceTypeMatcher.convert (aValue,
+                                              aType,
+                                              new DynamicContext (aSC),
+                                              aEl.isXsl ("param") ? "XTTE0590" : "XTTE0570",
+                                              false);
       }
       catch (final XPathException ex)
       {

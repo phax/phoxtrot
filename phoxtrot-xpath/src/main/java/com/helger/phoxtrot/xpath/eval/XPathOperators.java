@@ -591,19 +591,36 @@ public final class XPathOperators
   }
 
   /**
+   * Does a static call of this function convert its arguments with the conversions of XPath 1.0
+   * compatibility mode: is the call in that mode and does the function take them (see
+   * {@link com.helger.phoxtrot.xpath.fn.IXPathFunction#isXPath10ArgumentConversion()}, false for stylesheet functions)? Dynamic
+   * calls never do (XPath 3.1 section 3.1.5.2).
+   */
+  static boolean isXPath10StaticCall (@NonNull final FunctionDef aDef, @NonNull final DynamicContext aCtx)
+  {
+    return aCtx.getStaticContext ().isXPath10Compatibility () && aDef.getImpl ().isXPath10ArgumentConversion ();
+  }
+
+  /**
    * Apply the function conversion rules to one argument; a failure names the function and the
    * argument position.
+   *
+   * @param bXPath10Compatibility
+   *        <code>true</code> for the argument of a static call in XPath 1.0 compatibility mode
+   *        (see {@link #isXPath10StaticCall(FunctionDef, DynamicContext)}), <code>false</code> for
+   *        every other call.
    */
   @NonNull
   static XdmSequence convertArgument (@NonNull final XdmSequence aValue,
                                       @NonNull final SeqType aType,
                                       @NonNull final DynamicContext aCtx,
                                       @Nullable final XdmQName aFunctionName,
-                                      final int nArgIndex)
+                                      final int nArgIndex,
+                                      final boolean bXPath10Compatibility)
   {
     try
     {
-      return SequenceTypeMatcher.convert (aValue, aType, aCtx, "XPTY0004");
+      return SequenceTypeMatcher.convert (aValue, aType, aCtx, "XPTY0004", bXPath10Compatibility);
     }
     catch (final XPathException ex)
     {
@@ -1064,9 +1081,10 @@ public final class XPathOperators
                                           aArgs.size () +
                                           " arguments");
     final List <SeqType> aParamTypes = aDef.getParamTypes ();
+    final boolean bXPath10 = isXPath10StaticCall (aDef, aCtx);
     final ICommonsList <XdmSequence> aConverted = new CommonsArrayList <> (aArgs.size ());
     for (int i = 0; i < aArgs.size (); ++i)
-      aConverted.add (convertArgument (aArgs.get (i), aParamTypes.get (i), aCtx, aDef.getName (), i));
+      aConverted.add (convertArgument (aArgs.get (i), aParamTypes.get (i), aCtx, aDef.getName (), i, bXPath10));
     return invokeBuiltIn (aDef, aCtx, aConverted);
   }
 }

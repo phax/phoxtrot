@@ -114,6 +114,14 @@ public final class DynamicErrorsSpecTest
         "<xsl:template match=\"/\"><xsl:variable name=\"v\" as=\"xs:integer\"><xsl:sequence select=\"'a'\"/></xsl:variable><xsl:value-of select=\"$v\"/></xsl:template>", null, "XTTE0570"),
       err ("local variable cardinality", "\n" +
         "<xsl:template match=\"/\"><xsl:variable name=\"v\" as=\"xs:integer\" select=\"1, 2\"/><xsl:value-of select=\"$v\"/></xsl:template>", null, "XTTE0570"),
+      // XTTE0570 for a static variable too (XSLT 3.0 sections 9.1, 9.6), XTTE0590 for a static
+      // parameter (go-xslt a6af485, TestCoreStaticEvaluation)
+      err ("static variable type", "\n" +
+        "<xsl:variable name=\"v\" static=\"yes\" as=\"xs:integer\" select=\"'a'\"/>\n" +
+        "<xsl:template match=\"/\"><xsl:value-of select=\"$v\"/></xsl:template>", null, "XTTE0570"),
+      err ("static parameter type", "\n" +
+        "<xsl:param name=\"v\" static=\"yes\" as=\"xs:integer\" select=\"'a'\"/>\n" +
+        "<xsl:template match=\"/\"><xsl:value-of select=\"$v\"/></xsl:template>", null, "XTTE0590"),
       // XTDE0420: an attribute in a temporary tree's document node.
       err ("attribute in a temporary tree", "\n" +
         "<xsl:template match=\"/\"><xsl:variable name=\"v\"><xsl:attribute name=\"a\">1</xsl:attribute></xsl:variable><xsl:value-of select=\"$v\"/></xsl:template>", null, "XTDE0420"),
