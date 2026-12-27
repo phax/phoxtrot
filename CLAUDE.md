@@ -333,9 +333,22 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   Facet values (enumeration, bounds) are values of the base type with all its facets
   (`XsdSimpleTypeParser._checkFacetLiterals`, through `restrictSimple`, which simple content restrictions use too);
   value constraints of elements whose type is no simple type, and the inline simple types of simple content
-  restrictions, are checked once every type is complete (`XsdCompiler._checkElementValues`). The XSD 1.1 restriction
-  by what the content models match (3.4.6.4) is not ported yet: it needs the content model automaton of go-xslt
-  (`modelauto.go`, `modelsubset.go`); the cases are skipped as open bugs.
+  restrictions, are checked once every type is complete (`XsdCompiler._checkElementValues`).
+  The parser drops `maxOccurs="0"` particles from model groups (3.9.2), so no matcher, automaton or check needs its own
+  guard for them inside a group. A built-in type reference is `XsdSimpleType.isBuiltinReference` (no second copy of
+  the test); a union is substitutable by its members only without facets or assertions on it or a union it restricts
+  (`hasUnionFacets`). XSD 1.1 allows circular attribute group references: `XsdComponentChecks.checkAttrGroupCycles`
+  returns the graph and `closeAttrGroups` gives every group of a circle the uses of all groups it reaches. Fixed and
+  default values keep the namespaces in scope where they are written (`m_aValueConstraintScope` of element and
+  attribute declarations and attribute uses), so QName/NOTATION values compare as expanded names.
+- XSD 1.1 restriction by what the content models match (Content Type Restricts, 3.4.6.4): `XsdContentSubset` (go-xslt
+  `modelsubset.go`) reads both models side by side through `XsdExplain.buildSubsetNfa` (the exact position
+  automaton, xs:all as an automaton over the member counts, at most `SUBSET_MAX_STATES` states) along the
+  validation-path (`XsdExplain.stepValidationPath`, shared with `hasValidationPath`), with open content, over an
+  alphabet that stands for all names. YES/NO/UNKNOWN; UNKNOWN (limits: 400 names, 4000 pairs, 60000 steps, 20M state
+  visits, an automaton that cannot be built, an open clause 2 binding) falls back to the particle comparison of
+  `XsdRestrictionChecker`, as does the particlesK006 exception. Used by `XsdComponentChecks.checkAllRestrictions`
+  (1.1, base not xs:anyType; NO names the refused children) and `_checkOpenContentDerivation` (YES is valid).
 - XSD simple types carry a `ValidationCache` (primitive, effective whiteSpace, `acceptsEveryString`, `idLike`,
   `primitiveLexical`, the bounding facets cast once as `XsdFacetValidator.BoundValues`), filled by
   `XsdCompiler._createValidationCaches` at the end of `compile` and never written afterwards; a type without one
