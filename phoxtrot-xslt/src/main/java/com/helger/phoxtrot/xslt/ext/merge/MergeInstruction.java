@@ -34,9 +34,14 @@ import com.helger.phoxtrot.xdm.XdmParseException;
 import com.helger.phoxtrot.xdm.XdmQName;
 import com.helger.phoxtrot.xdm.XdmStreamReader;
 import com.helger.phoxtrot.xpath.XPathException;
+import com.helger.phoxtrot.xpath.ast.EOccurrence;
+import com.helger.phoxtrot.xpath.ast.ItemType;
+import com.helger.phoxtrot.xpath.ast.SeqType;
 import com.helger.phoxtrot.xpath.collation.CollationRegistry;
 import com.helger.phoxtrot.xpath.context.ResourceUri;
+import com.helger.phoxtrot.xpath.eval.SequenceTypeMatcher;
 import com.helger.phoxtrot.xpath.fn.FnUri;
+import com.helger.phoxtrot.xpath.value.EAtomicType;
 import com.helger.phoxtrot.xpath.value.XdmAtomic;
 import com.helger.phoxtrot.xpath.value.XdmSequence;
 import com.helger.phoxtrot.xslt.XsltException;
@@ -69,6 +74,8 @@ import com.helger.phoxtrot.xslt.tree.XsltNames;
 public final class MergeInstruction
 {
   private static final XdmQName SNAPSHOT = new XdmQName (XdmConstants.NS_FN, "snapshot");
+  /** The expected type of for-each-source (XSLT 3.0 section 15.3). */
+  private static final SeqType SOURCE_URIS_TYPE = SeqType.of (ItemType.atomic (EAtomicType.STRING), EOccurrence.ZERO_OR_MORE);
 
   /** A compiled xsl:merge-source. */
   @Immutable
@@ -193,22 +200,25 @@ public final class MergeInstruction
     }
   }
 
-  /** @return The absolute URIs of the documents for-each-source selects. */
+  /**
+   * @return The absolute URIs of the documents for-each-source selects. Its
+   *         value is converted to xs:string* by the function conversion rules
+   *         (XSLT 3.0 section 15.3), so nodes are atomized and a map or a
+   *         function item is FOTY0013 (go-xslt a14ee67).
+   */
   @NonNull
   private static ICommonsList <ResourceUri> _getSourceUris (@NonNull final Source aSource, @NonNull final XsltContext aCtx)
   {
     final ICommonsList <ResourceUri> ret = new CommonsArrayList <> ();
     final String sBase = aSource.element ().getStaticBaseUri ();
-    for (final IXdmItem aItem : aSource.forEachSource ().evaluate (aCtx))
+    final XdmSequence aUris = SequenceTypeMatcher.convert (aSource.forEachSource ().evaluate (aCtx),
+                                                           SOURCE_URIS_TYPE,
+                                                           aCtx.getDynamicContext (),
+                                                           "XPTY0004",
+                                                           false);
+    for (final IXdmItem aItem : aUris)
     {
-      final String sRef;
-      if (aItem instanceof final IXdmNode aNode)
-        sRef = aNode.getStringValue ();
-      else
-        if (aItem instanceof final XdmAtomic aAtomic && aAtomic.isStringLike ())
-          sRef = aAtomic.getString ();
-        else
-          throw new XPathException ("XPTY0004", "The for-each-source attribute of xsl:merge-source must deliver strings");
+      final String sRef = ((XdmAtomic) aItem).getString ();
       final String sTrimmed = FnUri.iriToUri (sRef.trim ());
       try
       {

@@ -16,6 +16,7 @@
  */
 package com.helger.phoxtrot.xslt.spec;
 
+import static com.helger.phoxtrot.xslt.spec.XsltSpecTestHelper.specErrorCode;
 import static com.helger.phoxtrot.xslt.spec.XsltSpecTestHelper.specWrite;
 import static org.junit.Assert.assertEquals;
 
@@ -74,6 +75,27 @@ public final class InstrMergeSourceSpecTest
     aRequest.setGlobalContextItem (XsltTestHelper.parse ("<x/>"));
     aRequest.setResolver (FileResourceResolver.INSTANCE);
     assertEquals ("[1:a1][2:b2][4:a4 b4]", aExec.transform (aRequest).principalSerialized ());
+  }
+
+  /**
+   * The value of for-each-source is converted to xs:string* by the function
+   * conversion rules (XSLT 3.0 section 15.3): a map or a function item cannot
+   * be atomized (FOTY0013), a number is no string (XPTY0004). From go-xslt
+   * a14ee67.
+   */
+  @Test
+  public void mergeForEachSourceConversion ()
+  {
+    for (final String [] aRow : new String [] [] { { "map{}", "FOTY0013" }, { "abs#1", "FOTY0013" }, { "1", "XPTY0004" } })
+    {
+      final String sSheet = InstrMergeSpecTest.mergeSheet ("<xsl:merge>\n" +
+                                                           "  <xsl:merge-source for-each-source=\"" +
+                                                           aRow[0] +
+                                                           "\" select=\"log/e\"><xsl:merge-key select=\"@t\"/></xsl:merge-source>\n" +
+                                                           "  <xsl:merge-action>1</xsl:merge-action>\n" +
+                                                           "</xsl:merge>");
+      assertEquals (aRow[0], aRow[1], specErrorCode (sSheet, "<x/>"));
+    }
   }
 
   /**
