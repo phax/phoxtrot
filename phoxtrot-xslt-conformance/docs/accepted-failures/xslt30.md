@@ -1,18 +1,12 @@
 # XSLT 3.0 (`xslt30-test`): failing cases
 
-Basic processor (no streaming, schema awareness or backwards compatibility claimed): 8,639 of 8,647 applicable cases
-pass, 8 fail. Measured offline, on JDK 21 and 25.
+Basic processor (no streaming, schema awareness or backwards compatibility claimed): 8,642 of 8,647 applicable cases
+pass, 5 fail. Measured offline, on JDK 21 and 25.
 
 Every failing case is named here in backticks under a heading with its status and reason. `XSLT30IT` fails on any
 failing case that is not named here (switch that off with `-Dxslt30.checkAccepted=false`), so a regression is loud
 and a newly accepted failure needs a written reason. Remove an entry when its case passes. Status **Open** means
 winnable later; **Accepted** means a decision not to.
-
-### `collection-006`, `document-2401`, `document-2402`
-**Status:** Accepted (same decision as go-xslt).
-`xsl:strip-space` must apply per package to the documents loaded through `fn:collection`, `document()` and
-`fn:doc`. That means carrying a "current package" identity through every one of those calls down to the resolver,
-a large change for three tests; go-xslt declines it for the same reason.
 
 ### `unparsed-text-2002`, `unparsed-text-2003`
 **Status:** Accepted (offline only).

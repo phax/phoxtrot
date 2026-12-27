@@ -1,7 +1,7 @@
 # XSLT 3.0 (`xslt30-test`): failing cases of the streaming run
 
 Processor claiming streaming (`-Dxslt30.streaming=true`; no schema-awareness or backwards compatibility claimed):
-11,230 of 11,291 applicable cases pass, 61 fail. Measured offline, on JDK 21 and 25, after stage S4 of the streaming
+11,235 of 11,291 applicable cases pass, 56 fail. Measured offline, on JDK 21 and 25, after stage S4 of the streaming
 plan (`docs/PLAN.md`), and unchanged on JDK 21 after the execution part of S5 (streamed `xsl:iterate`,
 `xsl:for-each-group`, `xsl:fork`, `xsl:merge-source`, record paths with predicates, wrappers with attribute value
 templates): the streamability analysis (`com.helger.phoxtrot.xslt.stream.XsltStreamability`) makes `streamable="yes"` binding,
@@ -32,15 +32,6 @@ according to W3C rules", and the catalogue keywords are `_WRONG:not-streamable`.
 the Recommendation requires for a construct declared streamable that is not guaranteed streamable. These cases passed
 before S3 only because no analysis ran.
 
-### `si-fork-951`, `si-fork-954`
-**Status:** Accepted (measured trade-off; same as go-xslt).
-An `xsl:fork`/`xsl:for-each-group` inside a streamable `xsl:source-document` whose body reads `current-group()` twice
-(`si-fork-951`) or `current-group()` and `.` (`si-fork-954`). Two consuming operands make the body roaming and
-free-ranging (section 19.8.1), so XTSE3430 is correct. The body of an `xsl:source-document` is reported only for a
-verdict the analysis marks as stated unconditionally by the Recommendation; the two-consuming-operands clause is not
-marked so for instruction operands, because go-xslt measured that doing so loses more cases than it wins
-(`si-copy-028`). The construct is classified as not streamable and runs buffered.
-
 ### `si-fork-953`
 **Status:** Accepted (same as go-xslt).
 `xsl:sort` in a streamed `xsl:for-each-group` that is the child of `xsl:fork`. The case's own description asks "should
@@ -52,12 +43,6 @@ verdict is not reported as definite and the body of the `xsl:source-document` ru
 An ascent function that may return its streaming parameter `$element` itself. Section 19.8.5.7 makes a reference to
 the streaming parameter of an ascent function climbing and motionless, and a climbing, motionless result is allowed
 for the category, so the function is guaranteed streamable under the Recommendation's rules.
-
-### `sx-square-array-201`
-**Status:** Accepted (same as go-xslt).
-`[$extraItem, //ITEM]?*/PRICE` in a streamable `xsl:source-document`: a crawling and a grounded member, so the
-expression is not streamable. The verdict comes from the general rules, not from a rule the analysis reports as
-definite for an `xsl:source-document`, so the body runs buffered instead of raising XTSE3430.
 
 ### Schema-awareness needed but not declared (45 cases)
 **Status:** Accepted (catalogue).
@@ -80,6 +65,6 @@ The expression is `reverse(snapshot(/chapter)//section)/@id`, and the case expec
 `/@id` is a path step, and XPath 3.1 section 3.3.1 returns the result of `/` in document order. The case itself
 points to W3C bug 24125.
 
-### `base-uri-052`, `collection-006`, `copy-1221`, `document-2401`, `document-2402`, `unparsed-text-2002`, `unparsed-text-2003`
+### `base-uri-052`, `copy-1221`, `date-018`, `unparsed-text-2002`, `unparsed-text-2003`
 **Status:** As in `xslt30.md`.
-The seven failures of the default run, for the same reasons; the streaming claim does not change them.
+The five failures of the default run, for the same reasons; the streaming claim does not change them.

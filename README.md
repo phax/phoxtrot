@@ -15,11 +15,11 @@ Status: initially released.
   failing cases and the reasons: [xsd-native.md](phoxtrot-xsd-conformance/docs/accepted-failures/xsd-native.md).
 * The XPath 3.1 engine runs and passes **all** 22,401 applicable W3C QT3 test cases;
   skipped cases and the reasons: [qt3.md](phoxtrot-xpath-conformance/docs/accepted-failures/qt3.md).
-* The XSLT 3.0 engine passes 99.9% of the applicable W3C xslt30-test cases as a basic processor (8,639 of 8,647);
+* The XSLT 3.0 engine passes 99.9% of the applicable W3C xslt30-test cases as a basic processor (8,642 of 8,647);
   failing cases and the reasons: [xslt30.md](phoxtrot-xslt-conformance/docs/accepted-failures/xslt30.md).
 
 Schema-awareness and streaming are available as opt-ins (streaming: the streamability analysis, streamed execution of guaranteed-streamable constructs and output written while it is built).
-XSLT 1.0 stylesheets run with backwards compatible behaviour (claimed by default; 8,752 of 8,762 cases with the claim), with the EXSLT - Common functions `exsl:node-set` and `exsl:object-type`.
+XSLT 1.0 stylesheets run with backwards compatible behaviour (claimed by default; 8,754 of 8,762 cases with the claim), with the EXSLT - Common functions `exsl:node-set` and `exsl:object-type`.
 A JAXP `TransformerFactory`, a W3C DOM bridge and a command line client (also as Docker image) are included.
 See [docs/PLAN.md](docs/PLAN.md) for the roadmap.
 

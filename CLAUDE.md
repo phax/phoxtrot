@@ -266,6 +266,10 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   with it, hints that name only documents of the compiled set (`XsdSchema.m_aLoadedDocs`, `isCompiledDocument`) cause
   no second compile, and a document the compile read is not read again;
   the W3C harnesses (`NativeXsdTestValidator`, `XsdBridgeDifferentialIT`) switch it on.
+- Host schemas in validation: strict and lax validation (`ValidationRequest._validate`) take the top-level declaration
+  of an element or attribute that the imported schemas lack from the host schema of its namespace
+  (`XsltCompileOptions.hostSchemas`, `HostSchemaSets`: compiled per namespace on first use and kept for all runs; one
+  that does not compile counts as none), which XSLT 3.0 section 25.4.1.1 allows ("may be located in other ways").
 - Schema-awareness has one schema processor, the native validator (`XdmSchemaSupport` loads `XsdSchemaProvider` by
   name if `phoxtrot-xsd` is on the class path; `JdkSchemaProvider` is only used explicitly). Xerces-J is no runtime
   dependency: only the DOM tests of `phoxtrot-xdm` and the xsdtests baseline of `phoxtrot-xsd-conformance` use it.
@@ -382,6 +386,16 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   never answer a whole-document question from it. Tests tell streamed from buffered runs with
   `StreamedRun.getStreamedCount (<instruction>)`. The memory test is `StreamedMemoryTest` (forked JVM, `-Xmx32m`,
   `-Dstreamed.memory.records=<n>`, one stylesheet per streamed construct).
+- Whitespace stripping per package (XSLT 3.0 section 4.4): `xsl:strip-space`/`xsl:preserve-space` are compiled per
+  package unit (`StylesheetCompiler._getSpaceRulesFor`, before the package function scopes are built). A used package
+  whose rules strip differently from those of the principal package (`SpaceRules.isSameStripping`) gets a
+  `DocumentScope` (its rules and a run cache scope) and its own `fn:doc`, `fn:doc-available`, `fn:collection`
+  (`FnResource.registerDocumentFunctions`) and `document()` (`XsltFunctions.registerDocumentScope`) in its package
+  function library, so the calls written in it read through `Engine.getDocumentResolver (scope)` and keep their
+  documents under their own run cache keys; `xsl:source-document` takes the scope of its package
+  (`CompiledStylesheet.getDocumentScope`). A single-package compilation and packages with the same rules register
+  nothing and keep the principal path. The nodes of a collection are stripped like documents. `xsl:evaluate` in a
+  used package still reads with the rules of the principal package (its own library).
 - Extension functions: `XsltExtensionRegistry.registerFunctions` contributors registered while the registry is built
   (`XsltFunctions.registerRuntime`, the default extensions) go only into the stylesheet library; later (user)
   contributors also into the library of the static expressions (`contributeUserFunctions`, called by the
@@ -803,7 +817,10 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   goes through it when it references an external node variable, and a pattern is burst when only the predicates of
   its last steps need the subtree. The facade (streamed and burst) sets `StreamContext.setDocumentElementAncestor`
   (`/x` analysed as `ancestor-or-self::x`, assuming the context node is no document node); the XSLT layer never sets
-  it, so its section 19 analysis is unchanged. Bound variables (`addBoundVariable`) are not modelled in the analyses:
+  it, so its section 19 analysis is unchanged. Two consuming operands of an instruction are reported as definite
+  (XTSE3430 for `xsl:source-document`) only for the operands of a literal result element (`XsltStreamability._general`
+  with `bOperandsStated`), not for the other instructions (`si-copy-028`); array constructor members have navigation
+  usage (section 19.8.8). Bound variables (`addBoundVariable`) are not modelled in the analyses:
   `analyze` wraps the expression in a `LetExpr` with their stored bindings, so the result equals the written `let`
   form by construction; patterns are not wrapped.
 - Concurrency: every class and record (not enums, interfaces, exceptions) carries `@Immutable`, `@NotThreadSafe` or
