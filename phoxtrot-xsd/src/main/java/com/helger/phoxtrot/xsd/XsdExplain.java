@@ -65,6 +65,10 @@ final class XsdExplain
   private static final int NFA_MAX_ERRORS = 100;
   /** The deepest group nesting the automaton follows. */
   private static final int MAX_GROUP_DEPTH = 100;
+  /** Beyond this many states the automaton of {@link #buildSubsetNfa} is not built. */
+  private static final int SUBSET_MAX_STATES = 10000;
+  /** The most count vectors (states) of one xs:all in {@link #buildSubsetNfa}. */
+  private static final int ALL_MAX_VECTORS = 4096;
   /** The most children explained. */
   private static final int MAX_KIDS = 5000;
   private static final int INF = Integer.MAX_VALUE >> 1;
@@ -206,17 +210,24 @@ final class XsdExplain
      * model).
      */
     boolean m_bLoose;
+    /**
+     * Build an xs:all as an automaton over the occurrence counts of its
+     * members instead of failing (for {@link #buildSubsetNfa}).
+     */
+    boolean m_bAllGroups;
+    /** The most states; beyond it the build fails. */
+    int m_nMaxStates = NFA_MAX_STATES;
 
     /**
      * Add a new state without edges. Once the automaton holds
-     * {@link #NFA_MAX_STATES} states nothing is added: the builder is marked
-     * as failed and state 0 is returned.
+     * {@link #m_nMaxStates} states nothing is added: the builder is marked as
+     * failed and state 0 is returned.
      *
      * @return The index of the new state.
      */
     int state ()
     {
-      if (m_aNfa.size () >= NFA_MAX_STATES)
+      if (m_aNfa.size () >= m_nMaxStates)
       {
         m_bFail = true;
         return 0;
@@ -299,6 +310,76 @@ final class XsdExplain
       return new int [] { nIn, nExit };
     }
 
+    /**
+     * Build one occurrence of an xs:all between nIn and nOut: a state per
+     * vector of member occurrence counts, an edge for each member with room
+     * from a vector to the one with that member's count raised, and an epsilon
+     * edge to nOut from every vector that meets all minOccurs. A member without
+     * upper bound is counted up to max(minOccurs, 1), where it loops. The
+     * members are elements and wildcards (an xs:all holds nothing else);
+     * anything else, a bound above {@link #NFA_MAX_UNROLL} or more than
+     * {@link #ALL_MAX_VECTORS} vectors fails the build.
+     */
+    void allGroup (@NonNull final XsdModelGroup aMG, final int nIn, final int nOut)
+    {
+      final ICommonsList <XsdParticle> aMembers = XsdContentMatcher.allMembers (aMG);
+      if (aMembers == null)
+      {
+        m_bFail = true;
+        return;
+      }
+      final int nMembers = aMembers.size ();
+      final int [] aCap = new int [nMembers];
+      final int [] aRadix = new int [nMembers];
+      int nVectors = 1;
+      for (int i = 0; i < nMembers; i++)
+      {
+        final XsdParticle aSub = aMembers.get (i);
+        if (!(aSub.m_aTerm instanceof XsdElementDecl) && !(aSub.m_aTerm instanceof XsdWildcard))
+        {
+          m_bFail = true;
+          return;
+        }
+        aCap[i] = aSub.m_nMax == XsdConstants.UNBOUNDED ? Math.max (aSub.m_nMin, 1) : aSub.m_nMax;
+        if (aCap[i] > NFA_MAX_UNROLL || (long) nVectors * (aCap[i] + 1) > ALL_MAX_VECTORS)
+        {
+          m_bFail = true;
+          return;
+        }
+        aRadix[i] = nVectors;
+        nVectors *= aCap[i] + 1;
+      }
+      final int nFirst = m_aNfa.size ();
+      for (int v = 0; v < nVectors; v++)
+        state ();
+      if (m_bFail)
+        return;
+      epsEdge (nIn, nFirst);
+      for (int v = 0; v < nVectors; v++)
+      {
+        boolean bDone = true;
+        for (int i = 0; i < nMembers; i++)
+        {
+          final XsdParticle aSub = aMembers.get (i);
+          final int nCount = (v / aRadix[i]) % (aCap[i] + 1);
+          final Label aLabel = aSub.m_aTerm instanceof final XsdElementDecl aDecl ? new Label (aDecl, null, aSub, m_aAnc)
+                                                                                    : new Label (null,
+                                                                                                 (XsdWildcard) aSub.m_aTerm,
+                                                                                                 aSub,
+                                                                                                 m_aAnc);
+          if (nCount < aCap[i])
+            edge (nFirst + v, nFirst + v + aRadix[i], aLabel);
+          else
+            if (aSub.m_nMax == XsdConstants.UNBOUNDED)
+              edge (nFirst + v, nFirst + v, aLabel);
+          if (nCount < aSub.m_nMin)
+            bDone = false;
+        }
+        if (bDone)
+          epsEdge (nFirst + v, nOut);
+      }
+    }
+
     /** @return in and out state of one occurrence of the particle's term */
     @NonNull
     int [] term (@NonNull final XsdParticle aParticle)
@@ -316,7 +397,7 @@ final class XsdExplain
         else
           if (aParticle.m_aTerm instanceof final XsdModelGroup aMG)
           {
-            if (aMG.m_eCompositor == EXsdCompositor.ALL || m_nDepth > MAX_GROUP_DEPTH)
+            if ((aMG.m_eCompositor == EXsdCompositor.ALL && !m_bAllGroups) || m_nDepth > MAX_GROUP_DEPTH)
             {
               m_bFail = true;
               return ret;
@@ -327,26 +408,29 @@ final class XsdExplain
             aNew.addAll (aSaved);
             m_aAnc = aNew;
             m_nDepth++;
-            if (aMG.m_eCompositor == EXsdCompositor.CHOICE)
-            {
-              for (final XsdParticle aSub : aMG.m_aParticles)
-              {
-                final int [] aFrag = particle (aSub);
-                epsEdge (nIn, aFrag[0]);
-                epsEdge (aFrag[1], nOut);
-              }
-            }
+            if (aMG.m_eCompositor == EXsdCompositor.ALL)
+              allGroup (aMG, nIn, nOut);
             else
-            {
-              int nCur = nIn;
-              for (final XsdParticle aSub : aMG.m_aParticles)
+              if (aMG.m_eCompositor == EXsdCompositor.CHOICE)
               {
-                final int [] aFrag = particle (aSub);
-                epsEdge (nCur, aFrag[0]);
-                nCur = aFrag[1];
+                for (final XsdParticle aSub : aMG.m_aParticles)
+                {
+                  final int [] aFrag = particle (aSub);
+                  epsEdge (nIn, aFrag[0]);
+                  epsEdge (aFrag[1], nOut);
+                }
               }
-              epsEdge (nCur, nOut);
-            }
+              else
+              {
+                int nCur = nIn;
+                for (final XsdParticle aSub : aMG.m_aParticles)
+                {
+                  final int [] aFrag = particle (aSub);
+                  epsEdge (nCur, aFrag[0]);
+                  nCur = aFrag[1];
+                }
+                epsEdge (nCur, nOut);
+              }
             m_nDepth--;
             m_aAnc = aSaved;
           }
@@ -421,6 +505,89 @@ final class XsdExplain
   }
 
   /**
+   * Build the automaton {@link XsdContentSubset} compares two content models
+   * with: the exact one, with xs:all groups as automata over the occurrence
+   * counts of their members, and with at most {@link #SUBSET_MAX_STATES}
+   * states.
+   *
+   * @param aParticle
+   *        The content model; <code>null</code> for empty content, whose
+   *        automaton accepts only the empty sequence.
+   * @return The automaton, or <code>null</code> if the model cannot be
+   *         expressed (too deep nesting, too large bounds, too many states).
+   */
+  @Nullable
+  static Nfa buildSubsetNfa (@Nullable final XsdParticle aParticle)
+  {
+    final NfaBuilder aBuilder = new NfaBuilder ();
+    aBuilder.m_bAllGroups = true;
+    aBuilder.m_nMaxStates = SUBSET_MAX_STATES;
+    if (aParticle == null)
+    {
+      final int nState = aBuilder.state ();
+      aBuilder.m_aNfa.m_nStart = nState;
+      aBuilder.m_aNfa.m_nAccept = nState;
+      return aBuilder.m_aNfa;
+    }
+    final int [] aFrag = aBuilder.particle (aParticle);
+    if (aBuilder.m_bFail)
+      return null;
+    aBuilder.m_aNfa.m_nStart = aFrag[0];
+    aBuilder.m_aNfa.m_nAccept = aFrag[1];
+    return aBuilder.m_aNfa;
+  }
+
+  /**
+   * Read one child along the validation-path (XSD 1.1 section 3.8.4.2) from a
+   * closed state set: where an element edge accepts the child, the wildcard
+   * edges that accept it are not followed.
+   *
+   * @param aSchema
+   *        The schema (substitution groups).
+   * @param aNfa
+   *        The automaton.
+   * @param aCur
+   *        The closed state set before the child. Not modified.
+   * @param aName
+   *        The name of the child.
+   * @param aTakers
+   *        If not <code>null</code>, receives the labels of the edges that take
+   *        the child (all elements or all wildcards).
+   * @return The closed state set after the child; empty if no particle takes
+   *         it.
+   */
+  @NonNull
+  static BitSet stepValidationPath (@NonNull final XsdSchema aSchema,
+                                    @NonNull final Nfa aNfa,
+                                    @NonNull final BitSet aCur,
+                                    @NonNull final XsdName aName,
+                                    @Nullable final ICommonsList <Label> aTakers)
+  {
+    final BitSet aByElement = new BitSet ();
+    final BitSet aByWildcard = new BitSet ();
+    for (int q = aCur.nextSetBit (0); q >= 0; q = aCur.nextSetBit (q + 1))
+      for (final Edge aEdge : aNfa.m_aOut.get (q))
+        if (labelMatches (aSchema, aEdge.label (), aName))
+        {
+          if (aEdge.label ().m_aDecl != null)
+            aByElement.set (aEdge.to ());
+          else
+            aByWildcard.set (aEdge.to ());
+        }
+    // An element particle goes before a competing wildcard
+    final boolean bElement = !aByElement.isEmpty ();
+    final BitSet aNext = bElement ? aByElement : aByWildcard;
+    if (aNext.isEmpty ())
+      return aNext;
+    if (aTakers != null)
+      for (int q = aCur.nextSetBit (0); q >= 0; q = aCur.nextSetBit (q + 1))
+        for (final Edge aEdge : aNfa.m_aOut.get (q))
+          if ((aEdge.label ().m_aDecl != null) == bElement && labelMatches (aSchema, aEdge.label (), aName))
+            aTakers.add (aEdge.label ());
+    return aNfa.closure (aNext);
+  }
+
+  /**
    * Whether a sequence of children has a validation-path in a content model
    * (XSD 1.1 section 3.8.4.2): a path that takes a child with a wildcard
    * particle only where no path of the children before it, the same up to
@@ -449,22 +616,9 @@ final class XsdExplain
     BitSet aCur = aNfa.closure (aStart);
     for (final XsdName aName : aNames)
     {
-      final BitSet aByElement = new BitSet ();
-      final BitSet aByWildcard = new BitSet ();
-      for (int q = aCur.nextSetBit (0); q >= 0; q = aCur.nextSetBit (q + 1))
-        for (final Edge aEdge : aNfa.m_aOut.get (q))
-          if (labelMatches (aSchema, aEdge.label (), aName))
-          {
-            if (aEdge.label ().m_aDecl != null)
-              aByElement.set (aEdge.to ());
-            else
-              aByWildcard.set (aEdge.to ());
-          }
-      // An element particle goes before a competing wildcard
-      final BitSet aNext = aByElement.isEmpty () ? aByWildcard : aByElement;
-      if (aNext.isEmpty ())
+      aCur = stepValidationPath (aSchema, aNfa, aCur, aName, null);
+      if (aCur.isEmpty ())
         return false;
-      aCur = aNfa.closure (aNext);
     }
     return aCur.get (aNfa.m_nAccept);
   }

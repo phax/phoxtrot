@@ -45,12 +45,8 @@ import com.helger.phoxtrot.xpath.context.EXsdVersion;
 public final class XsdGoXsltLocalCasesTest
 {
   private static final String XLINK = "http://www.w3.org/1999/xlink";
-  /**
-   * Test groups (name/version) of open engine bugs, not run: the 1.1
-   * restriction by what the content models match (XSD 1.1 Part 1, 3.4.6.4)
-   * needs the content model automaton, which is not ported yet.
-   */
-  private static final ICommonsSet <String> OPEN_BUGS = new CommonsHashSet <> ("local-restriction-choice-of-sequence/1.1");
+  /** Test groups (name/version) of open engine bugs, not run: none at the moment. */
+  private static final ICommonsSet <String> OPEN_BUGS = new CommonsHashSet <> ();
 
   /** The element children of a node with the local name, in order. */
   private static ICommonsList <IXdmNode> _children (final IXdmNode aNode, final String sLocalName)

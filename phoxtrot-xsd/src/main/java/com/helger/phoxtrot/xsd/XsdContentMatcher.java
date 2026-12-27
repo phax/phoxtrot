@@ -71,6 +71,74 @@ final class XsdContentMatcher
   {}
 
   /**
+   * Recursive worker of {@link #allMembers(XsdModelGroup)}: append the member
+   * particles of an xs:all to <code>aOut</code>, replacing every 1..1 particle
+   * whose term is another xs:all by that group's members. A group already on
+   * the current path is skipped.
+   *
+   * @param aMG
+   *        The xs:all group.
+   * @param aSeen
+   *        The groups on the current path. Modified and restored.
+   * @param aOut
+   *        Receives the member particles.
+   * @param nDepth
+   *        The current nesting depth.
+   * @return <code>false</code> beyond {@link XsdModelLimits#MAX_DEPTH}.
+   */
+  private static boolean _allMembersRecursive (@NonNull final XsdModelGroup aMG,
+                                               @NonNull final Set <XsdModelGroup> aSeen,
+                                               @NonNull final ICommonsList <XsdParticle> aOut,
+                                               final int nDepth)
+  {
+    if (nDepth > XsdModelLimits.MAX_DEPTH)
+      return false;
+    // Cyclic group reference: stop rather than recurse forever
+    if (!aSeen.add (aMG))
+      return true;
+    try
+    {
+      for (final XsdParticle aSub : aMG.m_aParticles)
+      {
+        if (aSub.m_aTerm instanceof final XsdModelGroup aInner &&
+            aInner.m_eCompositor == EXsdCompositor.ALL &&
+            aSub.m_nMin == 1 &&
+            aSub.m_nMax == 1)
+        {
+          if (!_allMembersRecursive (aInner, aSeen, aOut, nDepth + 1))
+            return false;
+        }
+        else
+          aOut.add (aSub);
+      }
+      return true;
+    }
+    finally
+    {
+      aSeen.remove (aMG);
+    }
+  }
+
+  /**
+   * Flatten the member particles of an xs:all: a 1..1 reference to a named
+   * group holding another xs:all contributes that group's members directly
+   * (XSD 1.1 allows such a reference; the wrapper particle carries no
+   * occurrence of its own). Shared by the matcher and the automata of
+   * {@link XsdExplain}.
+   *
+   * @param aMG
+   *        The xs:all group.
+   * @return The members, or <code>null</code> for a nesting deeper than
+   *         {@link XsdModelLimits#MAX_DEPTH}.
+   */
+  @Nullable
+  static ICommonsList <XsdParticle> allMembers (@NonNull final XsdModelGroup aMG)
+  {
+    final ICommonsList <XsdParticle> ret = new CommonsArrayList <> ();
+    return _allMembersRecursive (aMG, new CommonsHashSet <> (), ret, 0) ? ret : null;
+  }
+
+  /**
    * One matching run over a fixed child list. The result sets of its methods
    * are memoised and shared: they must not be modified.
    */
@@ -256,66 +324,18 @@ final class XsdContentMatcher
     }
 
     /**
-     * Recursive worker of {@link #_allMembers(XsdModelGroup)}: append the
-     * member particles of an xs:all to <code>aOut</code>, replacing every 1..1
-     * particle whose term is another xs:all by that group's members. A group
-     * already on the current path is skipped; beyond
-     * {@link XsdModelLimits#MAX_DEPTH} the run is marked exhausted and nothing
-     * more is added.
-     *
-     * @param aMG
-     *        The xs:all group.
-     * @param aSeen
-     *        The groups on the current path. Modified and restored.
-     * @param aOut
-     *        Receives the member particles.
-     * @param nDepth
-     *        The current nesting depth.
-     */
-    private void _allMembers (@NonNull final XsdModelGroup aMG,
-                              @NonNull final Set <XsdModelGroup> aSeen,
-                              @NonNull final ICommonsList <XsdParticle> aOut,
-                              final int nDepth)
-    {
-      if (nDepth > XsdModelLimits.MAX_DEPTH)
-      {
-        m_bExhausted = true;
-        return;
-      }
-      // Cyclic group reference: stop rather than recurse forever
-      if (!aSeen.add (aMG))
-        return;
-      try
-      {
-        for (final XsdParticle aSub : aMG.m_aParticles)
-        {
-          if (aSub.m_aTerm instanceof final XsdModelGroup aInner &&
-              aInner.m_eCompositor == EXsdCompositor.ALL &&
-              aSub.m_nMin == 1 &&
-              aSub.m_nMax == 1)
-            _allMembers (aInner, aSeen, aOut, nDepth + 1);
-          else
-            aOut.add (aSub);
-        }
-      }
-      finally
-      {
-        aSeen.remove (aMG);
-      }
-    }
-
-    /**
-     * Flatten the member particles of an xs:all: a 1..1 reference to a named
-     * group holding another xs:all contributes that group's members directly
-     * (XSD 1.1 allows such a reference; the wrapper particle carries no
-     * occurrence of its own).
+     * The member particles of an xs:all ({@link #allMembers}); beyond
+     * {@link XsdModelLimits#MAX_DEPTH} the run is marked exhausted and the
+     * group has no members.
      */
     @NonNull
     private ICommonsList <XsdParticle> _allMembers (@NonNull final XsdModelGroup aMG)
     {
-      final ICommonsList <XsdParticle> ret = new CommonsArrayList <> ();
-      _allMembers (aMG, new CommonsHashSet <> (), ret, 0);
-      return ret;
+      final ICommonsList <XsdParticle> ret = allMembers (aMG);
+      if (ret != null)
+        return ret;
+      m_bExhausted = true;
+      return new CommonsArrayList <> ();
     }
 
     /**

@@ -36,12 +36,6 @@ public final class XsdSchemaRulesTest
   private static final int VER_BOTH = XsdTestSupport.VER_BOTH;
   private static final int VER_10 = XsdTestSupport.VER_10;
   private static final int VER_11 = XsdTestSupport.VER_11;
-  /**
-   * Open bug: the 1.1 restriction by what the content models match (XSD 1.1
-   * Part 1, 3.4.6.4) needs the content model automaton, which is not ported
-   * yet.
-   */
-  private static final int SKIP_BUG = XsdTestSupport.SKIP_BUG;
 
   private static final String A = "<xs:element name=\"a\" type=\"xs:string\"/>";
   private static final String B = "<xs:element name=\"b\" type=\"xs:string\"/>";
@@ -165,8 +159,8 @@ public final class XsdSchemaRulesTest
 
     // 1.0 compares the particles, 1.1 what the models match (§3.4.6.4).
     new Case ("choice-restricts-extension-1.0", VER_10, _ct ("A", _seq (A_OPT)) + _ct ("B", _cc ("extension", "A", "<xs:choice maxOccurs=\"unbounded\">" + B + "</xs:choice>")) + _ct ("C", _cc ("restriction", "B", "<xs:choice maxOccurs=\"unbounded\">" + B + "</xs:choice>")), false),
-    new Case ("choice-restricts-extension-1.1", VER_11 + SKIP_BUG, _ct ("A", _seq (A_OPT)) + _ct ("B", _cc ("extension", "A", "<xs:choice maxOccurs=\"unbounded\">" + B + "</xs:choice>")) + _ct ("C", _cc ("restriction", "B", "<xs:choice maxOccurs=\"unbounded\">" + B + "</xs:choice>")), true),
-    new Case ("choice-restricts-sequence-1.1", VER_11 + SKIP_BUG, _ct ("A", "<xs:sequence minOccurs=\"0\" maxOccurs=\"unbounded\">" + A_OPT + "</xs:sequence>") + _ct ("B", _cc ("restriction", "A", "<xs:choice minOccurs=\"0\" maxOccurs=\"unbounded\">" + A_OPT + "</xs:choice>")), true),
+    new Case ("choice-restricts-extension-1.1", VER_11, _ct ("A", _seq (A_OPT)) + _ct ("B", _cc ("extension", "A", "<xs:choice maxOccurs=\"unbounded\">" + B + "</xs:choice>")) + _ct ("C", _cc ("restriction", "B", "<xs:choice maxOccurs=\"unbounded\">" + B + "</xs:choice>")), true),
+    new Case ("choice-restricts-sequence-1.1", VER_11, _ct ("A", "<xs:sequence minOccurs=\"0\" maxOccurs=\"unbounded\">" + A_OPT + "</xs:sequence>") + _ct ("B", _cc ("restriction", "A", "<xs:choice minOccurs=\"0\" maxOccurs=\"unbounded\">" + A_OPT + "</xs:choice>")), true),
     new Case ("order-not-in-base-1.1", VER_11, _ct ("A", _seq (A + B)) + _ct ("B", _cc ("restriction", "A", _seq (B + A))), false),
     new Case ("element-without-type", VER_BOTH, _ct ("A", _seq (A)) + _ct ("B", _cc ("restriction", "A", _seq ("<xs:element name=\"a\"/>"))), false),
 

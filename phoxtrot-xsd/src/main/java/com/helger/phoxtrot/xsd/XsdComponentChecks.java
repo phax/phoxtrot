@@ -452,6 +452,14 @@ final class XsdComponentChecks
       return;
     if (XsdDerivation.RESTRICTION.equals (aCT.m_sDerivation))
     {
+      // Whatever the open content, a restriction whose children the base takes
+      // all, with bindings it subsumes, is valid (Content Type Restricts)
+      final XsdSchema aSchema = m_aC.m_aSchema;
+      if (new XsdContentSubset (aSchema, new XsdRestrictionChecker (aSchema)).contentSubset (aCT.m_aParticle,
+                                                                                         aSchema.effectiveOpenContent (aCT),
+                                                                                         aSchema.effectiveParticle (aBase),
+                                                                                         aBaseEff) == XsdContentSubset.ESubsetAnswer.YES)
+        return;
       // With an empty derived content model no open-content clause applies
       if (isEmptyParticle (aCT.m_aParticle))
         return;
@@ -1174,6 +1182,51 @@ final class XsdComponentChecks
   }
 
   /**
+   * The XSD 1.1 half of go-xslt <code>contentRestricts</code>: compare what the
+   * content models of a restriction and of its base match (Content Type
+   * Restricts, section 3.4.6.4, {@link XsdContentSubset}). Not for XSD 1.0 or
+   * a base xs:anyType.
+   *
+   * @return <code>true</code> if the content model is a valid restriction;
+   *         <code>false</code> if the particles must be compared instead (too
+   *         much work, an open question of clause 2, XSD 1.0).
+   * @throws XsdInvalidException
+   *         if the base refuses a sequence the restriction takes
+   */
+  private boolean _contentRestrictsBySubset (@NonNull final XsdComplexType aCT,
+                                             @NonNull final XsdComplexType aBase,
+                                             @Nullable final XsdParticle aBaseP,
+                                             @NonNull final XsdRestrictionChecker aRC)
+  {
+    if (!m_aC.isXsd11 () || aBase.isAnyType ())
+      return false;
+    final XsdSchema aSchema = m_aC.m_aSchema;
+    final XsdContentSubset aSubset = new XsdContentSubset (aSchema, aRC);
+    switch (aSubset.contentSubset (aCT.m_aParticle,
+                                   aSchema.effectiveOpenContent (aCT),
+                                   aBaseP,
+                                   aSchema.effectiveOpenContent (aBase)))
+    {
+      case NO:
+        throw XsdCompiler.invalid ("",
+                                   "content model is not a valid restriction of base type " +
+                                       aBase.m_aName +
+                                       aSubset.getRefusal ());
+      case YES:
+        // As go-xslt: the suite has particlesK006 (a sequence that restricts an
+        // optional xs:all by making its required member optional) invalid in
+        // 1.1 too, so that case is left to the particle comparison
+        return aBaseP == null ||
+               aBaseP.m_nMin > 0 ||
+               aBaseP.m_nMax == 0 ||
+               !isAllParticle (aBaseP) ||
+               isAllParticle (aCT.m_aParticle);
+      default:
+        return false;
+    }
+  }
+
+  /**
    * go-xslt <code>checkAllRestrictions</code>: the per-type derivation checks over every complex
    * type, named and anonymous.
    * <p>
@@ -1224,11 +1277,14 @@ final class XsdComponentChecks
         continue;
       final XsdParticle aBaseP = aSchema.effectiveParticle (aBase);
       final XsdRestrictionChecker aRC = new XsdRestrictionChecker (aSchema);
-      // An empty {content type} restricts one that is empty or can be
-      // (derivation-ok-restriction 5.3), however the emptiness is written
-      final boolean bEmptyOK = isEmptyAsWritten (aCT.m_aParticle) && (aBaseP == null || particleEmptiable (aBaseP, 0));
-      if (!bEmptyOK && !aRC.particleRestrictsOK (aCT.m_aParticle, aBaseP))
-        throw XsdCompiler.invalid ("", "content model is not a valid restriction of base type " + aBase.m_aName);
+      if (!_contentRestrictsBySubset (aCT, aBase, aBaseP, aRC))
+      {
+        // An empty {content type} restricts one that is empty or can be
+        // (derivation-ok-restriction 5.3), however the emptiness is written
+        final boolean bEmptyOK = isEmptyAsWritten (aCT.m_aParticle) && (aBaseP == null || particleEmptiable (aBaseP, 0));
+        if (!bEmptyOK && !aRC.particleRestrictsOK (aCT.m_aParticle, aBaseP))
+          throw XsdCompiler.invalid ("", "content model is not a valid restriction of base type " + aBase.m_aName);
+      }
       _checkRestrictionAttributes (aCT, aBase);
     }
   }
