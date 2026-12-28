@@ -413,7 +413,12 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   nothing and keep the principal path. The nodes of a collection are stripped like documents. `xsl:evaluate`
   (sections 4.4 and 10.4.2) reads with the rules of its package too: `EvaluateExtension` builds a child of its
   dynamic-expression library per `DocumentScope` with `XsltFunctions.registerScopedResourceFunctions` (`fn:doc`, `fn:doc-available`,
-  `fn:collection`; `document()` is not in the static context of a dynamic expression, section 10.4.1, XTDE3160).
+  `fn:collection`).
+- `xsl:evaluate` static context (section 10.4.1): no XSLT-defined function of appendix G.2 in the fn namespace
+  (`EvaluateExtension.EXCLUDED_FUNCTIONS`: `key`, `document`, `current*`, `accumulator-*`, `copy-of`, `snapshot`,
+  `stream-available`, `system-property`, ...; a call is XTDE3160, W3C cases evaluate-007/047, system-property-022);
+  `collation-key`, `json-to-xml` and `xml-to-json` stay, F&O 3.1 defines them too. A new XSLT function in the fn
+  namespace goes into that list unless F&O 3.1 defines it.
 - Extension functions: `XsltExtensionRegistry.registerFunctions` contributors registered while the registry is built
   (`XsltFunctions.registerRuntime`, the default extensions) go only into the stylesheet library; later (user)
   contributors also into the library of the static expressions (`contributeUserFunctions`, called by the

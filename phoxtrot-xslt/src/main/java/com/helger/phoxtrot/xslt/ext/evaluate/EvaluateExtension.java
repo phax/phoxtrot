@@ -70,7 +70,7 @@ import com.helger.phoxtrot.xslt.tree.XsltNames;
  * time is compiled and evaluated. Its static context has the namespaces of the
  * instruction (or of the namespace-context node), only the variables supplied
  * by xsl:with-param and with-params, and the functions of the stylesheet
- * without the XSLT functions that depend on the context of the stylesheet and
+ * without the XSLT-defined functions in the fn namespace (section 10.4.1) and
  * without non-public stylesheet functions. Every static error of the target
  * expression is the dynamic error XTDE3160. In a library package whose
  * whitespace stripping differs from that of the top-level package,
@@ -95,25 +95,36 @@ public final class EvaluateExtension implements IXsltExtension
 
   /**
    * XSLT functions that are not in the static context of a dynamic expression
-   * (XSLT 3.0 section 10.4.1): the ones that depend on the context of the
-   * stylesheet, and <code>document()</code> (its calls read with the
-   * available documents of the package they are written in, section 4.4; the
-   * W3C case evaluate-047 expects XTDE3160 for it).
+   * (XSLT 3.0 section 10.4.1, which "deliberately excludes XSLT-defined
+   * functions in the standard function namespace"): every function of the
+   * list in appendix G.2 in the fn namespace, except
+   * <code>collation-key</code>, <code>json-to-xml</code> and
+   * <code>xml-to-json</code>, which F&amp;O 3.1 defines too and which are
+   * therefore in the default function library. A call to one of them in the
+   * target expression is a static error and so XTDE3160 (W3C cases
+   * evaluate-007, evaluate-047 and system-property-022).
    */
-  private static final ICommonsSet <String> EXCLUDED_FUNCTIONS = new CommonsHashSet <> ("current",
-                                                                                        "document",
+  private static final ICommonsSet <String> EXCLUDED_FUNCTIONS = new CommonsHashSet <> ("accumulator-after",
+                                                                                        "accumulator-before",
+                                                                                        "available-system-properties",
+                                                                                        "copy-of",
+                                                                                        "current",
                                                                                         "current-group",
                                                                                         "current-grouping-key",
                                                                                         "current-merge-group",
                                                                                         "current-merge-key",
                                                                                         "current-output-uri",
-                                                                                        "regex-group",
-                                                                                        "system-property",
+                                                                                        "document",
                                                                                         "element-available",
                                                                                         "function-available",
+                                                                                        "key",
+                                                                                        "regex-group",
+                                                                                        "snapshot",
+                                                                                        "stream-available",
+                                                                                        "system-property",
                                                                                         "type-available",
-                                                                                        "unparsed-entity-uri",
-                                                                                        "unparsed-entity-public-id");
+                                                                                        "unparsed-entity-public-id",
+                                                                                        "unparsed-entity-uri");
 
   /**
    * Create the extension. Instantiated by reflection when the {@link XsltExtensionRegistry} is built.
@@ -140,7 +151,7 @@ public final class EvaluateExtension implements IXsltExtension
    * Build the function library of dynamic expressions from the library of
    * the stylesheet: start with a child of the shared default XPath library and add every
    * function of the stylesheet library that is not already there by name and
-   * arity, except the context-dependent XSLT functions of
+   * arity, except the XSLT-defined functions of
    * {@link #EXCLUDED_FUNCTIONS} (in the fn namespace) and stylesheet
    * functions that are not public or final.
    *
