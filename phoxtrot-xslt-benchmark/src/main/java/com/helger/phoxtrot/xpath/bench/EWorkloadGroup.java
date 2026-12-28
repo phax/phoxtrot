@@ -55,7 +55,10 @@ public enum EWorkloadGroup implements IHasID <String>
   RECURSION ("recursion"),
   /** Single test expressions per element: {@link ExpressionWorkload}. */
   EXPRESSION ("expr"),
-  /** Stylesheets of the shape of the ISO Schematron skeleton: {@link SchematronWorkload}. */
+  /**
+   * Stylesheets of the shape of the ISO Schematron skeleton: {@link SchematronWorkload},
+   * {@link SchematronValueWorkload}.
+   */
   SCHEMATRON ("schematron"),
   /** A JSON round trip: {@link JsonWorkload}. */
   JSON ("json");
@@ -132,6 +135,7 @@ public enum EWorkloadGroup implements IHasID <String>
         break;
       case SCHEMATRON:
         ret.addAll (SchematronWorkload.getAllCaseIDs ());
+        ret.addAll (SchematronValueWorkload.getAllCaseIDs ());
         break;
       case JSON:
         ret.addAll (JsonWorkload.getAllCaseIDs ());
@@ -182,6 +186,8 @@ public enum EWorkloadGroup implements IHasID <String>
       case EXPRESSION:
         return new ExpressionWorkload (sCase, nSize);
       case SCHEMATRON:
+        if (SchematronValueWorkload.CASE.equals (sCase))
+          return new SchematronValueWorkload (nSize);
         return new SchematronWorkload (sCase, nSize);
       case JSON:
         return new JsonWorkload (sCase, nSize);
