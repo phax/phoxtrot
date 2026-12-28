@@ -41,11 +41,10 @@ import com.helger.unittest.property.IGenerator;
 import com.helger.unittest.property.PropertyChecker;
 
 /**
- * Property based tests for {@link XdmSequence#subSequence(int, int)}, whose suffixes share the
- * item array of the sequence they are taken from: random chains of ranges, item type marks,
- * builder additions and concatenations, each applied to the latest or an earlier version, are
- * compared with a copied {@link List} per version (the copying form). Every version must stay
- * unchanged.
+ * Property based tests for {@link XdmSequence#subSequence(int, int)}, whose suffixes share the item
+ * array of the sequence they are taken from: random chains of ranges, item type marks, builder
+ * additions and concatenations, each applied to the latest or an earlier version, are compared with
+ * a copied {@link List} per version (the copying form). Every version must stay unchanged.
  *
  * @author Philip Helger
  */
@@ -55,6 +54,7 @@ public final class XdmSequencePropertyTest
   private static final int OP_SUFFIX = 1;
   private static final int OP_MARK = 2;
   private static final int OP_BUILDER = 3;
+  @SuppressWarnings ("unused")
   private static final int OP_CONCAT = 4;
   private static final int OP_COUNT = 5;
 
@@ -69,14 +69,14 @@ public final class XdmSequencePropertyTest
   /** Up to 30 operations; suffixes (tail) are the most frequent */
   private static final IGenerator <List <Op>> OPS = Generators.lists (Generators.lists (Generators.ints (0, 1000), 4, 4)
                                                                                 .map (x -> {
-                                                                                  final int nKind = x.get (1).intValue () % 8;
+                                                                                  final int nKind = x.get (1)
+                                                                                                     .intValue () % 8;
                                                                                   return new Op (x.get (0).intValue (),
-                                                                                                 nKind < OP_COUNT ? nKind : OP_SUFFIX,
+                                                                                                 nKind < OP_COUNT ? nKind
+                                                                                                                  : OP_SUFFIX,
                                                                                                  x.get (2).intValue (),
                                                                                                  x.get (3).intValue ());
-                                                                                }),
-                                                                      0,
-                                                                      30);
+                                                                                }), 0, 30);
 
   /** Check every accessor of the sequence against the model. */
   private static void _assertMatchesModel (@NonNull final String sMsg,
@@ -85,8 +85,8 @@ public final class XdmSequencePropertyTest
   {
     final int nSize = aModel.size ();
     assertEquals (sMsg, nSize, aSeq.size ());
-    assertEquals (sMsg, nSize == 0, aSeq.isEmpty ());
-    assertEquals (sMsg, nSize == 1, aSeq.isSingleton ());
+    assertTrue (sMsg, (nSize == 0) == aSeq.isEmpty ());
+    assertTrue (sMsg, (nSize == 1) == aSeq.isSingleton ());
     for (int i = 0; i < nSize; ++i)
       assertSame (sMsg + " [" + i + "]", aModel.get (i), aSeq.get (i));
     for (final int nIndex : new int [] { -1, nSize })
@@ -211,9 +211,9 @@ public final class XdmSequencePropertyTest
   }
 
   /**
-   * A recursion that drops the first item per step (<code>tail($s)</code>) copies each item at
-   * most about twice in all: a suffix shares the array until half of it is dropped. The copying
-   * form copied n * (n - 1) / 2 items.
+   * A recursion that drops the first item per step (<code>tail($s)</code>) copies each item at most
+   * about twice in all: a suffix shares the array until half of it is dropped. The copying form
+   * copied n * (n - 1) / 2 items.
    */
   @Test
   public void testTailRecursionIsLinear ()
@@ -250,8 +250,8 @@ public final class XdmSequencePropertyTest
   }
 
   /**
-   * A short range of a long sequence is copied, so that it does not keep the long array alive;
-   * a suffix that keeps at least half of it shares it.
+   * A short range of a long sequence is copied, so that it does not keep the long array alive; a
+   * suffix that keeps at least half of it shares it.
    */
   @Test
   public void testShortRangeIsCopied ()
@@ -271,8 +271,8 @@ public final class XdmSequencePropertyTest
 
   /**
    * The XPath forms of a suffix share the array of their argument: <code>tail</code>,
-   * <code>subsequence</code> without length, <code>remove</code> of the first item and a
-   * position predicate.
+   * <code>subsequence</code> without length, <code>remove</code> of the first item and a position
+   * predicate.
    */
   @Test
   public void testXPathSuffixesShare ()

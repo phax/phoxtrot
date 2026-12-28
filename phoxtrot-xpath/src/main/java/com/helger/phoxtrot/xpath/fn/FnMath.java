@@ -30,10 +30,9 @@ import com.helger.phoxtrot.xpath.value.XdmAtomic;
 import com.helger.phoxtrot.xpath.value.XdmSequence;
 
 /**
- * Function family: the trigonometric and exponential functions in the math
- * namespace (math:pi, exp, exp10, log, log10, pow, sqrt, sin, cos, tan, asin,
- * acos, atan, atan2). {@link StrictMath} is used throughout, so the results do
- * not depend on the platform.
+ * Function family: the trigonometric and exponential functions in the math namespace (math:pi, exp,
+ * exp10, log, log10, pow, sqrt, sin, cos, tan, asin, acos, atan, atan2). {@link StrictMath} is used
+ * throughout, so the results do not depend on the platform.
  *
  * @author Philip Helger
  */
@@ -44,7 +43,9 @@ public final class FnMath
   private static final double TWO_POW_53 = 9007199254740992d;
   /** The largest exponent the exact power takes (a bound of its cost). */
   private static final long MAX_EXACT_EXPONENT = 1L << 31;
-  /** The largest number of bits of base times exponent the exact power takes (a bound of its cost). */
+  /**
+   * The largest number of bits of base times exponent the exact power takes (a bound of its cost).
+   */
   private static final long MAX_EXACT_POWER_BITS = 1L << 16;
   /** The smallest positive value that rounds to infinity: Double.MAX_VALUE plus half an ulp. */
   private static final BigDecimal OVERFLOW_THRESHOLD = new BigDecimal (Double.MAX_VALUE).add (new BigDecimal (Math.ulp (Double.MAX_VALUE)).multiply (new BigDecimal ("0.5")));
@@ -63,8 +64,7 @@ public final class FnMath
    *        The arguments; the first is <code>xs:double?</code>.
    * @param aOp
    *        The operation.
-   * @return The empty sequence for an empty argument, otherwise the result as
-   *         xs:double.
+   * @return The empty sequence for an empty argument, otherwise the result as xs:double.
    */
   @NonNull
   private static XdmSequence _unary (@NonNull final List <XdmSequence> aArgs, @NonNull final DoubleUnaryOperator aOp)
@@ -135,8 +135,9 @@ public final class FnMath
 
   /**
    * A finite base other than 0 to the power of a whole exponent, correctly rounded as IEEE 754-2008
-   * section 9.2 asks of pown and pow (F&amp;O 3.1 section 4.8: the functions are specified by reference
-   * to it): 10^-5 is exactly the double 1.0E-5, which {@link StrictMath#pow} misses by one ulp.
+   * section 9.2 asks of pown and pow (F&amp;O 3.1 section 4.8: the functions are specified by
+   * reference to it): 10^-5 is exactly the double 1.0E-5, which {@link StrictMath#pow} misses by
+   * one ulp.
    *
    * @param x
    *        The base, finite and not 0.
@@ -174,7 +175,7 @@ public final class FnMath
     if (Double.isNaN (ret))
     {
       final BigDecimal aBase = new BigDecimal (dAbs);
-      if ((long) aBase.unscaledValue ().bitLength () * nAbs > MAX_EXACT_POWER_BITS)
+      if (aBase.unscaledValue ().bitLength () * nAbs > MAX_EXACT_POWER_BITS)
         return Double.NaN;
       final BigDecimal aPow = aBase.pow ((int) nAbs);
       ret = n > 0 ? aPow.doubleValue () : _reciprocalCorrectlyRounded (aPow);
@@ -183,11 +184,10 @@ public final class FnMath
   }
 
   /**
-   * math:pow with the special cases of F&amp;O 3.1 section 4.8.6, which follow
-   * IEEE 754-2008 <code>pow</code> and differ from {@link StrictMath#pow} for a
-   * base of +1 or -1. A whole exponent of a finite base other than 0 gives the
-   * correctly rounded power where its exact value is cheap enough to compute
-   * ({@link #_powIntegral(double, long)}).
+   * math:pow with the special cases of F&amp;O 3.1 section 4.8.6, which follow IEEE 754-2008
+   * <code>pow</code> and differ from {@link StrictMath#pow} for a base of +1 or -1. A whole
+   * exponent of a finite base other than 0 gives the correctly rounded power where its exact value
+   * is cheap enough to compute ({@link #_powIntegral(double, long)}).
    *
    * @param x
    *        Base.
@@ -213,18 +213,16 @@ public final class FnMath
   }
 
   /**
-   * Register the functions of F&amp;O 3.1 section 4.8 in the math namespace:
-   * <code>math:pi()</code> ({@link Math#PI}), <code>math:exp</code>,
-   * <code>math:exp10</code> (as {@link #pow(double, double)} with base 10),
-   * <code>math:log</code>, <code>math:log10</code>, <code>math:sqrt</code>,
-   * <code>math:sin</code>, <code>math:cos</code>, <code>math:tan</code>,
-   * <code>math:asin</code>, <code>math:acos</code>, <code>math:atan</code>
-   * (all <code>(xs:double?) as xs:double?</code>, empty for an empty
-   * argument), <code>math:pow($x as xs:double?, $y as xs:numeric) as
+   * Register the functions of F&amp;O 3.1 section 4.8 in the math namespace: <code>math:pi()</code>
+   * ({@link Math#PI}), <code>math:exp</code>, <code>math:exp10</code> (as
+   * {@link #pow(double, double)} with base 10), <code>math:log</code>, <code>math:log10</code>,
+   * <code>math:sqrt</code>, <code>math:sin</code>, <code>math:cos</code>, <code>math:tan</code>,
+   * <code>math:asin</code>, <code>math:acos</code>, <code>math:atan</code> (all
+   * <code>(xs:double?) as xs:double?</code>, empty for an empty argument),
+   * <code>math:pow($x as xs:double?, $y as xs:numeric) as
    * xs:double?</code> (empty if <code>$x</code> is empty) and
-   * <code>math:atan2($y as xs:double, $x as xs:double) as xs:double</code>.
-   * None of them raises an error; NaN and the infinities follow
-   * {@link StrictMath}.
+   * <code>math:atan2($y as xs:double, $x as xs:double) as xs:double</code>. None of them raises an
+   * error; NaN and the infinities follow {@link StrictMath}.
    *
    * @param aLib
    *        The library to register into.
@@ -234,10 +232,7 @@ public final class FnMath
     final String sNS = FunctionLibrary.NS_MATH;
     aLib.register (sNS, "pi", "() as xs:double", (aCtx, aArgs) -> XdmSequence.of (XdmAtomic.dbl (Math.PI)));
     aLib.register (sNS, "exp", "(xs:double?) as xs:double?", (aCtx, aArgs) -> _unary (aArgs, StrictMath::exp));
-    aLib.register (sNS,
-                   "exp10",
-                   "(xs:double?) as xs:double?",
-                   (aCtx, aArgs) -> _unary (aArgs, d -> pow (10, d)));
+    aLib.register (sNS, "exp10", "(xs:double?) as xs:double?", (aCtx, aArgs) -> _unary (aArgs, d -> pow (10, d)));
     aLib.register (sNS, "log", "(xs:double?) as xs:double?", (aCtx, aArgs) -> _unary (aArgs, StrictMath::log));
     aLib.register (sNS, "log10", "(xs:double?) as xs:double?", (aCtx, aArgs) -> _unary (aArgs, StrictMath::log10));
     aLib.register (sNS, "sqrt", "(xs:double?) as xs:double?", (aCtx, aArgs) -> _unary (aArgs, StrictMath::sqrt));

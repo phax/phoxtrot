@@ -22,11 +22,9 @@ import org.jspecify.annotations.Nullable;
 import com.helger.annotation.concurrent.NotThreadSafe;
 import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.CommonsHashMap;
-import com.helger.collection.commons.CommonsHashSet;
 import com.helger.collection.commons.ICommonsList;
 import com.helger.collection.commons.ICommonsMap;
 import com.helger.collection.commons.ICommonsOrderedMap;
-import com.helger.collection.commons.ICommonsSet;
 import com.helger.phoxtrot.xdm.IXdmNode;
 import com.helger.phoxtrot.xpath.CompiledXPath;
 import com.helger.phoxtrot.xpath.XPathCompiler;
@@ -36,9 +34,8 @@ import com.helger.phoxtrot.xpath.fn.FnAccessor;
 import com.helger.phoxtrot.xpath.value.EAtomicType;
 
 /**
- * Compiles complex types, particles, local declarations, wildcards and
- * attribute uses (the parsing half of go-xslt <code>structure.go</code>, plus
- * the parse entry points of <code>xsd11.go</code>).
+ * Compiles complex types, particles, local declarations, wildcards and attribute uses (the parsing
+ * half of go-xslt <code>structure.go</code>, plus the parse entry points of <code>xsd11.go</code>).
  *
  * @author Philip Helger
  */
@@ -53,9 +50,8 @@ final class XsdComponentParser
   }
 
   /**
-   * go-xslt <code>checkFacetsBeforeAttrs</code>: in a simpleContent
-   * restriction every constraining facet (and the inline simple type) must
-   * precede the attribute uses.
+   * go-xslt <code>checkFacetsBeforeAttrs</code>: in a simpleContent restriction every constraining
+   * facet (and the inline simple type) must precede the attribute uses.
    */
   private static void _checkFacetsBeforeAttrs (@NonNull final IXdmNode aBody)
   {
@@ -89,9 +85,9 @@ final class XsdComponentParser
   }
 
   /**
-   * go-xslt <code>occursOf</code>: minOccurs and maxOccurs (default 1). The
-   * values are whitespace-collapsed first (both are typed as
-   * <code>xs:nonNegativeInteger</code> or <code>unbounded</code>).
+   * go-xslt <code>occursOf</code>: minOccurs and maxOccurs (default 1). The values are
+   * whitespace-collapsed first (both are typed as <code>xs:nonNegativeInteger</code> or
+   * <code>unbounded</code>).
    */
   @NonNull
   private static int [] _occursOf (@NonNull final IXdmNode aNode)
@@ -108,11 +104,9 @@ final class XsdComponentParser
   }
 
   /**
-   * go-xslt <code>hasFacetChildren</code>: whether the element has an XSD
-   * child element other than xs:annotation, xs:attribute,
-   * xs:attributeGroup, xs:anyAttribute and xs:simpleType. In a simpleContent
-   * restriction such a child is a constraining facet (xs:assert counts as
-   * well).
+   * go-xslt <code>hasFacetChildren</code>: whether the element has an XSD child element other than
+   * xs:annotation, xs:attribute, xs:attributeGroup, xs:anyAttribute and xs:simpleType. In a
+   * simpleContent restriction such a child is a constraining facet (xs:assert counts as well).
    */
   private static boolean _hasFacetChildren (@NonNull final IXdmNode aNode)
   {
@@ -136,8 +130,8 @@ final class XsdComponentParser
   }
 
   /**
-   * go-xslt <code>excludeNS</code>: the list without the dropped namespace and
-   * without the absent namespace.
+   * go-xslt <code>excludeNS</code>: the list without the dropped namespace and without the absent
+   * namespace.
    */
   @NonNull
   private static ICommonsList <String> _excludeNS (@NonNull final ICommonsList <String> aList,
@@ -151,9 +145,8 @@ final class XsdComponentParser
   }
 
   /**
-   * go-xslt <code>builtinXMLAttr</code> / <code>builtinXLinkAttr</code>: the
-   * attributes of the XML and XLink namespaces any schema may reference
-   * without an import.
+   * go-xslt <code>builtinXMLAttr</code> / <code>builtinXLinkAttr</code>: the attributes of the XML
+   * and XLink namespaces any schema may reference without an import.
    */
   @Nullable
   private static XsdAttributeDecl _builtinAttrDecl (@NonNull final XsdName aName)
@@ -205,8 +198,8 @@ final class XsdComponentParser
   }
 
   /**
-   * go-xslt <code>localTargetNS</code>: the XSD 1.1 @targetNamespace of a local
-   * element or attribute declaration.
+   * go-xslt <code>localTargetNS</code>: the XSD 1.1 @targetNamespace of a local element or
+   * attribute declaration.
    *
    * @return The namespace, or <code>null</code> if the attribute is absent.
    */
@@ -252,8 +245,8 @@ final class XsdComponentParser
   }
 
   /**
-   * go-xslt <code>parseOpenContent</code>: an xs:openContent or
-   * xs:defaultOpenContent. The wildcard's processContents defaults to lax.
+   * go-xslt <code>parseOpenContent</code>: an xs:openContent or xs:defaultOpenContent. The
+   * wildcard's processContents defaults to lax.
    */
   @NonNull
   private XsdOpenContent _parseOpenContent (@NonNull final IXdmNode aNode)
@@ -264,7 +257,10 @@ final class XsdComponentParser
       return new XsdOpenContent (XsdOpenContent.MODE_NONE, null);
     final IXdmNode aAny = XsdNodes.firstXSChild (aNode, "any");
     if (aAny == null)
-      throw XsdCompiler.invalid ("", "xs:openContent with mode " + XsdLexHelper.quote (sMode) + " requires an xs:any child");
+      throw XsdCompiler.invalid ("",
+                                 "xs:openContent with mode " +
+                                     XsdLexHelper.quote (sMode) +
+                                     " requires an xs:any child");
     final XsdWildcard aWC = parseWildcard (aAny);
     if (aWC.m_sProcess.isEmpty ())
       aWC.m_sProcess = XsdWildcard.PROCESS_LAX;
@@ -272,11 +268,11 @@ final class XsdComponentParser
   }
 
   /**
-   * go-xslt <code>applyOpenContent</code>: set a complex type's {open content}
-   * (XSD 1.1): an explicit xs:openContent in one of the bodies wins; otherwise
-   * the document's xs:defaultOpenContent applies - never to simple content,
-   * and to an empty effective content type only with appliesToEmpty="true"
-   * (XSD 1.1 Part 1, 3.4.2.3.3 and 3.17.2). Under 1.0 nothing happens.
+   * go-xslt <code>applyOpenContent</code>: set a complex type's {open content} (XSD 1.1): an
+   * explicit xs:openContent in one of the bodies wins; otherwise the document's
+   * xs:defaultOpenContent applies - never to simple content, and to an empty effective content type
+   * only with appliesToEmpty="true" (XSD 1.1 Part 1, 3.4.2.3.3 and 3.17.2). Under 1.0 nothing
+   * happens.
    */
   private void _applyOpenContent (@NonNull final XsdComplexType aCT, @NonNull final IXdmNode... aBodies)
   {
@@ -306,9 +302,8 @@ final class XsdComponentParser
   }
 
   /**
-   * go-xslt <code>applyDefaultAttrs</code>: merge the document-wide
-   * xs:schema/@defaultAttributes group into a complex type unless it opts out
-   * (XSD 1.1).
+   * go-xslt <code>applyDefaultAttrs</code>: merge the document-wide xs:schema/@defaultAttributes
+   * group into a complex type unless it opts out (XSD 1.1).
    */
   private void _applyDefaultAttrs (@NonNull final XsdComplexType aCT, @NonNull final IXdmNode aNode)
   {
@@ -346,29 +341,24 @@ final class XsdComponentParser
   }
 
   /**
-   * go-xslt <code>parseAttrUse</code>: build the attribute use of a local
-   * xs:attribute (XSD 1.1 Part 1, 3.2.2.2, 3.2.2.3 and 3.5).
+   * go-xslt <code>parseAttrUse</code>: build the attribute use of a local xs:attribute (XSD 1.1
+   * Part 1, 3.2.2.2, 3.2.2.3 and 3.5).
    * <p>
-   * With <code>ref</code> the global declaration is looked up (src-resolve if
-   * its namespace is not imported), then under the chameleon-adjusted name,
-   * then among the built-in xml:* and xlink:* attributes; an unresolved
-   * reference, or <code>ref</code> together with <code>name</code> or
-   * <code>type</code>, is a schema error. Without <code>ref</code> a new
-   * local declaration is made: the name must be an NCName (src-attribute);
-   * the namespace is the target namespace if <code>form</code> is
-   * "qualified" or, without <code>form</code>, if attributeFormDefault is
-   * qualified, and is overridden by a 1.1 local
-   * <code>targetNamespace</code>; the XSI namespace is rejected (no-xsi).
+   * With <code>ref</code> the global declaration is looked up (src-resolve if its namespace is not
+   * imported), then under the chameleon-adjusted name, then among the built-in xml:* and xlink:*
+   * attributes; an unresolved reference, or <code>ref</code> together with <code>name</code> or
+   * <code>type</code>, is a schema error. Without <code>ref</code> a new local declaration is made:
+   * the name must be an NCName (src-attribute); the namespace is the target namespace if
+   * <code>form</code> is "qualified" or, without <code>form</code>, if attributeFormDefault is
+   * qualified, and is overridden by a 1.1 local <code>targetNamespace</code>; the XSI namespace is
+   * rejected (no-xsi).
    * <p>
-   * {inheritable} comes from the use's own attribute, else from the
-   * declaration; <code>use</code>, <code>default</code> and
-   * <code>fixed</code> are recorded. Prohibited together with fixed is a
-   * src-attribute error under 1.1, while under 1.0 the prohibition is
-   * dropped. A use without a value constraint of its own takes the
-   * declaration's fixed or default value. If the declaration is fixed, the
-   * use may neither give a default nor a different fixed value
-   * (au-props-correct.2). Finally the value constraint is checked against the
-   * declaration's type.
+   * {inheritable} comes from the use's own attribute, else from the declaration; <code>use</code>,
+   * <code>default</code> and <code>fixed</code> are recorded. Prohibited together with fixed is a
+   * src-attribute error under 1.1, while under 1.0 the prohibition is dropped. A use without a
+   * value constraint of its own takes the declaration's fixed or default value. If the declaration
+   * is fixed, the use may neither give a default nor a different fixed value (au-props-correct.2).
+   * Finally the value constraint is checked against the declaration's type.
    *
    * @throws XsdInvalidException
    *         for any of the errors above
@@ -503,19 +493,20 @@ final class XsdComponentParser
                                              aUse.m_aDecl.m_aValueConstraintScope,
                                              m_aC.m_eVersion))
         throw XsdCompiler.invalid ("au-props-correct.2",
-                                   "attribute " + aUse.m_aDecl.m_aName + " must keep the fixed value of its declaration");
+                                   "attribute " +
+                                                         aUse.m_aDecl.m_aName +
+                                                         " must keep the fixed value of its declaration");
     }
     m_aC.checkValueConstraint (aUse.m_aDecl.m_aType, aNode);
     return aUse;
   }
 
   /**
-   * go-xslt <code>parseAttributes</code>: the attribute uses and the attribute
-   * wildcard that are direct children of a complexType, extension, restriction
-   * or attributeGroup. The wildcard is the complete wildcard: the intersection
-   * of the local xs:anyAttribute and the wildcards of the referenced
-   * attribute groups, with the processContents of the local one, or, without
-   * a local one, of the first group wildcard.
+   * go-xslt <code>parseAttributes</code>: the attribute uses and the attribute wildcard that are
+   * direct children of a complexType, extension, restriction or attributeGroup. The wildcard is the
+   * complete wildcard: the intersection of the local xs:anyAttribute and the wildcards of the
+   * referenced attribute groups, with the processContents of the local one, or, without a local
+   * one, of the first group wildcard.
    *
    * @throws XsdInvalidException
    *         if the intersection is not expressible (XSD 1.0)
@@ -644,18 +635,12 @@ final class XsdComponentParser
   {
     final XsdModelGroup aMG = new XsdModelGroup ();
     aMG.m_aMsgs = XsdMessages.messagesOf (aNode);
-    switch (XsdNodes.localName (aNode))
+    aMG.m_eCompositor = switch (XsdNodes.localName (aNode))
     {
-      case "choice":
-        aMG.m_eCompositor = EXsdCompositor.CHOICE;
-        break;
-      case "all":
-        aMG.m_eCompositor = EXsdCompositor.ALL;
-        break;
-      default:
-        aMG.m_eCompositor = EXsdCompositor.SEQUENCE;
-        break;
-    }
+      case "choice" -> EXsdCompositor.CHOICE;
+      case "all" -> EXsdCompositor.ALL;
+      default -> EXsdCompositor.SEQUENCE;
+    };
     for (final IXdmNode aChild : XsdNodes.children (aNode))
     {
       if (!XsdNodes.isXSElement (aChild))
@@ -685,8 +670,8 @@ final class XsdComponentParser
   }
 
   /**
-   * go-xslt <code>parseContentModel</code>: the particle of the model-group or
-   * group-reference child, or <code>null</code>.
+   * go-xslt <code>parseContentModel</code>: the particle of the model-group or group-reference
+   * child, or <code>null</code>.
    */
   @Nullable
   private XsdParticle _parseContentModel (@NonNull final IXdmNode aNode)
@@ -710,24 +695,20 @@ final class XsdComponentParser
   }
 
   /**
-   * go-xslt <code>parseSimpleContent</code>: fill a complex type with simple
-   * content from its xs:simpleContent child (XSD 1.1 Part 1, 3.4.2.2). The
-   * kind becomes simple; the derivation is extension if an xs:extension
-   * child exists, else restriction; neither is a schema error.
+   * go-xslt <code>parseSimpleContent</code>: fill a complex type with simple content from its
+   * xs:simpleContent child (XSD 1.1 Part 1, 3.4.2.2). The kind becomes simple; the derivation is
+   * extension if an xs:extension child exists, else restriction; neither is a schema error.
    * <p>
-   * For a restriction, facets must precede the attribute declarations, and a
-   * base whose simple content type is xs:anySimpleType cannot be restricted
-   * without an inline xs:simpleType (raised as src-ct.2; under 1.0 only if
-   * the restriction has facets). For an extension of a simple type, that
-   * type's {final} must not contain extension (cos-ct-extends.2.2).
+   * For a restriction, facets must precede the attribute declarations, and a base whose simple
+   * content type is xs:anySimpleType cannot be restricted without an inline xs:simpleType (raised
+   * as src-ct.2; under 1.0 only if the restriction has facets). For an extension of a simple type,
+   * that type's {final} must not contain extension (cos-ct-extends.2.2).
    * <p>
-   * The simple content type is the inline xs:simpleType if present (a list
-   * or union inline type restricting an atomic, non-anyAtomicType base
-   * content type is rejected with derivation-ok-restriction.5.1.1), else the
-   * base's simple content type, narrowed by the facets of a restriction into
-   * a new anonymous type, else xs:anySimpleType if the base has none. The
-   * attribute uses, attribute wildcard and assertions are taken from the
-   * extension or restriction.
+   * The simple content type is the inline xs:simpleType if present (a list or union inline type
+   * restricting an atomic, non-anyAtomicType base content type is rejected with
+   * derivation-ok-restriction.5.1.1), else the base's simple content type, narrowed by the facets
+   * of a restriction into a new anonymous type, else xs:anySimpleType if the base has none. The
+   * attribute uses, attribute wildcard and assertions are taken from the extension or restriction.
    */
   private void _parseSimpleContent (@NonNull final XsdComplexType aCT, @NonNull final IXdmNode aSC)
   {
@@ -756,7 +737,8 @@ final class XsdComponentParser
     {
       final XsdSimpleType aBST = simpleContentType (aBase);
       if (XsdSimpleType.isURType (aBST) && (m_aC.isXsd11 () || _hasFacetChildren (aBody)))
-        throw XsdCompiler.invalid ("src-ct.2", "a simpleContent restriction cannot start from xs:anySimpleType content");
+        throw XsdCompiler.invalid ("src-ct.2",
+                                   "a simpleContent restriction cannot start from xs:anySimpleType content");
     }
     // cos-ct-extends 1.5: a simple base whose {final} contains extension bars
     // a simpleContent extension
@@ -798,17 +780,14 @@ final class XsdComponentParser
   }
 
   /**
-   * go-xslt <code>parseComplexContent</code>: fill a complex type with
-   * complex content from its xs:complexContent child (XSD 1.1 Part 1,
-   * 3.4.2.3). Under 1.1 a <code>mixed</code> on both xs:complexType and
-   * xs:complexContent must agree (raised as src-ct.5). The derivation is
-   * extension if an xs:extension child exists, else restriction; neither is a
-   * schema error. The base type, the particle (checked for consistent element
-   * declarations), the attribute uses, the attribute wildcard and the
-   * assertions come from the extension or restriction. The kind is mixed if
-   * either <code>mixed</code> says so, else element-only; an extension that
-   * adds no particle to a mixed complex base stays mixed. Last the open
-   * content is applied.
+   * go-xslt <code>parseComplexContent</code>: fill a complex type with complex content from its
+   * xs:complexContent child (XSD 1.1 Part 1, 3.4.2.3). Under 1.1 a <code>mixed</code> on both
+   * xs:complexType and xs:complexContent must agree (raised as src-ct.5). The derivation is
+   * extension if an xs:extension child exists, else restriction; neither is a schema error. The
+   * base type, the particle (checked for consistent element declarations), the attribute uses, the
+   * attribute wildcard and the assertions come from the extension or restriction. The kind is mixed
+   * if either <code>mixed</code> says so, else element-only; an extension that adds no particle to
+   * a mixed complex base stays mixed. Last the open content is applied.
    *
    * @param bMixedIn
    *        Whether the enclosing xs:complexType has <code>mixed</code> true.
@@ -878,26 +857,21 @@ final class XsdComponentParser
   }
 
   /**
-   * go-xslt <code>intersectWildcards</code>: the complete attribute wildcard is
-   * the intersection of the own one and those of the referenced groups (XSD
-   * 1.1 Part 1, 3.6.2.2 and 3.10.6.4).
+   * go-xslt <code>intersectWildcards</code>: the complete attribute wildcard is the intersection of
+   * the own one and those of the referenced groups (XSD 1.1 Part 1, 3.6.2.2 and 3.10.6.4).
    * <p>
-   * A <code>null</code> operand yields the other one, and if either operand
-   * is a union (has parts) <code>aA</code> is returned unchanged. Otherwise a
-   * new wildcard is built: processContents is that of <code>aA</code> (the
-   * caller passes the local wildcard or the first group wildcard first); the
-   * notNamespace sets, the notQName names, the <code>##defined</code> flag and
-   * its names are united. The namespace constraint is the other operand's if
-   * one is <code>##any</code>; two <code>##other</code> of the same target
-   * namespace stay <code>##other</code>; of different ones they are, under
-   * 1.1, <code>##other</code> that also excludes the second target namespace
-   * (3.10.6.4 clause 4: the union of the excluded sets); under 1.0 the one
-   * of a non-absent target namespace if the other's is absent, and not
-   * expressible if both are non-absent (1.0 3.10.6 clause 5 with Errata
-   * E1-10); <code>##other</code> with a list keeps
-   * the list members that are neither the <code>##other</code> target
-   * namespace nor absent; two lists keep the members of <code>aA</code> also
-   * in <code>aB</code>.
+   * A <code>null</code> operand yields the other one, and if either operand is a union (has parts)
+   * <code>aA</code> is returned unchanged. Otherwise a new wildcard is built: processContents is
+   * that of <code>aA</code> (the caller passes the local wildcard or the first group wildcard
+   * first); the notNamespace sets, the notQName names, the <code>##defined</code> flag and its
+   * names are united. The namespace constraint is the other operand's if one is <code>##any</code>;
+   * two <code>##other</code> of the same target namespace stay <code>##other</code>; of different
+   * ones they are, under 1.1, <code>##other</code> that also excludes the second target namespace
+   * (3.10.6.4 clause 4: the union of the excluded sets); under 1.0 the one of a non-absent target
+   * namespace if the other's is absent, and not expressible if both are non-absent (1.0 3.10.6
+   * clause 5 with Errata E1-10); <code>##other</code> with a list keeps the list members that are
+   * neither the <code>##other</code> target namespace nor absent; two lists keep the members of
+   * <code>aA</code> also in <code>aB</code>.
    *
    * @param aA
    *        The first operand; may be <code>null</code>.
@@ -905,11 +879,9 @@ final class XsdComponentParser
    *        The second operand; may be <code>null</code>.
    * @param bXsd11
    *        <code>true</code> for the XSD 1.1 rules.
-   * @return The intersection, <code>null</code> only if both operands are
-   *         <code>null</code>.
+   * @return The intersection, <code>null</code> only if both operands are <code>null</code>.
    * @throws XsdInvalidException
-   *         under 1.0 for two <code>##other</code> of different target
-   *         namespaces
+   *         under 1.0 for two <code>##other</code> of different target namespaces
    */
   @Nullable
   static XsdWildcard intersectWildcards (@Nullable final XsdWildcard aA,
@@ -967,10 +939,10 @@ final class XsdComponentParser
                 if (!aB.m_sTargetNS.isEmpty ())
                   throw XsdCompiler.invalid ("src-ct.4",
                                              "the intersection of the ##other wildcards of " +
-                                                 XsdLexHelper.quote (aA.m_sTargetNS) +
-                                                 " and " +
-                                                 XsdLexHelper.quote (aB.m_sTargetNS) +
-                                                 " is not expressible");
+                                                         XsdLexHelper.quote (aA.m_sTargetNS) +
+                                                         " and " +
+                                                         XsdLexHelper.quote (aB.m_sTargetNS) +
+                                                         " is not expressible");
             }
             else
               ret.m_aNotNS.add (aB.m_sTargetNS);
@@ -1000,9 +972,8 @@ final class XsdComponentParser
   }
 
   /**
-   * Compile the XPath of an assertion or a type alternative. A static error is
-   * a schema error. The static base URI is the [base URI] of the host element
-   * (XSD 1.1 Part 1, 3.13.2 {base URI}).
+   * Compile the XPath of an assertion or a type alternative. A static error is a schema error. The
+   * static base URI is the [base URI] of the host element (XSD 1.1 Part 1, 3.13.2 {base URI}).
    */
   @NonNull
   private CompiledXPath _compileTest (@NonNull final String sTest,
@@ -1032,10 +1003,9 @@ final class XsdComponentParser
   }
 
   /**
-   * go-xslt <code>parseAssert</code>: an XSD 1.1 xs:assert or xs:assertion
-   * (XSD 1.1 Part 1, 3.13.2). Records the <code>test</code> (empty if
-   * absent), the in-scope namespaces, the resolved XPath default namespace
-   * and the messages, and compiles the test with <code>$value</code>
+   * go-xslt <code>parseAssert</code>: an XSD 1.1 xs:assert or xs:assertion (XSD 1.1 Part 1,
+   * 3.13.2). Records the <code>test</code> (empty if absent), the in-scope namespaces, the resolved
+   * XPath default namespace and the messages, and compiles the test with <code>$value</code>
    * declared.
    *
    * @throws XsdInvalidException
@@ -1049,14 +1019,19 @@ final class XsdComponentParser
     ret.m_aNS = XsdNodes.inScopeNamespaces (aNode);
     ret.m_sDefaultNS = m_aC.m_aIdentity.resolveXPathDefaultNamespace (aNode);
     ret.m_aMsgs = XsdMessages.messagesOf (aNode);
-    ret.m_aXPath = _compileTest (ret.m_sTest, FnAccessor.getBaseUri (aNode), ret.m_aNS, ret.m_sDefaultNS, true, "@test");
+    ret.m_aXPath = _compileTest (ret.m_sTest,
+                                 FnAccessor.getBaseUri (aNode),
+                                 ret.m_aNS,
+                                 ret.m_sDefaultNS,
+                                 true,
+                                 "@test");
     return ret;
   }
 
   /**
-   * go-xslt <code>parseAsserts</code>: the xs:assert children of a complex
-   * type body, extension or restriction, in document order. If there is at
-   * least one, the schema is marked as having assertions.
+   * go-xslt <code>parseAsserts</code>: the xs:assert children of a complex type body, extension or
+   * restriction, in document order. If there is at least one, the schema is marked as having
+   * assertions.
    */
   @NonNull
   ICommonsList <XsdAssertion> parseAsserts (@NonNull final IXdmNode aNode)
@@ -1071,17 +1046,15 @@ final class XsdComponentParser
   }
 
   /**
-   * go-xslt <code>parseAlternatives</code>: the xs:alternative children of an
-   * element declaration (XSD 1.1 conditional type assignment, XSD 1.1 Part 1,
-   * 3.12.2), in document order. Only the last alternative may omit
-   * <code>test</code>; a present test is compiled without
-   * <code>$value</code>. The type is the <code>type</code> attribute, else an
-   * inline xs:complexType, else an inline xs:simpleType; an alternative with
-   * none of them keeps no type.
+   * go-xslt <code>parseAlternatives</code>: the xs:alternative children of an element declaration
+   * (XSD 1.1 conditional type assignment, XSD 1.1 Part 1, 3.12.2), in document order. Only the last
+   * alternative may omit <code>test</code>; a present test is compiled without <code>$value</code>.
+   * The type is the <code>type</code> attribute, else an inline xs:complexType, else an inline
+   * xs:simpleType; an alternative with none of them keeps no type.
    *
    * @throws XsdInvalidException
-   *         for a missing test on a non-last alternative, a static XPath
-   *         error or an unresolved type
+   *         for a missing test on a non-last alternative, a static XPath error or an unresolved
+   *         type
    */
   @NonNull
   ICommonsList <XsdTypeAlternative> parseAlternatives (@NonNull final IXdmNode aNode)
@@ -1104,7 +1077,12 @@ final class XsdComponentParser
       aAlt.m_sDefaultNS = m_aC.m_aIdentity.resolveXPathDefaultNamespace (aChild);
       if (sTest != null)
       {
-        aAlt.m_aXPath = _compileTest (sTest, FnAccessor.getBaseUri (aChild), aAlt.m_aNS, aAlt.m_sDefaultNS, false, "xs:alternative/@test");
+        aAlt.m_aXPath = _compileTest (sTest,
+                                      FnAccessor.getBaseUri (aChild),
+                                      aAlt.m_aNS,
+                                      aAlt.m_sDefaultNS,
+                                      false,
+                                      "xs:alternative/@test");
         aAlt.m_sRawTest = sTest;
       }
       final String sTypeRef = XsdNodes.attr (aChild, "type");
@@ -1136,23 +1114,19 @@ final class XsdComponentParser
   }
 
   /**
-   * go-xslt <code>parseWildcard</code>: an xs:any or xs:anyAttribute (XSD 1.1
-   * Part 1, 3.10.2.2). processContents defaults to strict and is taken
-   * verbatim otherwise. <code>namespace</code>: absent or
-   * <code>##any</code> admits any namespace, <code>##other</code> any other
-   * than the target namespace and absent, an empty value nothing, and a list
-   * the named namespaces with <code>##targetNamespace</code> and
-   * <code>##local</code> resolved. <code>notNamespace</code> (1.1) adds
-   * excluded namespaces the same way and must not be empty or combined with
-   * <code>namespace</code>. <code>notQName</code> (1.1) adds excluded names:
-   * <code>##defined</code> excludes every global element (or attribute)
-   * declaration known at this point, <code>##definedSibling</code> (not on
-   * xs:anyAttribute) sets the sibling flag, and a QName must use a declared
-   * prefix and lie in a namespace the wildcard admits.
+   * go-xslt <code>parseWildcard</code>: an xs:any or xs:anyAttribute (XSD 1.1 Part 1, 3.10.2.2).
+   * processContents defaults to strict and is taken verbatim otherwise. <code>namespace</code>:
+   * absent or <code>##any</code> admits any namespace, <code>##other</code> any other than the
+   * target namespace and absent, an empty value nothing, and a list the named namespaces with
+   * <code>##targetNamespace</code> and <code>##local</code> resolved. <code>notNamespace</code>
+   * (1.1) adds excluded namespaces the same way and must not be empty or combined with
+   * <code>namespace</code>. <code>notQName</code> (1.1) adds excluded names: <code>##defined</code>
+   * excludes every global element (or attribute) declaration known at this point,
+   * <code>##definedSibling</code> (not on xs:anyAttribute) sets the sibling flag, and a QName must
+   * use a declared prefix and lie in a namespace the wildcard admits.
    *
    * @throws XsdInvalidException
-   *         for an invalid <code>##</code> token or QName, or a violation of
-   *         the rules above
+   *         for an invalid <code>##</code> token or QName, or a violation of the rules above
    */
   @NonNull
   XsdWildcard parseWildcard (@NonNull final IXdmNode aNode)
@@ -1263,17 +1237,15 @@ final class XsdComponentParser
   }
 
   /**
-   * go-xslt <code>parseParticle</code>: one particle (model group, group
-   * reference, element or wildcard) with its occurrence bounds, one nesting
-   * level deeper. A group reference resolves like an attribute group
-   * reference: src-resolve for a namespace that is not imported, the
-   * original group for a self-reference inside xs:redefine, then the
-   * chameleon-adjusted name. An element particle keeps the element's
-   * documentation.
+   * go-xslt <code>parseParticle</code>: one particle (model group, group reference, element or
+   * wildcard) with its occurrence bounds, one nesting level deeper. A group reference resolves like
+   * an attribute group reference: src-resolve for a namespace that is not imported, the original
+   * group for a self-reference inside xs:redefine, then the chameleon-adjusted name. An element
+   * particle keeps the element's documentation.
    *
    * @throws XsdInvalidException
-   *         for a group without <code>ref</code>, an unresolved reference or
-   *         an element that is no particle
+   *         for a group without <code>ref</code>, an unresolved reference or an element that is no
+   *         particle
    */
   @NonNull
   XsdParticle parseParticle (@NonNull final IXdmNode aNode)
@@ -1335,16 +1307,13 @@ final class XsdComponentParser
   }
 
   /**
-   * go-xslt <code>parseComplexTypeInto</code>: fill a complex type from an
-   * xs:complexType element (XSD 1.1 Part 1, 3.4.2), one nesting level deeper.
-   * The type is registered for the whole-schema checks; abstract,
-   * <code>final</code> and <code>block</code> are read, the latter two
-   * falling back to finalDefault and blockDefault. xs:simpleContent and
-   * xs:complexContent are delegated; otherwise the shorthand form (an
-   * implicit restriction of xs:anyType) takes the direct model group,
-   * attributes and assertions, and the kind is mixed, element-only or empty
-   * (no particle), followed by the open content. The defaultAttributes group
-   * is merged in all three forms.
+   * go-xslt <code>parseComplexTypeInto</code>: fill a complex type from an xs:complexType element
+   * (XSD 1.1 Part 1, 3.4.2), one nesting level deeper. The type is registered for the whole-schema
+   * checks; abstract, <code>final</code> and <code>block</code> are read, the latter two falling
+   * back to finalDefault and blockDefault. xs:simpleContent and xs:complexContent are delegated;
+   * otherwise the shorthand form (an implicit restriction of xs:anyType) takes the direct model
+   * group, attributes and assertions, and the kind is mixed, element-only or empty (no particle),
+   * followed by the open content. The defaultAttributes group is merged in all three forms.
    */
   void parseComplexTypeInto (@NonNull final XsdComplexType aCT, @NonNull final IXdmNode aNode)
   {
@@ -1405,8 +1374,8 @@ final class XsdComponentParser
   }
 
   /**
-   * go-xslt <code>parseGroupBody</code>: the model group of a named group
-   * definition, from its first xs:sequence, xs:choice or xs:all child.
+   * go-xslt <code>parseGroupBody</code>: the model group of a named group definition, from its
+   * first xs:sequence, xs:choice or xs:all child.
    *
    * @throws XsdInvalidException
    *         if there is no such child
@@ -1421,9 +1390,8 @@ final class XsdComponentParser
   }
 
   /**
-   * go-xslt <code>parseAttrGroupBody</code>: the uses and wildcard of an
-   * attribute group. Prohibited uses contribute nothing through a group
-   * reference (attZ015).
+   * go-xslt <code>parseAttrGroupBody</code>: the uses and wildcard of an attribute group.
+   * Prohibited uses contribute nothing through a group reference (attZ015).
    */
   @NonNull
   XsdAttributeGroup parseAttrGroupBody (@NonNull final IXdmNode aNode)
