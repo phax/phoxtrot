@@ -3485,3 +3485,38 @@ UTF-16BE, UTF-16LE) is accepted, as by the JDK.
 Not to be ported: the prefix memo, comparing the local name first (`XdmQName.equals` already), the last-name pointer,
 the context shared between rules (`Engine.getPatternContext`), the read-only `engine.Node` wrapper and
 `OutputAndDocument` (`IXdmNode`, `principalTree ()` and `principalSerialized ()` already).
+
+## Suggestions after go-xslt 0.6.0 (2026-12-28)
+
+### S83 - Template rules by attribute or child value
+
+Status: in progress (2026-12-28).
+
+go-xslt indexes template rules not only by the name of the node but also by the value of one attribute
+(`be14c6c`, `cbc:*[@schemeID = 'X']`) or of one child element (`79a59bf`, `ram:Tax[ram:CategoryCode = 'S']`).
+Compiled Schematron (phive) has many rules of this shape on the same element name, and phoxtrot tests each of them on
+its own (`Mode` indexes by final name, node kind and parent name only).
+
+* A Schematron workload in the spirit of go-xslt `b6e6b1c` (about 100 value-dispatched rules, long `//` tests, long
+  namespace URIs) comes first, so the gain can be measured.
+* One mechanism for attribute and child values: rules whose last step compares `@a` or a child `c` of the candidate
+  with string literals by `=`/`eq` are kept by (name, value); the candidate's value selects them, merged in rule
+  order with the other rules of the name, so precedence, priority, `xsl:next-match`, `xsl:apply-imports` and the
+  multiple-match check do not change.
+  Only where a string comparison gives the generic result (codepoint collation, untyped nodes, not in XPath 1.0
+  compatibility mode); anything else tests the rule as before.
+* Small item of the same round: `fn:translate` through a lookup table (go-xslt `8fae05e`).
+* Measuring needs a quiet machine (the runs of 2026-12-27 varied by 20 % and more).
+
+### S84 - One parsed document for several XSD validations
+
+Status: open, waiting for a decision on the API.
+
+go-xslt `8c36d0b` validates a document that was parsed once against several schemas.
+`XsdSchema.validate` takes text or bytes only, because the error lines need a tree parsed with locations.
+A validation of an `IXdmNode` (parsed with `XdmParser.setRecordLocations (true)`) would save the parse for every
+validation after the first, e.g. when phive validates one document against XSD and several Schematron layers.
+
+* New public API in `phoxtrot-xsd`: `validate (IXdmNode)` with the line numbers of the tree, or without lines when the
+  tree has none.
+* To be decided: whether the API is wanted, and whether `assessText` gets the same variant.
