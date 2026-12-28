@@ -47,8 +47,8 @@ import com.helger.phoxtrot.xpath.context.EXsdVersion;
 
 /**
  * Tests for {@link XsdSchema#validateNode(IXdmNode, XsdValidationOptions)} and
- * {@link XsdSchema#assessNode(IXdmNode, XsdValidationOptions)}: a parsed
- * document gives the result of its text.
+ * {@link XsdSchema#assessNode(IXdmNode, XsdValidationOptions)}: a parsed document gives the result
+ * of its text.
  *
  * @author Philip Helger
  */
@@ -89,6 +89,8 @@ public final class XsdValidateNodeTest
   }
 
   /**
+   * @param aResult
+   *        XSD validation result
    * @return The errors without line and column, in a fixed order (a tree without locations reports
    *         them in the order they were found).
    */
@@ -112,7 +114,11 @@ public final class XsdValidateNodeTest
     return ret;
   }
 
-  /** @return The node types as comparable strings. */
+  /**
+   * @param aAssessment
+   *        XSD assessment
+   * @return The node types as comparable strings.
+   */
   @NonNull
   static ICommonsList <String> getNodeTypes (@NonNull final XsdAssessment aAssessment)
   {
@@ -170,7 +176,7 @@ public final class XsdValidateNodeTest
       assertTrue (aTree.isDocumentOrderAssigned ());
       final XsdValidationResult aText = aSchema.validateText (sXml);
       final XsdValidationResult aNode = aSchema.validateNode (aTree);
-      assertEquals (aText.valid (), aNode.valid ());
+      assertTrue (aText.valid () == aNode.valid ());
       assertEquals (getUnlocated (aText), getUnlocated (aNode));
     }
   }
@@ -320,7 +326,7 @@ public final class XsdValidateNodeTest
     {
       final ICommonsList <Future <XsdValidationResult>> aFutures = new CommonsArrayList <> ();
       for (int i = 0; i < 32; i++)
-        aFutures.add (aES.submit ( () -> aSchema.validateNode (aDoc)));
+        aFutures.add (aES.submit (() -> aSchema.validateNode (aDoc)));
       for (final Future <XsdValidationResult> aFuture : aFutures)
       {
         final XsdValidationResult aResult = aFuture.get ();
