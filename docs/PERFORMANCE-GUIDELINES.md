@@ -94,11 +94,23 @@ phoxtrot finds the rule for a node through an index (`Mode.sortRules`, modes wit
 element or attribute name the pattern ends in, by the exact name of the parent (`a/b/*`, `a/@*`), and for every other
 rule by the node kinds it can match. A pattern that fits none of these is tested against every node of a matching
 kind.
+Within the rules of one element name (and within the rules for elements without a final name), the rules whose last
+step compares one attribute or child element with string literals (`ram:Tax[ram:CategoryCode = 'S']`,
+`*[@schemeID = 'VA']`, `a[@type = ('x', 'y')]`) are also selected by that value: if at least 2 of them compare the
+same attribute or child, an element is only tested against those whose literal equals its value (and against all other
+rules of its name).
 
 Do:
 
 - **End patterns in an exact name**: `cbc:ID`, `cac:Party/cbc:Name`, `@currencyID`. These rules are only tested
   against nodes of that name.
+- **Tell rules for one name apart by a literal value**: `cac:TaxCategory[cbc:ID = 'S']`, `cbc:ID[@schemeID = '0088']`
+  or `*[@class = 'x']`, with `=` or `eq` against one string literal or a sequence of them, written in the
+  predicates of the last step (also inside an `and`).
+  The element is then only tested against the rules of its value.
+  This needs the codepoint collation (the default), no XPath 1.0 compatibility mode (`version="1.0"`) and untyped
+  input; an element with several children of the compared name, or a typed one, is tested against all rules.
+  A comparison inside an `or`, `not(...)`, `normalize-space(...)` or with a number (`[cbc:ID = 1]`) is not used.
 - **For wildcards, name the parent**: `cac:TaxTotal/*` or `cac:Party/@*` is only tested against the children or
   attributes of `cac:TaxTotal` or `cac:Party`. A bare `*`, `node()`, `@*` or `text()` rule (also a union of
   them, such as the identity template `@*|node()`) is not tested at all: the kind of the node decides it.
@@ -226,12 +238,13 @@ Avoid:
 To see which of these rules a given expression or stylesheet gets, ask phoxtrot: `CompiledXPath.explain ()` and
 `XsltExecutable.explain ()` (or the CLI commands `xpath explain` and `xslt explain`) list per part of an expression the
 fast path it takes (`exists`, `evaluation` of predicates, `memo`, `kept`, `name-index`) and per template rule where the
-rule index keeps it (`index="every node"` marks a rule tested against every node) and how its pattern is matched
+rule index keeps it (`index="every node"` marks a rule tested against every node; `index-value` and `index-values`
+name the attribute or child and the values a rule is selected by) and how its pattern is matched
 (`matcher="direct"` or a search). Compile with `XsltCompileOptions.setExplainBodies (true)` (the CLI always does) to
 see the expressions of each template body as well.
 
 `phoxtrot-xslt-benchmark` (JMH) has workloads for most of these rules, e.g. the groups `schematron` (rule index,
-pattern shapes, code lists), `filter` (candidate predicates), `recursion` (position predicates), `expr` (function
+rules told apart by values, pattern shapes, code lists), `filter` (candidate predicates), `recursion` (position predicates), `expr` (function
 calls, the preceding axis), `json` (the JSON functions) and `small` (threading modes). To find what dominates a real stylesheet, profile it with
 Java Flight Recorder as described in the benchmark's README; template rules, functions and instructions show up as
 `Engine._invokeRule`, `UserFunction._invoke` and the nested node classes of `XPathEvaluator`.

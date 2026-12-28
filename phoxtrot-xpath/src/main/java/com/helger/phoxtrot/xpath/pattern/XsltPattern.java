@@ -150,6 +150,28 @@ public interface XsltPattern
   }
 
   /**
+   * The conditions this pattern puts on the value of an attribute or child element of the nodes it
+   * matches: every alternative is a path whose last step has, as a predicate or as an operand of an
+   * &lt;code&gt;and&lt;/code&gt; in a predicate, a comparison by &lt;code&gt;=&lt;/code&gt; of a single attribute or child
+   * step with an exact name and without predicates (&lt;code&gt;@a&lt;/code&gt;, &lt;code&gt;p:c&lt;/code&gt;) with
+   * string literals, or by &lt;code&gt;eq&lt;/code&gt; with one string literal, either way round
+   * (&lt;code&gt;[ram:CategoryCode = 'S']&lt;/code&gt;, &lt;code&gt;[@schemeID = ('VA', 'FC')]&lt;/code&gt;), under the
+   * codepoint collation and outside XPath 1.0 compatibility mode. For such a comparison and a node
+   * with no or exactly one such attribute or child, which is untyped, the generic comparison gives
+   * the same result as comparing the string value with the literals. A node whose attribute or
+   * child does not have one of the values of a condition, or that has none, does not match, so a
+   * host may skip the pattern for it (a rule index by value).
+   *
+   * @return The conditions, one per attribute or child name that every alternative compares, with
+   *         the values of all alternatives (do not modify); empty if there are none.
+   */
+  @NonNull
+  default List <PatternValueCondition> getValueConditions ()
+  {
+    return List.of ();
+  }
+
+  /**
    * Get the default priority of this pattern.
    *
    * @return The default priority (XSLT 3.0 section 6.5). For a pattern with

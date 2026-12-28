@@ -802,6 +802,20 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   (disjoint) in rule order, so precedence, priority, xsl:next-match, xsl:apply-imports and the multiple-match check (which still
   scans the following rules of the full list) are unchanged. A rule added to a mode after `sortRules` would not be in
   the index; rules are only added at compile time.
+- Rules told apart by a value (S83, go-xslt `be14c6c`/`79a59bf`): `XsltPattern.getValueConditions`
+  (`CompiledXsltPattern._getValueConditions`) gives the comparisons of a single attribute or child step with an exact
+  name (`@a`, `p:c`) with string literals by `=` (a sequence of them too) or `eq` (one) in the predicates of the
+  last step of every union path, also as operands of `and` (the attribute or child that every path compares, values
+  united), only under the codepoint collation and outside XPath 1.0 compatibility mode. `Mode._createValueIndex`
+  splits an element candidate list (per name, and the unnamed element rules) by the attribute or child that most of its
+  rules compare (at least `Mode.MIN_VALUE_INDEXED_RULES`, first in rule order on a tie): per value the rules without a
+  condition on it plus those that accept the value, in rule order. `Mode.ValueIndex.select` (from
+  `getCandidateRuleIndexes`, so `Engine._findRule` is unchanged) reads the untyped attribute or the only untyped
+  child of the name and takes the list of its string value (no such attribute or child, or a value no rule names: the
+  rules without a condition); several children of the name or a typed one give the whole list. One mechanism for
+  attributes and children; a new form of condition must give false exactly where the string comparison does. Explain:
+  `index-value`/`index-values` of a rule. Tests: `RuleValueIndexPropertyTest` (against the comparisons written as
+  `(...) or false()`), `SchemaAwareTest.testRulesByValueOnTypedNodes`; benchmark case `schematron`/`values`.
 - Rules matched by node kind (S77): a pattern whose union paths are all single relative steps without predicates
   whose node test reads only the kind (`CompiledXsltPattern._isKindOnlyTest`) is `XsltPattern.isMatchedByNodeKind`;
   `Mode` keeps a kind mask per rule (`getMatchedKindMask`, only with the rule index) and `Engine._isRulePatternMatch`

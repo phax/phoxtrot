@@ -18,15 +18,19 @@ package com.helger.phoxtrot.xslt.model;
 
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.BiConsumer;
 
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
+import com.helger.annotation.concurrent.Immutable;
 import com.helger.annotation.concurrent.NotThreadSafe;
 import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.CommonsHashMap;
@@ -37,7 +41,9 @@ import com.helger.phoxtrot.xdm.IXdmItem;
 import com.helger.phoxtrot.xdm.IXdmNode;
 import com.helger.phoxtrot.xdm.XdmQName;
 import com.helger.phoxtrot.xpath.ExplainNode;
+import com.helger.phoxtrot.xpath.eval.NodeTestMatcher;
 import com.helger.phoxtrot.xpath.pattern.PatternFinalNames;
+import com.helger.phoxtrot.xpath.pattern.PatternValueCondition;
 import com.helger.phoxtrot.xpath.pattern.XsltPattern;
 import com.helger.phoxtrot.xslt.tree.XslElement;
 import com.helger.phoxtrot.xslt.tree.XsltNames;
@@ -56,7 +62,118 @@ public final class Mode
   public static final XdmQName UNNAMED = new XdmQName (XsltNames.NS_XSL, "unnamed");
   /** The minimum number of rules for which a mode gets a rule index. */
   public static final int MIN_INDEXED_RULES = 2;
+  /**
+   * The minimum number of rules of a candidate list that compare the same attribute or child with
+   * string literals for which the list gets a value index (see {@link #getCandidateRuleIndexes}).
+   */
+  public static final int MIN_VALUE_INDEXED_RULES = 2;
+  // The maximum number of rule positions of all lists of one value index; a larger one is not built
+  private static final int MAX_VALUE_INDEX_ENTRIES = 1 << 20;
   private static final int [] NO_RULES = new int [0];
+
+  /** An attribute or child element whose value tells rules apart. */
+  @Immutable
+  private record ValueKey (boolean bChild, @NonNull XdmQName aName)
+  {}
+
+  /**
+   * A candidate list of the rule index split by the value of one attribute or child element of the
+   * node (see {@link Mode#getCandidateRuleIndexes(IXdmItem)}): the rules that compare it with string
+   * literals are only candidates for a node with one of their values. Every list is a subset of the
+   * candidate list in ascending order.
+   */
+  @Immutable
+  private static final class ValueIndex
+  {
+    private final ValueKey m_aKey;
+    // Per value: the rules without a condition on the key and those that accept the value
+    private final ICommonsMap <String, int []> m_aByValue;
+    // The rules without a condition on the key: for a node without the attribute or child, or with
+    // a value no rule asks for
+    private final int [] m_aWithout;
+    // The whole candidate list: for a node whose value is not known
+    private final int [] m_aAll;
+
+    ValueIndex (@NonNull final ValueKey aKey,
+                @NonNull final ICommonsMap <String, int []> aByValue,
+                final int @NonNull [] aWithout,
+                final int @NonNull [] aAll)
+    {
+      m_aKey = aKey;
+      m_aByValue = aByValue;
+      m_aWithout = aWithout;
+      m_aAll = aAll;
+    }
+
+    /**
+     * @return &lt;code&gt;true&lt;/code&gt; if the node has neither a schema type nor a type annotation, so
+     *         that its typed value is its string value as xs:untypedAtomic.
+     */
+    private static boolean _isUntyped (@NonNull final IXdmNode aNode)
+    {
+      return aNode.getSchemaType () == null && aNode.getTypeAnnotation () == null;
+    }
+
+    /**
+     * Select the rules for an element by the value of the key: the generic comparison of an
+     * untyped attribute or of the only untyped child of the name with string literals under the
+     * codepoint collation is the comparison of its string value with them, and without the
+     * attribute or child it is false. Several children of the name (&lt;code&gt;=&lt;/code&gt; asks whether
+     * any of them has the value, &lt;code&gt;eq&lt;/code&gt; raises an error) and a typed one leave every
+     * rule a candidate.
+     *
+     * @param aElement
+     *        The element to find rules for.
+     * @return The candidate rules in ascending order (do not modify).
+     */
+    int @NonNull [] select (@NonNull final IXdmNode aElement)
+    {
+      IXdmNode aValueNode = null;
+      if (m_aKey.bChild ())
+      {
+        final XdmQName aName = m_aKey.aName ();
+        final int nCount = aElement.getChildCount ();
+        for (int i = 0; i < nCount; ++i)
+        {
+          final IXdmNode aChild = aElement.getChildAtIndex (i);
+          if (NodeTestMatcher.getKind (aChild) == ENodeKind.ELEMENT && aName.equals (aChild.getName ()))
+          {
+            if (aValueNode != null)
+              return m_aAll;
+            aValueNode = aChild;
+          }
+        }
+      }
+      else
+        aValueNode = aElement.getAttribute (m_aKey.aName ().namespaceUri (), m_aKey.aName ().localName ());
+      if (aValueNode == null)
+        return m_aWithout;
+      if (!_isUntyped (aValueNode))
+        return m_aAll;
+      final int [] ret = m_aByValue.get (aValueNode.getStringValue ());
+      return ret != null ? ret : m_aWithout;
+    }
+
+    /** @return The values under which the index keeps the rule as one that asks for them. */
+    @NonNull
+    ICommonsList <String> getValuesOf (final int nRule)
+    {
+      final ICommonsList <String> ret = new CommonsArrayList <> ();
+      if (Arrays.binarySearch (m_aWithout, nRule) >= 0)
+        return ret;
+      for (final Map.Entry <String, int []> aEntry : m_aByValue.entrySet ())
+        if (Arrays.binarySearch (aEntry.getValue (), nRule) >= 0)
+          ret.add (aEntry.getKey ());
+      return ret;
+    }
+
+    /** @return The key as written in a pattern, for the explanation. */
+    @NonNull
+    String getKeyDescription ()
+    {
+      return (m_aKey.bChild () ? "" : "@") + m_aKey.aName ().getEQName ();
+    }
+  }
 
   private final XdmQName m_aName;
   private EOnNoMatch m_eOnNoMatch = EOnNoMatch.TEXT_ONLY_COPY;
@@ -83,6 +200,11 @@ public final class Mode
   // Per rule position: the node kinds (bit 1 << ordinal) whose every node the pattern of the rule
   // matches without being matched, 0 if the pattern must be matched (see getMatchedKindMask)
   private int [] m_aMatchedKindMasks;
+  // The element candidate lists of m_aElementCandidates split by a value, by element name (see
+  // getCandidateRuleIndexes)
+  private ICommonsMap <XdmQName, ValueIndex> m_aElementValueIndexes;
+  // The unnamed rules of elements split by a value, null if they are not split
+  private ValueIndex m_aUnnamedElementValueIndex;
 
   /**
    * Create a mode without rules and with the default properties.
@@ -344,6 +466,71 @@ public final class Mode
   }
 
   /**
+   * Split a candidate list by the value of the attribute or child element that most of its rules
+   * compare with string literals ({@link XsltPattern#getValueConditions()}; on a tie the one asked
+   * for first).
+   *
+   * @param aList
+   *        The candidate list, ascending.
+   * @param aConditions
+   *        Per rule position the value conditions of its pattern.
+   * @return The value index, or &lt;code&gt;null&lt;/code&gt; if fewer than {@link #MIN_VALUE_INDEXED_RULES}
+   *         rules of the list compare the same attribute or child or the index would be too large.
+   */
+  @Nullable
+  private static ValueIndex _createValueIndex (final int @NonNull [] aList,
+                                               @NonNull final List <List <PatternValueCondition>> aConditions)
+  {
+    // Counted in rule order, so that the first of equally frequent keys wins
+    final Map <ValueKey, Integer> aCounts = new LinkedHashMap <> ();
+    for (final int nRule : aList)
+      for (final PatternValueCondition aCondition : aConditions.get (nRule))
+        aCounts.merge (new ValueKey (aCondition.child (), aCondition.name ()), Integer.valueOf (1), Integer::sum);
+    ValueKey aKey = null;
+    int nBest = 0;
+    for (final Map.Entry <ValueKey, Integer> aEntry : aCounts.entrySet ())
+      if (aEntry.getValue ().intValue () > nBest)
+      {
+        nBest = aEntry.getValue ().intValue ();
+        aKey = aEntry.getKey ();
+      }
+    if (aKey == null || nBest < MIN_VALUE_INDEXED_RULES)
+      return null;
+    // Per position in the list: the values of the condition of the rule on the key, null for none
+    final List <?> [] aValues = new List <?> [aList.length];
+    final Set <String> aAllValues = new LinkedHashSet <> ();
+    int [] aWithout = NO_RULES;
+    for (int i = 0; i < aList.length; ++i)
+    {
+      for (final PatternValueCondition aCondition : aConditions.get (aList[i]))
+        if (aCondition.child () == aKey.bChild () && aCondition.name ().equals (aKey.aName ()))
+        {
+          aValues[i] = aCondition.values ();
+          aAllValues.addAll (aCondition.values ());
+          break;
+        }
+      if (aValues[i] == null)
+        aWithout = _append (aWithout, aList[i]);
+    }
+    if ((long) aAllValues.size () * aList.length > MAX_VALUE_INDEX_ENTRIES)
+      return null;
+    final ICommonsMap <String, int []> aByValue = new CommonsHashMap <> ();
+    for (final String sValue : aAllValues)
+    {
+      // In list order, so ascending: the rules without a condition and those that accept the value
+      int [] aRules = new int [aList.length];
+      int n = 0;
+      for (int i = 0; i < aList.length; ++i)
+        if (aValues[i] == null || aValues[i].contains (sValue))
+          aRules[n++] = aList[i];
+      if (n < aRules.length)
+        aRules = Arrays.copyOf (aRules, n);
+      aByValue.put (sValue, aRules);
+    }
+    return new ValueIndex (aKey, aByValue, aWithout, aList);
+  }
+
+  /**
    * Build the rule index from the sorted rules: the positions of the rules
    * whose pattern names the elements or attributes it can match
    * ({@link com.helger.phoxtrot.xpath.pattern.XsltPattern#getFinalNames()}),
@@ -367,6 +554,8 @@ public final class Mode
     m_aElementCandidates = null;
     m_aAttributeCandidates = null;
     m_aMatchedKindMasks = null;
+    m_aElementValueIndexes = null;
+    m_aUnnamedElementValueIndex = null;
     if (m_aRules.size () < MIN_INDEXED_RULES)
       return;
     // Optimisation: a rule whose pattern reads only the node kind (@*|node(), *, text()) is answered
@@ -428,6 +617,21 @@ public final class Mode
     // Optimisation: the candidates of a name are merged once here instead of per rule search
     m_aElementCandidates = _getCandidates (aElementRules, aUnnamedRulesByKind[ENodeKind.ELEMENT.ordinal ()]);
     m_aAttributeCandidates = _getCandidates (aAttributeRules, aUnnamedRulesByKind[ENodeKind.ATTRIBUTE.ordinal ()]);
+    // Optimisation: element candidate lists with rules told apart by the value of an attribute or
+    // child element (ram:Tax[ram:CategoryCode = 'S'], *[@schemeID = 'VA']) are split by that value,
+    // so that the rule search tests only the rules that accept the value of the node
+    final ICommonsList <List <PatternValueCondition>> aConditions = new CommonsArrayList <> (m_aRules.size ());
+    for (final TemplateRule aRule : m_aRules)
+      aConditions.add (aRule.getPattern ().pattern ().getValueConditions ());
+    final ICommonsMap <XdmQName, ValueIndex> aValueIndexes = new CommonsHashMap <> ();
+    for (final Map.Entry <XdmQName, int []> aEntry : m_aElementCandidates.entrySet ())
+    {
+      final ValueIndex aValueIndex = _createValueIndex (aEntry.getValue (), aConditions);
+      if (aValueIndex != null)
+        aValueIndexes.put (aEntry.getKey (), aValueIndex);
+    }
+    m_aElementValueIndexes = aValueIndexes;
+    m_aUnnamedElementValueIndex = _createValueIndex (aUnnamedRulesByKind[ENodeKind.ELEMENT.ordinal ()], aConditions);
   }
 
   /**
@@ -555,7 +759,12 @@ public final class Mode
    * The rules of the index that can match the item, except those of
    * {@link #getParentRuleIndexes(IXdmItem)}: the union of
    * {@link #getNamedRuleIndexes(IXdmItem)} and
-   * {@link #getUnnamedRuleIndexes(IXdmItem)}, merged when the index was built.
+   * {@link #getUnnamedRuleIndexes(IXdmItem)}, merged when the index was built. For an element whose
+   * candidate list has at least {@link #MIN_VALUE_INDEXED_RULES} rules that compare the same
+   * attribute or child element with string literals
+   * ({@link XsltPattern#getValueConditions()}), only those of them that accept the value of the
+   * node (none if it has no such attribute or child), unless the value is not known (several
+   * children of the name, a typed attribute or child), and the other rules of the list.
    *
    * @param aItem
    *        The item to find rules for.
@@ -572,15 +781,29 @@ public final class Mode
     if (!(aItem instanceof final IXdmNode aNode))
       return m_aUnnamedRules;
     final ENodeKind eKind = aNode.getKind ();
-    final ICommonsMap <XdmQName, int []> aMap = eKind == ENodeKind.ELEMENT ? m_aElementCandidates
-                                                                          : eKind == ENodeKind.ATTRIBUTE ? m_aAttributeCandidates
-                                                                                                         : null;
-    if (aMap != null)
+    if (eKind == ENodeKind.ELEMENT)
     {
-      final int [] ret = aMap.get (aNode.getName ());
+      final XdmQName aName = aNode.getName ();
+      // Optimisation: a candidate list split by a value gives the rules for the value of the node
+      if (m_aElementValueIndexes.isNotEmpty ())
+      {
+        final ValueIndex aValueIndex = m_aElementValueIndexes.get (aName);
+        if (aValueIndex != null)
+          return aValueIndex.select (aNode);
+      }
+      final int [] ret = m_aElementCandidates.get (aName);
       if (ret != null)
         return ret;
+      if (m_aUnnamedElementValueIndex != null)
+        return m_aUnnamedElementValueIndex.select (aNode);
     }
+    else
+      if (eKind == ENodeKind.ATTRIBUTE)
+      {
+        final int [] ret = m_aAttributeCandidates.get (aNode.getName ());
+        if (ret != null)
+          return ret;
+      }
     return m_aUnnamedRulesByKind[eKind.ordinal ()];
   }
 
@@ -620,6 +843,39 @@ public final class Mode
   }
 
   /**
+   * For the explanation: the attribute or child element and the values by which the value indexes
+   * of the candidate lists select a rule, read from the indexes themselves.
+   *
+   * @param nRule
+   *        The position of the rule in {@link #rules()}.
+   * @param aNode
+   *        The explanation node of the rule.
+   */
+  private void _explainValueIndex (final int nRule, @NonNull final ExplainNode aNode)
+  {
+    final ICommonsList <ValueIndex> aIndexes = new CommonsArrayList <> (m_aElementValueIndexes.values ());
+    if (m_aUnnamedElementValueIndex != null)
+      aIndexes.add (m_aUnnamedElementValueIndex);
+    final Set <String> aKeys = new TreeSet <> ();
+    final Set <String> aValues = new TreeSet <> ();
+    for (final ValueIndex aIndex : aIndexes)
+    {
+      final ICommonsList <String> aOfRule = aIndex.getValuesOf (nRule);
+      if (aOfRule.isNotEmpty ())
+      {
+        aKeys.add (aIndex.getKeyDescription ());
+        for (final String sValue : aOfRule)
+          aValues.add ("'" + sValue.replace ("'", "''") + "'");
+      }
+    }
+    if (!aKeys.isEmpty ())
+    {
+      aNode.setAttribute ("index-value", String.join (" ", aKeys));
+      aNode.setAttribute ("index-values", String.join (" ", aValues));
+    }
+  }
+
+  /**
    * For the explanation: where the rule index keeps a rule, read from the index itself.
    *
    * @param nRule
@@ -633,6 +889,7 @@ public final class Mode
       return;
     if (m_aMatchedKindMasks[nRule] != 0)
       aNode.setAttribute ("match", "by node kind, the pattern is not matched");
+    _explainValueIndex (nRule, aNode);
     final String sElements = _getIndexNames (m_aElementRules, nRule);
     final String sAttributes = _getIndexNames (m_aAttributeRules, nRule);
     final String sParents = _getIndexNames (m_aParentRules, nRule);
