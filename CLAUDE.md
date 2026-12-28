@@ -640,8 +640,17 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   `fn:replace` and `fn:tokenize` answer a plain pattern (`FnRegex._isPlainPattern`: no flags and no metacharacter, or
   only `q`; no surrogate) with a string search, without `XPathRegex`. The case variants of the `i` flag
   (`regex/CaseVariants`) follow the definition of F&O 3.1 section 5.6.2 (lower-case or upper-case equal), one set per
-  character, not a case folding (the relation is not transitive); back-references with `i` still compare as
-  `java.util.regex` does (a folding).
+  character, not a case folding (the relation is not transitive). Back-references: `RegexTranslator` also builds a
+  `RegexProgram` (iterative backtracking matcher with a bounded stack, atoms as one-character Java patterns of the
+  translation, Java's `Loop` semantics) for every expression with one, and `XPathRegex.matcher` (now an
+  `XPathRegexMatcher` with XPath group numbers) runs it only where the Java translation is wrong
+  (`RegexProgram.isNeededFor`): a referenced group inside a repetition (Java's `GroupCurly` does not set the groups
+  inside it while the rest matches, `^(a)*\1$` matched `a`), and with `i` an input with both characters of a pair
+  that Java's case-insensitive back-reference compares differently from the case variants
+  (`CaseVariants.isJavaBackReferenceExact`, pairs computed per JDK). Everything else stays on Java;
+  `getPattern ()` is the plain translation. `RegexProgramPropertyTest` compares the program with Java where Java is
+  exact (no repeated nullable pieces, no `{2,}` on capturing groups, no match starting inside a surrogate pair: Java
+  quirks the program does not copy), `RegexProgramTest` checks every case pair against the F&O definition.
 - Node test names hold interned strings (`NodeTest` constructor, `XdmQName.getInterned`), like the names the JDK
   parsers report and the tree builders keep, so a matching name test is decided by identity. `NodeTestMatcher.matches`
   decides the principal node kind of a name test by a type check (`XdmElementNode`, `XdmAttributeNode`) for the

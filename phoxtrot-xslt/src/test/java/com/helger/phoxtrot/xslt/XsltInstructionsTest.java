@@ -193,6 +193,22 @@ public final class XsltInstructionsTest
                         null));
   }
 
+  /**
+   * A back-reference under the 'i' flag compares case variants as F&amp;O 3.1
+   * section 5.6.2 defines them: U+0130 is no variant of i, U+03F4 one of
+   * U+03B8.
+   */
+  @Test
+  public void testAnalyzeStringBackReferenceCaseVariants ()
+  {
+    assertEquals ("\u0130i [\u03F4\u03B8:\u03F4]",
+                  text (IT +
+                        "<xsl:analyze-string select='\"\u0130i \u03F4\u03B8\"' regex='(.)\\1' flags='i'><xsl:matching-substring>[<xsl:value-of select='.'/>:<xsl:value-of select='regex-group(1)'/>]</xsl:matching-substring>" +
+                        "<xsl:non-matching-substring><xsl:value-of select='.'/></xsl:non-matching-substring></xsl:analyze-string>" +
+                        TE,
+                        null));
+  }
+
   @Test
   public void testKeys ()
   {

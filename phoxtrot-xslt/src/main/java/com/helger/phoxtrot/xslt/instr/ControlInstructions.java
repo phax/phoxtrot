@@ -16,7 +16,6 @@
  */
 package com.helger.phoxtrot.xslt.instr;
 
-import java.util.regex.Matcher;
 
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
@@ -33,6 +32,7 @@ import com.helger.phoxtrot.xpath.XPathException;
 import com.helger.phoxtrot.xpath.ast.IExpr;
 import com.helger.phoxtrot.xpath.ops.Atomizer;
 import com.helger.phoxtrot.xpath.regex.XPathRegex;
+import com.helger.phoxtrot.xpath.regex.XPathRegexMatcher;
 import com.helger.phoxtrot.xpath.serialize.SerializationParams;
 import com.helger.phoxtrot.xpath.serialize.XdmSerializer;
 import com.helger.phoxtrot.xpath.value.XdmArray;
@@ -456,7 +456,7 @@ public final class ControlInstructions
       // Collect the parts first: position and size refer to all of them
       final ICommonsList <String> aTexts = new CommonsArrayList <> ();
       final ICommonsList <String []> aGroups = new CommonsArrayList <> ();
-      final Matcher aMatcher = aCompiled.matcher (aRtCtx.getDynamicContext (), sInput);
+      final XPathRegexMatcher aMatcher = aCompiled.matcher (aRtCtx.getDynamicContext (), sInput);
       int nLast = 0;
       int nFrom = 0;
       final int nGroupCount = aCompiled.getGroupCount ();
@@ -471,8 +471,7 @@ public final class ControlInstructions
         aMatchGroups[0] = aMatcher.group ();
         for (int g = 1; g <= nGroupCount; ++g)
         {
-          final int nJava = aCompiled.getJavaGroup (g);
-          final String sGroup = nJava >= 0 ? aMatcher.group (nJava) : null;
+          final String sGroup = aMatcher.group (g);
           aMatchGroups[g] = sGroup == null ? "" : sGroup;
         }
         aTexts.add (aMatcher.group ());
