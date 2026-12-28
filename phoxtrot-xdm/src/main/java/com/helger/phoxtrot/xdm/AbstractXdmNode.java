@@ -715,6 +715,11 @@ public abstract sealed class AbstractXdmNode implements IXdmNode permits Abstrac
     return m_nOrder;
   }
 
+  public final boolean isDocumentOrderAssigned ()
+  {
+    return m_aTree != null;
+  }
+
   @NonNull
   public final AbstractXdmNode getRoot ()
   {

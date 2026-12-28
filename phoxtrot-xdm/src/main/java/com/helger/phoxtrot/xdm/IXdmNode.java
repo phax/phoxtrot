@@ -844,6 +844,17 @@ public sealed interface IXdmNode extends IXdmItem permits AbstractXdmNode
   int getOrder ();
 
   /**
+   * Check whether the tree of this node is numbered in document order, so that reading the order
+   * (for example {@link #compareDocumentOrder(IXdmNode, IXdmNode)}) writes nothing to it. Trees of
+   * {@link XdmParser}, {@link XdmTreeBuilder} and {@link XdmStreamReader} are numbered as built; a
+   * structural change removes the numbering until {@link #assignDocumentOrder()} is called again.
+   *
+   * @return <code>true</code> if the tree of this node is numbered; always <code>false</code> for a
+   *         namespace node.
+   */
+  boolean isDocumentOrderAssigned ();
+
+  /**
    * Get the document order position of the last node of the subtree of this node.
    *
    * @return The {@link #getOrder() order} of the last node of the subtree of this node: its last
