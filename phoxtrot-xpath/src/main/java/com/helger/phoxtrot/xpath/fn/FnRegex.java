@@ -17,7 +17,6 @@
 package com.helger.phoxtrot.xpath.fn;
 
 import java.util.List;
-import java.util.regex.Matcher;
 
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
@@ -32,6 +31,7 @@ import com.helger.phoxtrot.xpath.context.DynamicContext;
 import com.helger.phoxtrot.xpath.context.EXsdVersion;
 import com.helger.phoxtrot.xpath.context.StaticContext;
 import com.helger.phoxtrot.xpath.regex.XPathRegex;
+import com.helger.phoxtrot.xpath.regex.XPathRegexMatcher;
 import com.helger.phoxtrot.xpath.value.XdmAtomic;
 import com.helger.phoxtrot.xpath.value.XdmSequence;
 
@@ -199,7 +199,7 @@ public final class FnRegex
    */
   private static void _appendReplacement (@NonNull final StringBuilder aSB,
                                           @NonNull final String sReplacement,
-                                          @NonNull final Matcher aMatcher,
+                                          @NonNull final XPathRegexMatcher aMatcher,
                                           @NonNull final XPathRegex aRegex)
   {
     final int nGroupCount = aRegex.getGroupCount ();
@@ -234,7 +234,7 @@ public final class FnRegex
           }
           if (nGroup >= 0)
           {
-            final String sGroup = aMatcher.group (aRegex.getJavaGroup (nGroup));
+            final String sGroup = aMatcher.group (nGroup);
             if (sGroup != null)
               aSB.append (sGroup);
           }
@@ -252,7 +252,7 @@ public final class FnRegex
    * by the replacement. With the <code>q</code> flag the replacement is
    * inserted literally; otherwise it is first checked with
    * {@link #_checkReplacement(String)} and then expanded per match with
-   * {@link #_appendReplacement(StringBuilder, String, Matcher, XPathRegex)}.
+   * {@link #_appendReplacement(StringBuilder, String, XPathRegexMatcher, XPathRegex)}.
    * Matching runs under {@link XPathRegex#withStackFallback}.
    *
    * @param aCtx
@@ -284,7 +284,7 @@ public final class FnRegex
       throw XPathException.of ("FORX0003", "The regular expression '" + sPattern + "' matches a zero-length string");
     final String sResult = XPathRegex.withStackFallback ( () -> {
       final StringBuilder aSB = new StringBuilder (sInput.length ());
-      final Matcher aMatcher = aRegex.matcher (aCtx, sInput);
+      final XPathRegexMatcher aMatcher = aRegex.matcher (aCtx, sInput);
       int nPos = 0;
       while (aMatcher.find ())
       {
@@ -351,7 +351,7 @@ public final class FnRegex
       return XdmSequence.EMPTY;
     return XPathRegex.withStackFallback ( () -> {
       final XdmSequence.Builder aBuilder = new XdmSequence.Builder ();
-      final Matcher aMatcher = aRegex.matcher (aCtx, sInput);
+      final XPathRegexMatcher aMatcher = aRegex.matcher (aCtx, sInput);
       int nPos = 0;
       while (aMatcher.find ())
       {
@@ -435,7 +435,7 @@ public final class FnRegex
    */
   private static int _fillGroups (@NonNull final IXdmNode aParent,
                                    @NonNull final String sInput,
-                                   @NonNull final Matcher aMatcher,
+                                   @NonNull final XPathRegexMatcher aMatcher,
                                    @NonNull final XPathRegex aRegex,
                                    final int nFirst,
                                    final int nCur,
@@ -448,8 +448,8 @@ public final class FnRegex
     while (nNext <= nGroupCount && _isWithin (aRegex, nNext, nCur))
     {
       final int nGroup = nNext;
-      final int nStart = aMatcher.start (aRegex.getJavaGroup (nGroup));
-      final int nEnd = aMatcher.end (aRegex.getJavaGroup (nGroup));
+      final int nStart = aMatcher.start (nGroup);
+      final int nEnd = aMatcher.end (nGroup);
       if (nStart < 0 || nStart < nPos || nEnd > nTo)
       {
         nNext++;
@@ -478,7 +478,7 @@ public final class FnRegex
    * matches and a <code>fn:match</code> element for each match, with the
    * participating capturing groups as nested <code>fn:group</code> elements
    * (see
-   * {@link #_fillGroups(IXdmNode, String, Matcher, XPathRegex, int, int, int, int)}).
+   * {@link #_fillGroups(IXdmNode, String, XPathRegexMatcher, XPathRegex, int, int, int, int)}).
    * Document order is assigned once the tree is complete.
    *
    * @param aCtx
@@ -499,7 +499,7 @@ public final class FnRegex
     final IXdmNode aRoot = _createElement ("analyze-string-result");
     aRoot.declareNamespace (FN_PREFIX, XdmConstants.NS_FN);
     aDoc.appendChild (aRoot);
-    final Matcher aMatcher = aRegex.matcher (aCtx, sInput);
+    final XPathRegexMatcher aMatcher = aRegex.matcher (aCtx, sInput);
     int nPos = 0;
     while (aMatcher.find ())
     {

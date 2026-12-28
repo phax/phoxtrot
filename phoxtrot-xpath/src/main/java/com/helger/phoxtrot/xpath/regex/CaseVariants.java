@@ -17,6 +17,7 @@
 package com.helger.phoxtrot.xpath.regex;
 
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Locale;
 
 import org.jspecify.annotations.NonNull;
@@ -27,6 +28,7 @@ import com.helger.annotation.style.PresentForCodeCoverage;
 import com.helger.base.array.ArrayHelper;
 import com.helger.collection.commons.CommonsHashMap;
 import com.helger.collection.commons.ICommonsMap;
+import com.helger.collection.list.IntArrayList;
 import com.helger.collection.map.IntObjectMap;
 
 /**
@@ -192,6 +194,149 @@ final class CaseVariants
         }
       return ret;
     }
+  }
+
+  /**
+   * Lazily initialised table of the characters for which the case-insensitive
+   * back-reference of {@link java.util.regex.Pattern} (flags
+   * <code>CASE_INSENSITIVE</code> and <code>UNICODE_CASE</code>) and the
+   * rule of F&amp;O 3.1 section 5.6.2 disagree. Java takes two code points as
+   * equal if they are, or if their simple upper-case mappings are, or if the
+   * simple lower-case mappings of those are; that is one equivalence relation,
+   * keyed by <code>toLowerCase (toUpperCase (c))</code>. A pair conflicts if
+   * exactly one of Java and {@link CaseVariants#getVariants(int)} relates it.
+   * On JDK 21 these are U+0130 with I, i and U+0131, U+03D1 with U+03F4,
+   * U+037F with U+03F3 (Java only), and U+FB05 with U+FB06, U+0390 with U+1FD3
+   * and U+03B0 with U+1FE3 (F&amp;O only); a newer JDK adds the case pairs
+   * of characters assigned after Unicode 15.0.
+   */
+  @Immutable
+  private static final class ConflictHolder
+  {
+    // The code points of all conflicting pairs, sorted
+    static final int [] CHARS;
+    // Per pair the indexes of its two code points in CHARS
+    static final int [] PAIRS;
+
+    static
+    {
+      final IntArrayList aPairs = new IntArrayList ();
+      _collectPairs (aPairs);
+      final int [] aChars = aPairs.toArray ();
+      Arrays.sort (aChars);
+      int n = 0;
+      for (final int c : aChars)
+        if (n == 0 || aChars[n - 1] != c)
+          aChars[n++] = c;
+      CHARS = Arrays.copyOf (aChars, n);
+      PAIRS = new int [aPairs.size ()];
+      for (int i = 0; i < PAIRS.length; ++i)
+        PAIRS[i] = Arrays.binarySearch (CHARS, aPairs.get (i));
+    }
+
+    private static int _getJavaKey (final int c)
+    {
+      return Character.toLowerCase (Character.toUpperCase (c));
+    }
+
+    /**
+     * Add every conflicting pair as two consecutive entries: the pairs of one
+     * Java equivalence class that are no case variants, then the case variants
+     * in different Java classes.
+     */
+    private static void _collectPairs (@NonNull final IntArrayList aPairs)
+    {
+      final IntObjectMap <int []> aClasses = new IntObjectMap <> ();
+      for (int c = 0; c <= Character.MAX_CODE_POINT; ++c)
+      {
+        final int nKey = _getJavaKey (c);
+        if (nKey != c || aClasses.containsKey (c))
+        {
+          final int [] aOld = aClasses.get (nKey);
+          if (aOld == null)
+            aClasses.put (nKey, nKey == c ? new int [] { c } : new int [] { c, nKey });
+          else
+            if (!ArrayHelper.contains (aOld, c))
+            {
+              final int [] aNew = Arrays.copyOf (aOld, aOld.length + 1);
+              aNew[aOld.length] = c;
+              aClasses.put (nKey, aNew);
+            }
+        }
+      }
+      aClasses.forEach ( (nKey, aClass) -> {
+        for (final int a : aClass)
+          for (final int b : aClass)
+            if (a < b && _getJavaKey (a) == _getJavaKey (b) && !isVariant (a, b))
+            {
+              aPairs.add (a);
+              aPairs.add (b);
+            }
+      });
+      for (int c = 0; c <= Character.MAX_CODE_POINT; ++c)
+        for (final int v : getVariants (c))
+          if (c < v && _getJavaKey (c) != _getJavaKey (v))
+          {
+            aPairs.add (c);
+            aPairs.add (v);
+          }
+    }
+  }
+
+  /**
+   * @param c1
+   *        A code point.
+   * @param c2
+   *        Another code point.
+   * @return <code>true</code> if <code>c2</code> is a case variant of
+   *         <code>c1</code> (F&amp;O 3.1 section 5.6.2), not for
+   *         <code>c1 == c2</code> without other variants.
+   */
+  static boolean isVariant (final int c1, final int c2)
+  {
+    return Arrays.binarySearch (getVariants (c1), c2) >= 0;
+  }
+
+  /**
+   * Check whether the case-insensitive back-references of the Java translation
+   * compare every pair of characters of an input as F&amp;O 3.1 section 5.6.2
+   * says: true unless the input contains both characters of a pair on which
+   * Java and the F&amp;O rule disagree (see {@link ConflictHolder}). A
+   * back-reference compares two characters of the input, so on any other input
+   * the Java result is exact. The first call computes the pairs (one pass over
+   * all code points).
+   *
+   * @param sInput
+   *        The input to be matched.
+   * @return <code>true</code> if Java compares back-references exactly on it.
+   */
+  static boolean isJavaBackReferenceExact (@NonNull final String sInput)
+  {
+    final int [] aChars = ConflictHolder.CHARS;
+    BitSet aPresent = null;
+    for (int i = 0; i < sInput.length ();)
+    {
+      final int c = sInput.codePointAt (i);
+      // Most characters are below the first conflicting one ('I')
+      if (c >= aChars[0])
+      {
+        final int nIndex = Arrays.binarySearch (aChars, c);
+        if (nIndex >= 0)
+        {
+          if (aPresent == null)
+            aPresent = new BitSet (aChars.length);
+          aPresent.set (nIndex);
+        }
+      }
+      i += Character.charCount (c);
+    }
+    if (aPresent == null)
+      return true;
+    final int [] aPairs = ConflictHolder.PAIRS;
+    for (int i = 0; i < aPairs.length; i += 2)
+      if (aPresent.get (aPairs[i]) && aPresent.get (aPairs[i + 1]))
+        return false;
+    return true;
   }
 
   /**

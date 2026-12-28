@@ -76,13 +76,17 @@ final class RegexTranslator
    *        Per XPath group (index 1..groupCount) the group it is nested in.
    * @param javaGroups
    *        Per XPath group (index 1..groupCount) the Java group number.
+   * @param program
+   *        The expression as a {@link RegexProgram}, or <code>null</code>
+   *        if it was not requested.
    */
   @Immutable
   record Result (@NonNull String javaPattern,
                  @Nullable String builtInJavaPattern,
                  int groupCount,
                  @NonNull int [] groupParents,
-                 @NonNull int [] javaGroups)
+                 @NonNull int [] javaGroups,
+                 @Nullable RegexProgram program)
   {}
 
   /** A parsed character class expression. */
@@ -119,6 +123,8 @@ final class RegexTranslator
   private int m_nJavaGroups;
   private final IntArrayList m_aJavaGroups = new IntArrayList ();
   private final IntArrayList m_aMarkerGroups = new IntArrayList ();
+  // Collects the expression tree for a RegexProgram, null if none is wanted
+  private RegexProgram.Builder m_aProgramBuilder;
 
   /**
    * Prepare one translation pass: the pattern is split into code points and
@@ -708,7 +714,28 @@ final class RegexTranslator
         m_aSB.append (_clamp (_stripZeros (sMax)));
     }
     m_aSB.append ('}');
+    if (m_aProgramBuilder != null)
+    {
+      final int nMin = Integer.parseInt (_clamp (sMinNorm));
+      final int nMax;
+      if (sMax == null)
+        nMax = nMin;
+      else
+        nMax = sMax.isEmpty () ? Integer.MAX_VALUE : Integer.parseInt (_clamp (_stripZeros (sMax)));
+      m_aProgramBuilder.quantify (nMin, nMax);
+    }
     m_nPos = nEnd + 1;
+  }
+
+  /**
+   * Hand the atom just appended to the translation (from
+   * <code>nAtomStart</code> on, the Java expression of one character) to the
+   * program builder, if there is one.
+   */
+  private void _addAtom (final int nAtomStart)
+  {
+    if (m_aProgramBuilder != null)
+      m_aProgramBuilder.addAtom (m_aSB.substring (nAtomStart));
   }
 
   /** Parse a back-reference; the current position is at the first digit. */
@@ -744,6 +771,8 @@ final class RegexTranslator
       throw _error ("back-reference \\" + nGroup + " to a group that is not closed before it");
     m_nPos += nLen;
     m_aReferenced.set (nGroup);
+    if (m_aProgramBuilder != null)
+      m_aProgramBuilder.addBackReference (nGroup);
     final int nJavaGroup = m_aJavaGroups.get (nGroup);
     final int nMarker = m_aMarkerGroups.get (nGroup);
     if (nMarker > 0)
@@ -818,6 +847,7 @@ final class RegexTranslator
           else
           {
             m_nPos += 2;
+            final int nAtomStart = m_aSB.length ();
             final int nSingle = _getSingleCharEscape (n);
             if (nSingle >= 0)
               _emitLiteral (nSingle);
@@ -842,16 +872,21 @@ final class RegexTranslator
                 }
                 m_aSB.append (']');
               }
+            _addAtom (nAtomStart);
           }
           bPrevAtom = true;
           bPrevQuant = false;
           break;
         }
         case '[':
+        {
+          final int nAtomStart = m_aSB.length ();
           _emitClass (m_aSB, _parseClass (0));
+          _addAtom (nAtomStart);
           bPrevAtom = true;
           bPrevQuant = false;
           break;
+        }
         case ']':
           throw _error ("unescaped ']' outside a character class");
         case '}':
@@ -863,6 +898,8 @@ final class RegexTranslator
           if (!bPrevAtom)
             throw _error ("quantifier with no preceding atom");
           m_aSB.appendCodePoint (c);
+          if (m_aProgramBuilder != null)
+            m_aProgramBuilder.quantify (c == '*' ? 0 : 1, Integer.MAX_VALUE);
           m_nPos++;
           bPrevQuant = true;
           break;
@@ -871,6 +908,8 @@ final class RegexTranslator
           {
             // Reluctant quantifier; the piece is complete
             m_aSB.append ('?');
+            if (m_aProgramBuilder != null)
+              m_aProgramBuilder.setLazy ();
             m_nPos++;
             bPrevQuant = false;
             bPrevAtom = false;
@@ -879,6 +918,8 @@ final class RegexTranslator
           if (!bPrevAtom)
             throw _error ("quantifier with no preceding atom");
           m_aSB.append ('?');
+          if (m_aProgramBuilder != null)
+            m_aProgramBuilder.quantify (0, 1);
           m_nPos++;
           bPrevQuant = true;
           break;
@@ -900,6 +941,8 @@ final class RegexTranslator
             {
               aOpen.add (0);
               m_aSB.append ("(?:");
+              if (m_aProgramBuilder != null)
+                m_aProgramBuilder.openGroup (0);
               m_nPos += 3;
             }
             else
@@ -923,6 +966,8 @@ final class RegexTranslator
             m_nJavaGroups++;
             m_aJavaGroups.add (m_nJavaGroups);
             m_aMarkerGroups.add (0);
+            if (m_aProgramBuilder != null)
+              m_aProgramBuilder.openGroup (m_nGroups);
             m_nPos++;
           }
           bPrevAtom = false;
@@ -937,6 +982,8 @@ final class RegexTranslator
           if (nGroup > 0)
             m_aClosed.set (nGroup);
           m_aSB.append (')');
+          if (m_aProgramBuilder != null)
+            m_aProgramBuilder.closeGroup ();
           if (nGroup > 0 && m_aWithMarker.get (nGroup))
           {
             m_aSB.append ("())");
@@ -950,19 +997,27 @@ final class RegexTranslator
         }
         case '|':
           m_aSB.append ('|');
+          if (m_aProgramBuilder != null)
+            m_aProgramBuilder.addAlternative ();
           m_nPos++;
           bPrevAtom = false;
           bPrevQuant = false;
           break;
         case '.':
+        {
+          final int nAtomStart = m_aSB.length ();
           m_aSB.append (m_bDotAll ? "[" + ALL_CHARS + "]" : "[^\\x{A}\\x{D}]");
+          _addAtom (nAtomStart);
           m_nPos++;
           bPrevAtom = true;
           bPrevQuant = false;
           break;
+        }
         case '^':
           // F&O: with 'm', also after a newline that is not the last character
           m_aSB.append (m_bMultiLine ? "(?:\\A|(?<=\\x{A})(?!\\z))" : "(?:\\A)");
+          if (m_aProgramBuilder != null)
+            m_aProgramBuilder.addAnchor (m_bMultiLine ? RegexProgram.ANCHOR_LINE_START : RegexProgram.ANCHOR_START);
           m_nPos++;
           bPrevAtom = true;
           bPrevQuant = false;
@@ -971,21 +1026,32 @@ final class RegexTranslator
           // F&O: with 'm', before every newline, and at the end only if the
           // string does not end with a newline
           m_aSB.append (m_bMultiLine ? "(?:(?=\\x{A})|\\z(?<!\\x{A}))" : "(?:\\z)");
+          if (m_aProgramBuilder != null)
+            m_aProgramBuilder.addAnchor (m_bMultiLine ? RegexProgram.ANCHOR_LINE_END : RegexProgram.ANCHOR_END);
           m_nPos++;
           bPrevAtom = true;
           bPrevQuant = false;
           break;
         default:
+        {
+          final int nAtomStart = m_aSB.length ();
           _emitLiteral (c);
+          _addAtom (nAtomStart);
           m_nPos++;
           bPrevAtom = true;
           bPrevQuant = false;
           break;
+        }
       }
     }
     if (aOpen.isNotEmpty ())
       throw _error ("unterminated group");
-    return new Result (m_aSB.toString (), null, m_nGroups, m_aParents.toArray (), m_aJavaGroups.toArray ());
+    return new Result (m_aSB.toString (),
+                       null,
+                       m_nGroups,
+                       m_aParents.toArray (),
+                       m_aJavaGroups.toArray (),
+                       m_aProgramBuilder == null ? null : m_aProgramBuilder.build (m_nGroups, m_bCaseInsensitive));
   }
 
   /**
@@ -1041,7 +1107,9 @@ final class RegexTranslator
    * group that did not take part in the match matches the empty string
    * (F&amp;O 3.1 section 5.6.1) instead of failing as in Java. If a category
    * class needed a correction to Unicode 15.0, the last pass is repeated with
-   * the built-in classes for {@link Result#builtInJavaPattern()}.
+   * the built-in classes for {@link Result#builtInJavaPattern()}. With
+   * back-references, or if <code>bAlwaysProgram</code> is set, the last pass
+   * also builds the {@link Result#program()}.
    *
    * @param sPattern
    *        The XPath regular expression (after 'x' processing).
@@ -1054,6 +1122,9 @@ final class RegexTranslator
    * @param bXsd11Classes
    *        <code>true</code> to use the XSD 1.1 character class grammar
    *        instead of the XSD 1.0 one.
+   * @param bAlwaysProgram
+   *        <code>true</code> to build the {@link RegexProgram} for every
+   *        expression (for tests).
    * @return The translation.
    * @throws XPathException
    *         FORX0002 if the expression is invalid
@@ -1063,7 +1134,8 @@ final class RegexTranslator
                            final boolean bCaseInsensitive,
                            final boolean bDotAll,
                            final boolean bMultiLine,
-                           final boolean bXsd11Classes)
+                           final boolean bXsd11Classes,
+                           final boolean bAlwaysProgram)
   {
     RegexTranslator aLast = new RegexTranslator (sPattern,
                                                  bCaseInsensitive,
@@ -1072,6 +1144,8 @@ final class RegexTranslator
                                                  bXsd11Classes,
                                                  new BitSet (),
                                                  false);
+    if (bAlwaysProgram)
+      aLast.m_aProgramBuilder = new RegexProgram.Builder ();
     Result ret = aLast._translate ();
     if (!aLast.m_aReferenced.isEmpty ())
     {
@@ -1083,6 +1157,8 @@ final class RegexTranslator
                                    bXsd11Classes,
                                    aLast.m_aReferenced,
                                    false);
+      // For the back-references Java gets wrong (see RegexProgram)
+      aLast.m_aProgramBuilder = new RegexProgram.Builder ();
       ret = aLast._translate ();
     }
     if (!aLast.m_bCorrected)
@@ -1095,7 +1171,12 @@ final class RegexTranslator
                                                  bXsd11Classes,
                                                  aLast.m_aWithMarker,
                                                  true)._translate ().javaPattern ();
-    return new Result (ret.javaPattern (), sBuiltIn, ret.groupCount (), ret.groupParents (), ret.javaGroups ());
+    return new Result (ret.javaPattern (),
+                       sBuiltIn,
+                       ret.groupCount (),
+                       ret.groupParents (),
+                       ret.javaGroups (),
+                       ret.program ());
   }
 
   /**
@@ -1118,6 +1199,6 @@ final class RegexTranslator
                                                              new BitSet (),
                                                              false);
     StringHelper.iterateCodePoints (sLiteral, aTranslator::_emitLiteral);
-    return new Result (aTranslator.m_aSB.toString (), null, 0, new int [] { 0 }, new int [] { 0 });
+    return new Result (aTranslator.m_aSB.toString (), null, 0, new int [] { 0 }, new int [] { 0 }, null);
   }
 }

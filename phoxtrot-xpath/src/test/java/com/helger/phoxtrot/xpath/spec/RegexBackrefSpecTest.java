@@ -156,6 +156,65 @@ public final class RegexBackrefSpecTest
   }
 
   /**
+   * A back-reference under the 'i' flag: "each character must either be the
+   * same as the corresponding character of the previously matched string, or
+   * must be a case-variant of that character" (F&amp;O 3.1 section 5.6.2), with
+   * case variants as fn:lower-case/fn:upper-case define them, not Java's case
+   * folding: U+0130 is no variant of i, U+03D1 none of U+03F4 (both are
+   * variants of U+03B8), U+FB05 is one of U+FB06 (both upper-case to "ST").
+   */
+  @Test
+  public void testRxBackrefCaseVariants ()
+  {
+    run (ok ("matches('\u03B8\u03D1', '^(.)\\1$', 'i')", "true"),
+         ok ("matches('\u03D1\u03F4', '^(.)\\1$', 'i')", "false"),
+         ok ("matches('\u03F4\u03B8', '^(.)\\1$', 'i')", "true"),
+         ok ("matches('I\u0130', '^(.)\\1$', 'i')", "false"),
+         ok ("matches('\u0130i', '^(.)\\1$', 'i')", "false"),
+         ok ("matches('\u0131\u0130', '^(.)\\1$', 'i')", "false"),
+         ok ("matches('\u0131I', '^(.)\\1$', 'i')", "true"),
+         ok ("matches('\uFB05\uFB06', '^(.)\\1$', 'i')", "true"),
+         ok ("matches('\u0390\u1FD3', '^(.)\\1$', 'i')", "true"),
+         ok ("matches('\u03B0\u1FE3', '^(.)\\1$', 'i')", "true"),
+         ok ("matches('k', '^(.)\\1$', 'i')", "false"),
+         ok ("matches('k\u212A', '^(.)\\1$', 'i')", "true"),
+         // The example of section 5.6.2
+         ok ("every $s in ('Mum', 'mom', 'Dad', 'DUD') satisfies matches($s, '^([md])[aeiou]\\1$', 'i')", "true"),
+         ok ("matches('\u0130i Mud', '([md])[aeiou]\\1', 'i')", "false"),
+         ok ("matches('\u0130i DUD', '([md])[aeiou]\\1', 'i')", "true"),
+         ok ("replace('\u0130i \u03D1\u03F4 \u03B8\u03D1', '(.)\\1', '#', 'i')", "\u0130i \u03D1\u03F4 #"),
+         ok ("string-join(tokenize('a\uFB05\uFB06b\u0130ic', '(.)\\1', 'i'), '|')", "a|b\u0130ic"),
+         ok ("string-join(analyze-string('\u0130i\u03D1\u03F4\u03B8\u03D1', '(.)\\1', 'i')/fn:match, ',')",
+             "\u03F4\u03B8"),
+         ok ("string(analyze-string('\u0130i Aa', '(.)\\1', 'i')/fn:match/fn:group)", "A"));
+  }
+
+  /**
+   * A back-reference to a group inside a repetition refers to the string of the
+   * last iteration (section 5.6.1.3); after backing off to fewer iterations the
+   * group has the value of the last remaining one, or none.
+   */
+  @Test
+  public void testRxBackrefRepeatedGroup ()
+  {
+    run (ok ("matches('a', '^(a)*\\1$')", "false"),
+         ok ("matches('aa', '^(a)*\\1$')", "true"),
+         ok ("matches('', '^(a)*\\1$')", "true"),
+         ok ("matches('abab', '^(ab)*\\1$')", "true"),
+         ok ("matches('ab', '^(ab)*\\1$')", "false"),
+         ok ("matches('a', '^(?:(a)b)*\\1$')", "false"),
+         ok ("matches('aba', '^(?:(a)b)*\\1$')", "true"),
+         ok ("matches('a', '^(a)?\\1$')", "false"),
+         ok ("matches('a', '^(a){0,1}\\1$')", "false"),
+         ok ("matches('aa', '^(a){0,1}\\1$')", "true"),
+         ok ("matches('A', '^(a)*\\1$', 'i')", "false"),
+         ok ("matches('aA', '^(a)*\\1$', 'i')", "true"),
+         ok ("replace('xaaay', '(a)+\\1', '[$1]')", "x[a]y"),
+         // A group that failed below its minimum has no value
+         ok ("replace('ba', 'b(a){2}|b\\1', '#')", "#a"));
+  }
+
+  /**
    * ^ and $ match at the whole string's ends by default, and at line boundaries
    * (#xA only) under 'm' (§5.6.1.1, §5.6.2).
    */
