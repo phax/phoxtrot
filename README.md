@@ -508,6 +508,13 @@ v0.6.2 - work in progress
   `cbc:ID[@schemeID = '0088']`, `*[@type = ('a', 'b')]`) by that value, so an element is only tested against the rules
   that accept its value (codepoint collation, outside XPath 1.0 compatibility mode, untyped input); explain shows
   `index-value`/`index-values`; new `XsltPattern.getValueConditions ()` and record `PatternValueCondition`
+* Validation of an already parsed document (suggestion S84): `XsdSchema.validateNode (IXdmNode[, XsdValidationOptions])`
+  validates a document node (or an element as the validation root) with the result of its text, so one parse serves
+  several validations and further processing such as Schematron; error lines only for a tree parsed with
+  `XdmParser.setRecordLocations (true)`; the tree is only read (several threads may validate it at once), a tree not
+  numbered in document order is validated as a numbered copy; `XsdSchema.assessNode` is the same variant of
+  `assessText`; new `IXdmNode.isDocumentOrderAssigned ()`; `-Dxsd.validateNode=true` makes `XsdNativeIT` validate every
+  instance as a parsed tree too
   * The typed value of an element whose complex type has an empty model (`<xs:sequence/>`) is the empty sequence
     (it raised FOTY0012)
   * Serialization: `fn:serialize` raises SEPM0004 and SEPM0016 as XSLT does; an unsupported `normalization-form` is

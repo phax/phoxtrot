@@ -3510,7 +3510,7 @@ its own (`Mode` indexes by final name, node kind and parent name only).
 
 ### S84 - One parsed document for several XSD validations
 
-Status: open, waiting for a decision on the API.
+Status: done (2026-12-28): `XsdSchema.validateNode`, `assessNode`; the W3C xsdtests instances give the same results through it (`-Dxsd.validateNode=true`).
 
 go-xslt `8c36d0b` validates a document that was parsed once against several schemas.
 `XsdSchema.validate` takes text or bytes only, because the error lines need a tree parsed with locations.
