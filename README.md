@@ -500,6 +500,11 @@ v0.6.2 - work in progress
   repetition are fixed (`matches('a', '^(a)*\1$')` was true); `XPathRegex.matcher` returns an `XPathRegexMatcher`
   with XPath group numbers instead of a `java.util.regex.Matcher`
 * An XML declaration whose encoding literal contains `>` is refused on every read path (one byte stream path accepted it)
+* Template rules are also selected by the value of an attribute or child element (suggestion S83): a mode's rule index
+  keeps rules whose last step compares `@a` or a child `c` with string literals (`ram:Tax[ram:CategoryCode = 'S']`,
+  `cbc:ID[@schemeID = '0088']`, `*[@type = ('a', 'b')]`) by that value, so an element is only tested against the rules
+  that accept its value (codepoint collation, outside XPath 1.0 compatibility mode, untyped input); explain shows
+  `index-value`/`index-values`; new `XsltPattern.getValueConditions ()` and record `PatternValueCondition`
   * The typed value of an element whose complex type has an empty model (`<xs:sequence/>`) is the empty sequence
     (it raised FOTY0012)
   * Serialization: `fn:serialize` raises SEPM0004 and SEPM0016 as XSLT does; an unsupported `normalization-form` is
