@@ -32,7 +32,9 @@ import org.openjdk.jmh.annotations.Warmup;
 
 /**
  * The Schematron workloads of {@link SchematronWorkload}: stylesheets of the shape of the ISO
- * Schematron skeleton over the invoice document with faults (suggestion S62).
+ * Schematron skeleton over the invoice document with faults (suggestion S62), and of
+ * {@link SchematronValueWorkload}: one mode of about a hundred rules told apart by the value of a
+ * child element or attribute (suggestion S82).
  *
  * @author Philip Helger
  */
@@ -44,7 +46,7 @@ import org.openjdk.jmh.annotations.Warmup;
 @Fork (value = 1, jvmArgsAppend = { "-Xmx3g", "-Xss8m" })
 public class SchematronBenchmark
 {
-  @Param ({ "skeleton", "codelist", "parent", "descendant", "samepath", "scope-rules", "scope-paths", "scope-names" })
+  @Param ({ "skeleton", "codelist", "parent", "descendant", "samepath", "scope-rules", "scope-paths", "scope-names", "values" })
   public String m_sCase;
 
   /** The number of invoice lines of the document. */

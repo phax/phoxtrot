@@ -40,15 +40,19 @@ import com.helger.phoxtrot.xdm.XdmQName;
 import com.helger.phoxtrot.xpath.ExplainNode;
 import com.helger.phoxtrot.xpath.XPathException;
 import com.helger.phoxtrot.xpath.ast.EAxis;
+import com.helger.phoxtrot.xpath.ast.EBinaryOp;
+import com.helger.phoxtrot.xpath.ast.EComparisonOp;
 import com.helger.phoxtrot.xpath.ast.ENodeTestKind;
 import com.helger.phoxtrot.xpath.ast.ExprPrinter;
 import com.helger.phoxtrot.xpath.ast.ExprWalker;
 import com.helger.phoxtrot.xpath.ast.IExpr;
 import com.helger.phoxtrot.xpath.ast.NodeTest;
+import com.helger.phoxtrot.xpath.collation.CollationRegistry;
 import com.helger.phoxtrot.xpath.context.DynamicContext;
 import com.helger.phoxtrot.xpath.context.StaticContext;
 import com.helger.phoxtrot.xpath.eval.AbstractCompiledExpr;
 import com.helger.phoxtrot.xpath.eval.XPathEvaluator;
+import com.helger.phoxtrot.xpath.value.EAtomicType;
 
 /**
  * The implementation of {@link XsltPattern} created by
@@ -94,6 +98,8 @@ public final class CompiledXsltPattern implements XsltPattern
   private final List <XdmQName> m_aParentNames;
   // See isMatchedByNodeKind
   private final boolean m_bMatchedByNodeKind;
+  // See getValueConditions; empty if the pattern puts none on its nodes
+  private final List <PatternValueCondition> m_aValueConditions;
 
   /**
    * Compile the expressions of a pattern that the matcher evaluates (the predicate pattern
@@ -192,6 +198,7 @@ public final class CompiledXsltPattern implements XsltPattern
     m_aNodeKinds = m_aUnionPaths == null ? null : _getNodeKinds (m_aUnionPaths, m_aLastSteps);
     m_aParentNames = m_aUnionPaths == null ? null : _getParentNames (m_aUnionPaths);
     m_bMatchedByNodeKind = m_aUnionPaths != null && m_aNodeKinds != null && _isMatchedByNodeKind (m_aUnionPaths, m_aDirectPaths);
+    m_aValueConditions = m_aUnionPaths == null ? List.of () : _getValueConditions (m_aUnionPaths, aStaticCtx);
     final Map <IExpr, AbstractCompiledExpr> aCompiled = new IdentityHashMap <> ();
     _compileEvaluated (aExpr, aStaticCtx, aCompiled);
     if (m_aUnionPaths != null)
@@ -481,6 +488,176 @@ public final class CompiledXsltPattern implements XsltPattern
   }
 
   /**
+   * @return The step of a relative path of a single attribute or child step with an exact name test
+   *         and without predicates (&lt;code&gt;@a&lt;/code&gt;, &lt;code&gt;p:c&lt;/code&gt;, &lt;code&gt;child::c&lt;/code&gt;), or
+   *         &lt;code&gt;null&lt;/code&gt;.
+   */
+  private static IExpr.@Nullable StepExpr _getOwnValueStep (@NonNull final IExpr aExpr)
+  {
+    if (!(aExpr instanceof final IExpr.PathExpr aPath) ||
+        aPath.start () != null ||
+        aPath.absolute () ||
+        aPath.steps ().size () != 1)
+      return null;
+    final IExpr.StepExpr aStep = aPath.steps ().getFirst ();
+    if (aStep.postfix () != null ||
+        !aStep.predicates ().isEmpty () ||
+        (aStep.axis () != EAxis.ATTRIBUTE && aStep.axis () != EAxis.CHILD))
+      return null;
+    final NodeTest aTest = aStep.test ();
+    if (aTest == null ||
+        aTest.kind () != ENodeTestKind.NAME ||
+        aTest.anyName () ||
+        aTest.anyNamespace () ||
+        aTest.anyLocalName () ||
+        aTest.name () == null)
+      return null;
+    return aStep;
+  }
+
+  /**
+   * @return The strings of a string literal, or of a parenthesised sequence of string literals
+   *         (only with &lt;code&gt;bSequence&lt;/code&gt;), or &lt;code&gt;null&lt;/code&gt; for any other expression.
+   */
+  @Nullable
+  private static ICommonsList <String> _getLiteralStrings (@NonNull final IExpr aExpr, final boolean bSequence)
+  {
+    final List <IExpr> aItems;
+    if (aExpr instanceof IExpr.LiteralExpr)
+      aItems = List.of (aExpr);
+    else
+      if (bSequence && aExpr instanceof final IExpr.SequenceExpr aSeq && !aSeq.items ().isEmpty ())
+        aItems = aSeq.items ();
+      else
+        return null;
+    final ICommonsList <String> ret = new CommonsArrayList <> ();
+    for (final IExpr aItem : aItems)
+    {
+      if (!(aItem instanceof final IExpr.LiteralExpr aLiteral) || aLiteral.value ().getType () != EAtomicType.STRING)
+        return null;
+      final String sValue = aLiteral.value ().getString ();
+      if (!ret.contains (sValue))
+        ret.add (sValue);
+    }
+    return ret;
+  }
+
+  /**
+   * @return The condition of a comparison of an own attribute or child with string literals (see
+   *         {@link #getValueConditions()}), or &lt;code&gt;null&lt;/code&gt; for any other comparison.
+   */
+  @Nullable
+  private static PatternValueCondition _getValueCondition (final IExpr.@NonNull ComparisonExpr aComp)
+  {
+    final boolean bGeneral = aComp.op () == EComparisonOp.GENERAL_EQ;
+    if (!bGeneral && aComp.op () != EComparisonOp.VALUE_EQ)
+      return null;
+    IExpr.StepExpr aStep = _getOwnValueStep (aComp.left ());
+    IExpr aOther = aComp.right ();
+    if (aStep == null)
+    {
+      aStep = _getOwnValueStep (aComp.right ());
+      aOther = aComp.left ();
+    }
+    if (aStep == null)
+      return null;
+    // A value comparison with several literals is an error, never a match: left to the comparison
+    final ICommonsList <String> aValues = _getLiteralStrings (aOther, bGeneral);
+    if (aValues == null)
+      return null;
+    return new PatternValueCondition (aStep.axis () == EAxis.CHILD, aStep.test ().name (), Collections.unmodifiableList (aValues));
+  }
+
+  /** @return The condition of the list on the same attribute or child as the given one, or &lt;code&gt;null&lt;/code&gt;. */
+  @Nullable
+  private static PatternValueCondition _findCondition (@NonNull final List <PatternValueCondition> aConditions,
+                                                       @NonNull final PatternValueCondition aCondition)
+  {
+    for (final PatternValueCondition aCur : aConditions)
+      if (aCur.child () == aCondition.child () && aCur.name ().equals (aCondition.name ()))
+        return aCur;
+    return null;
+  }
+
+  /**
+   * @return The value conditions of the predicates of the last step of a path (see
+   *         {@link #getValueConditions()}), the first per attribute or child name; the predicates
+   *         and the operands of their &lt;code&gt;and&lt;/code&gt; expressions are walked iteratively.
+   */
+  @NonNull
+  private static ICommonsList <PatternValueCondition> _getPathValueConditions (final IExpr.@NonNull PathExpr aPath)
+  {
+    final ICommonsList <PatternValueCondition> ret = new CommonsArrayList <> ();
+    final List <IExpr.StepExpr> aSteps = aPath.steps ();
+    if (aSteps.isEmpty () || aSteps.getLast ().postfix () != null)
+      return ret;
+    final ICommonsList <IExpr> aStack = new CommonsArrayList <> (aSteps.getLast ().predicates ());
+    while (aStack.isNotEmpty ())
+    {
+      final IExpr aCur = aStack.removeLast ();
+      if (aCur instanceof final IExpr.BinaryExpr aBinary && aBinary.op () == EBinaryOp.AND)
+      {
+        aStack.add (aBinary.left ());
+        aStack.add (aBinary.right ());
+      }
+      else
+        if (aCur instanceof final IExpr.ComparisonExpr aComp)
+        {
+          final PatternValueCondition aCondition = _getValueCondition (aComp);
+          if (aCondition != null && _findCondition (ret, aCondition) == null)
+            ret.add (aCondition);
+        }
+    }
+    return ret;
+  }
+
+  /**
+   * The value conditions of the pattern (see {@link #getValueConditions()}): those on an attribute
+   * or child that every path compares, with the values of all paths. A predicate of the last step
+   * is evaluated with the matched node as context item, and the node passes it only if it is
+   * true, so a comparison in it (or a conjunct of it) that is false excludes the node; errors in
+   * patterns are non-matches anyway.
+   *
+   * @param aPaths
+   *        The paths of a union pattern.
+   * @param aStaticCtx
+   *        The static context of the pattern, &lt;code&gt;null&lt;/code&gt; if unknown.
+   * @return The conditions (unmodifiable), empty if there are none or the static context has
+   *         another default collation than the codepoint collation, XPath 1.0 compatibility mode or
+   *         is unknown.
+   */
+  @NonNull
+  private static List <PatternValueCondition> _getValueConditions (@NonNull final List <IExpr.PathExpr> aPaths,
+                                                                   @Nullable final StaticContext aStaticCtx)
+  {
+    if (aStaticCtx == null ||
+        aStaticCtx.isXPath10Compatibility () ||
+        !CollationRegistry.CODEPOINT_URI.equals (aStaticCtx.getDefaultCollation ()) ||
+        aPaths.isEmpty ())
+      return List.of ();
+    ICommonsList <PatternValueCondition> ret = _getPathValueConditions (aPaths.getFirst ());
+    for (int i = 1; i < aPaths.size () && ret.isNotEmpty (); ++i)
+    {
+      final ICommonsList <PatternValueCondition> aPathConditions = _getPathValueConditions (aPaths.get (i));
+      final ICommonsList <PatternValueCondition> aCommon = new CommonsArrayList <> ();
+      for (final PatternValueCondition aCondition : ret)
+      {
+        final PatternValueCondition aOther = _findCondition (aPathConditions, aCondition);
+        if (aOther != null)
+        {
+          final ICommonsList <String> aValues = new CommonsArrayList <> (aCondition.values ());
+          for (final String sValue : aOther.values ())
+            if (!aValues.contains (sValue))
+              aValues.add (sValue);
+          aCommon.add (new PatternValueCondition (aCondition.child (), aCondition.name (), Collections.unmodifiableList (aValues)));
+        }
+      }
+      ret = aCommon;
+    }
+    return Collections.unmodifiableList (ret);
+  }
+
+  /**
    * Collect the axis-step predicates of the pattern that may depend on the
    * position or size of the focus.
    * <p>
@@ -635,6 +812,13 @@ public final class CompiledXsltPattern implements XsltPattern
   public List <XdmQName> getParentNames ()
   {
     return m_aParentNames;
+  }
+
+  @Override
+  @NonNull
+  public List <PatternValueCondition> getValueConditions ()
+  {
+    return m_aValueConditions;
   }
 
   @Override

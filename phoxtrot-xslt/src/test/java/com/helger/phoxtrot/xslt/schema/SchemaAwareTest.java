@@ -301,4 +301,44 @@ public final class SchemaAwareTest
       Files.delete (aXsd);
     }
   }
+  /**
+   * The value index of the rule index (rules told apart by the value of an attribute or child
+   * element) leaves rules for typed attributes and children to their patterns: the typed value of
+   * a list is compared item by item, not as its string value.
+   */
+  @Test
+  public void testRulesByValueOnTypedNodes ()
+  {
+    final String sSchema = "<xsl:import-schema><xs:schema targetNamespace='urn:t' xmlns:t='urn:t' elementFormDefault='qualified'>" +
+                           "<xs:simpleType name='strings'><xs:list itemType='xs:string'/></xs:simpleType>" +
+                           "<xs:element name='e'><xs:complexType><xs:sequence><xs:element name='n' type='t:strings'/>" +
+                           "</xs:sequence><xs:attribute name='k' type='t:strings'/></xs:complexType></xs:element>" +
+                           "</xs:schema></xsl:import-schema>";
+    final String sMain = "<xsl:template name='xsl:initial-template'><xsl:variable name='v' as='element()'>" +
+                         "<t:e xmlns:t='urn:t' k='2 1' xsl:validation='strict'><t:n>2 1</t:n></t:e></xsl:variable>" +
+                         "<xsl:apply-templates select='$v' mode='m'/><xsl:apply-templates select='$v' mode='p'/></xsl:template>";
+    final StringBuilder aRules = new StringBuilder ();
+    // Matched: the first and the third (the typed values are lists); not matched: the others (the
+    // last one is an error for a list of two items)
+    final String [] aConditions = { "@k = '1'", "@k = '2 1'", "t:n = '1'", "t:n = ('2 1', '3')", "@k eq '1'" };
+    for (int i = 0; i < aConditions.length; ++i)
+    {
+      aRules.append ("<xsl:template xmlns:t='urn:t' mode='m' priority='")
+            .append (10 - i)
+            .append ("' match=\"t:e[")
+            .append (aConditions[i])
+            .append ("]\">m")
+            .append (i)
+            .append (";<xsl:next-match/></xsl:template>");
+      aRules.append ("<xsl:template xmlns:t='urn:t' mode='p' priority='")
+            .append (10 - i)
+            .append ("' match=\"t:e[(")
+            .append (aConditions[i])
+            .append (") or false()]\">p")
+            .append (i)
+            .append (";<xsl:next-match/></xsl:template>");
+    }
+    aRules.append ("<xsl:template xmlns:t='urn:t' mode='m p' match='t:e'>none;</xsl:template>");
+    assertEquals ("m0;m2;none;p0;p2;none;", _run (sSchema + sMain + aRules, true));
+  }
 }
