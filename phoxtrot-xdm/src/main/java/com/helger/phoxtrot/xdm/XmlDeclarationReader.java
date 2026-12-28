@@ -69,9 +69,9 @@ final class XmlDeclarationReader extends Reader
         if (c != ' ' && c != '\t' && c != '\r' && c != '\n')
           return false;
     }
-    // Every '>' ends it: a well-formed declaration has none before its end
+    // Only "?>" ends it: a '>' inside a literal (a damaged encoding name) does not
     for (int i = sStart.length (); i < m_nHeadLen; ++i)
-      if (m_aHead[i] == '>')
+      if (m_aHead[i] == '>' && m_aHead[i - 1] == '?')
         return false;
     return m_nHeadLen < m_aHead.length;
   }

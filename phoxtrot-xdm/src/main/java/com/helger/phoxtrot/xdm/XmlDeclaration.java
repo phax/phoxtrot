@@ -216,7 +216,8 @@ final class XmlDeclaration
       if (nByte <= 0 || (nWidth == 2 && aBytes[nPos + 1 - nAscii] != 0))
         break;
       aSB.append ((char) nByte);
-      if (nByte == '>')
+      // The declaration ends with "?>"; a '>' inside a literal (a damaged encoding name) does not end it
+      if (nByte == '>' && i > 0 && aSB.charAt (i - 1) == '?')
         break;
     }
     final int nDeclEnd = getDeclarationEnd (aSB);

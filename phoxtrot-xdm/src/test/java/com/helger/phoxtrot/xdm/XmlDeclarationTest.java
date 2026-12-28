@@ -136,6 +136,9 @@ public final class XmlDeclarationTest
     _assertRefused ("<?xml version=\"1.0\" encoding=\"8bit\"?><a/>", aPaths);
     _assertRefused ("<?xml version='1.0' encoding='UTF-8 '?><a/>", aPaths);
     _assertRefused ("<?xml version=\"1.0\" encoding=UTF-8?><a/>", aPaths);
+    // A '>' inside the literal does not end the declaration
+    _assertRefused ("<?xml version=\"1.0\" encoding=\">TF-8\"?>\n<a/>", aPaths);
+    _assertRefused ("<?xml version=\"1.0\" encoding=\"UTF>8\"?><a/>", aPaths);
     // The well-formed neighbours
     _assertAccepted ("<?xml version=\"1.0\" encoding=\"UTF-8\"?><a>x</a>", aPaths, "x");
     _assertAccepted ("<?xml\n version = '1.0'\tencoding = 'utf-8' standalone = 'no' ?>\n<a>x</a>", aPaths, "x");
