@@ -67,6 +67,13 @@ public final class EvaluateExtensionTest
     assertEquals ("XPTY0004",
                   XsltTestHelper.errorCode (XsltTestHelper.SHEET + "<xsl:template name='xsl:initial-template'><xsl:evaluate xpath=\"'2 + 2'\" as='xs:string'/></xsl:template>" + XsltTestHelper.END,
                                             null));
+    // document() is not in the static context of the target expression (XSLT 3.0 section 10.4.1)
+    assertEquals ("XTDE3160",
+                  XsltTestHelper.errorCode (XsltTestHelper.SHEET +
+                                            "<xsl:template name='xsl:initial-template'><xsl:variable name='e'>document('urn:x')</xsl:variable>" +
+                                            "<xsl:evaluate xpath='$e'/></xsl:template>" +
+                                            XsltTestHelper.END,
+                                            null));
     assertEquals ("XPDY0002",
                   XsltTestHelper.errorCode (XsltTestHelper.SHEET + "<xsl:template name='xsl:initial-template'><xsl:evaluate xpath=\"'position()'\"/></xsl:template>" + XsltTestHelper.END, null));
   }

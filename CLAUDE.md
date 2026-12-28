@@ -410,8 +410,10 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   function library, so the calls written in it read through `Engine.getDocumentResolver (scope)` and keep their
   documents under their own run cache keys; `xsl:source-document` takes the scope of its package
   (`CompiledStylesheet.getDocumentScope`). A single-package compilation and packages with the same rules register
-  nothing and keep the principal path. The nodes of a collection are stripped like documents. `xsl:evaluate` in a
-  used package still reads with the rules of the principal package (its own library).
+  nothing and keep the principal path. The nodes of a collection are stripped like documents. `xsl:evaluate`
+  (sections 4.4 and 10.4.2) reads with the rules of its package too: `EvaluateExtension` builds a child of its
+  dynamic-expression library per `DocumentScope` with `XsltFunctions.registerScopedResourceFunctions` (`fn:doc`, `fn:doc-available`,
+  `fn:collection`; `document()` is not in the static context of a dynamic expression, section 10.4.1, XTDE3160).
 - Extension functions: `XsltExtensionRegistry.registerFunctions` contributors registered while the registry is built
   (`XsltFunctions.registerRuntime`, the default extensions) go only into the stylesheet library; later (user)
   contributors also into the library of the static expressions (`contributeUserFunctions`, called by the

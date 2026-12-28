@@ -22,9 +22,11 @@ import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
 import com.helger.annotation.concurrent.Immutable;
+import com.helger.collection.commons.CommonsHashMap;
 import com.helger.collection.commons.CommonsHashSet;
 import com.helger.collection.commons.CommonsLinkedHashMap;
 import com.helger.collection.commons.ICommonsList;
+import com.helger.collection.commons.ICommonsMap;
 import com.helger.collection.commons.ICommonsOrderedMap;
 import com.helger.collection.commons.ICommonsSet;
 import com.helger.phoxtrot.xdm.IXdmItem;
@@ -51,9 +53,11 @@ import com.helger.phoxtrot.xslt.compile.IXsltExtension;
 import com.helger.phoxtrot.xslt.compile.StaticContexts;
 import com.helger.phoxtrot.xslt.compile.XPathExpr;
 import com.helger.phoxtrot.xslt.compile.XsltExtensionRegistry;
+import com.helger.phoxtrot.xslt.fn.XsltFunctions;
 import com.helger.phoxtrot.xslt.instr.CompiledInstruction;
 import com.helger.phoxtrot.xslt.instr.IInstruction;
 import com.helger.phoxtrot.xslt.model.CompiledStylesheet;
+import com.helger.phoxtrot.xslt.model.DocumentScope;
 import com.helger.phoxtrot.xslt.model.UserFunction;
 import com.helger.phoxtrot.xslt.model.VariableDef;
 import com.helger.phoxtrot.xslt.runtime.ParamValue;
@@ -68,7 +72,11 @@ import com.helger.phoxtrot.xslt.tree.XsltNames;
  * by xsl:with-param and with-params, and the functions of the stylesheet
  * without the XSLT functions that depend on the context of the stylesheet and
  * without non-public stylesheet functions. Every static error of the target
- * expression is the dynamic error XTDE3160.
+ * expression is the dynamic error XTDE3160. In a library package whose
+ * whitespace stripping differs from that of the top-level package,
+ * <code>fn:doc</code>, <code>fn:doc-available</code> and
+ * <code>fn:collection</code> of the target expression read with the available
+ * documents of that package (XSLT 3.0 sections 4.4 and 10.4.2).
  *
  * @author Philip Helger
  */
@@ -79,10 +87,21 @@ public final class EvaluateExtension implements IXsltExtension
   private static final Object KEY_LIBRARY = new Object ();
 
   /**
+   * Extension data key: the function libraries of dynamic expressions in the library packages that
+   * have their own available documents, by {@link DocumentScope}. Absent if the stylesheet has no
+   * such package.
+   */
+  private static final Object KEY_SCOPE_LIBRARIES = new Object ();
+
+  /**
    * XSLT functions that are not in the static context of a dynamic expression
-   * (XSLT 3.0 section 10.4.1).
+   * (XSLT 3.0 section 10.4.1): the ones that depend on the context of the
+   * stylesheet, and <code>document()</code> (its calls read with the
+   * available documents of the package they are written in, section 4.4; the
+   * W3C case evaluate-047 expects XTDE3160 for it).
    */
   private static final ICommonsSet <String> EXCLUDED_FUNCTIONS = new CommonsHashSet <> ("current",
+                                                                                        "document",
                                                                                         "current-group",
                                                                                         "current-grouping-key",
                                                                                         "current-merge-group",
@@ -162,6 +181,9 @@ public final class EvaluateExtension implements IXsltExtension
    *        Run-time context, for the stylesheet.
    * @param aEl
    *        The xsl:evaluate element.
+   * @param aScope
+   *        The available documents of the library package of the instruction, or
+   *        <code>null</code> if it reads with those of the top-level package.
    * @param aNamespaceNode
    *        The node selected by namespace-context, or <code>null</code>.
    * @param sBaseUri
@@ -174,12 +196,23 @@ public final class EvaluateExtension implements IXsltExtension
   @NonNull
   private static StaticContext _createStaticContext (@NonNull final XsltContext aCtx,
                                                      @NonNull final XslElement aEl,
+                                                     @Nullable final DocumentScope aScope,
                                                      @Nullable final IXdmNode aNamespaceNode,
                                                      @Nullable final String sBaseUri,
                                                      @NonNull final Iterable <XdmQName> aVariables)
   {
     final CompiledStylesheet aSheet = aCtx.getEngine ().getStylesheet ();
-    final FunctionLibrary aLib = (FunctionLibrary) aSheet.getExtensionData (KEY_LIBRARY);
+    FunctionLibrary aLib = null;
+    if (aScope != null)
+    {
+      // XSLT 3.0 sections 4.4 and 10.4.2: the available documents of the package of the instruction
+      @SuppressWarnings ("unchecked")
+      final ICommonsMap <DocumentScope, FunctionLibrary> aScopeLibs = (ICommonsMap <DocumentScope, FunctionLibrary>) aSheet.getExtensionData (KEY_SCOPE_LIBRARIES);
+      if (aScopeLibs != null)
+        aLib = aScopeLibs.get (aScope);
+    }
+    if (aLib == null)
+      aLib = (FunctionLibrary) aSheet.getExtensionData (KEY_LIBRARY);
     final StaticContext ret = StaticContexts.create (aEl,
                                                      aLib != null ? aLib : aSheet.getFunctionLibrary (),
                                                      aVariables,
@@ -248,7 +281,10 @@ public final class EvaluateExtension implements IXsltExtension
     final String sAs = aEl.getAttr ("as");
     final SeqType aAs = sAs == null ? null : aCtx.compileSequenceType (aEl, sAs);
     final ICommonsList <VariableDef> aParams = aCtx.compileWithParams (aEl);
-    aCtx.getStylesheet ().putExtensionData (KEY_LIBRARY, Boolean.TRUE);
+    final CompiledStylesheet aSheet = aCtx.getStylesheet ();
+    aSheet.putExtensionData (KEY_LIBRARY, Boolean.TRUE);
+    // XSLT 3.0 section 4.4: the whitespace stripping of the package the instruction is written in
+    final DocumentScope aScope = aSheet.getDocumentScope (aSheet.getPackages ().getUnit (aEl));
     return new CompiledInstruction (aEl, (aRtCtx, aRtOut) -> {
       final String sExpr = aXPath.evaluateString (aRtCtx, " ");
       boolean bSchemaAware = false;
@@ -293,7 +329,7 @@ public final class EvaluateExtension implements IXsltExtension
         sBaseUri = sStatic == null ? s : FnUri.resolveUri (s, sStatic);
       }
       // Compile the target expression
-      final StaticContext aSC = _createStaticContext (aRtCtx, aEl, aNamespaceNode, sBaseUri, aVars.keySet ());
+      final StaticContext aSC = _createStaticContext (aRtCtx, aEl, aScope, aNamespaceNode, sBaseUri, aVars.keySet ());
       // schema-aware="yes": the schema components of the stylesheet are in
       // scope (XSLT 3.0 section 10.4.1)
       if (bSchemaAware)
@@ -340,7 +376,22 @@ public final class EvaluateExtension implements IXsltExtension
     aRegistry.registerCompileFinisher (aCtx -> {
       final CompiledStylesheet aSheet = aCtx.getStylesheet ();
       if (aSheet.getExtensionData (KEY_LIBRARY) != null)
-        aSheet.putExtensionData (KEY_LIBRARY, _createLibrary (aSheet.getFunctionLibrary ()));
+      {
+        final FunctionLibrary aLib = _createLibrary (aSheet.getFunctionLibrary ());
+        aSheet.putExtensionData (KEY_LIBRARY, aLib);
+        // Only a stylesheet with a package that strips differently from the top-level package
+        if (!aSheet.documentScopes ().isEmpty ())
+        {
+          final ICommonsMap <DocumentScope, FunctionLibrary> aScopeLibs = new CommonsHashMap <> ();
+          for (final DocumentScope aScope : aSheet.documentScopes ().values ())
+          {
+            final FunctionLibrary aScopeLib = aLib.createChild ();
+            XsltFunctions.registerScopedResourceFunctions (aScopeLib, aScope);
+            aScopeLibs.put (aScope, aScopeLib.freeze ());
+          }
+          aSheet.putExtensionData (KEY_SCOPE_LIBRARIES, aScopeLibs);
+        }
+      }
     });
   }
 }
