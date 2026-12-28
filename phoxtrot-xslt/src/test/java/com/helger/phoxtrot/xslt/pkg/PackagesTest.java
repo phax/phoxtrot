@@ -255,4 +255,48 @@ public final class PackagesTest
     assertEquals ("0 0 0 0 0 0", _runStripSpace ("*", "*"));
     assertEquals ("2 2 2 2 2 2", _runStripSpace (null, null));
   }
+
+  /**
+   * @return The output of a principal package that counts with xsl:evaluate the text children of
+   *         the documents read by fn:doc and fn:collection, first in a used package and
+   *         then in itself, each with the given xsl:strip-space elements (none if <code>null</code>).
+   */
+  @NonNull
+  private static String _runStripSpaceEvaluate (@Nullable final String sLibStrip, @Nullable final String sPrincipalStrip)
+  {
+    final String sEval = "<xsl:variable name='e'>count(doc('urn:d')/*/text()), count(collection('urn:c')/*/text())</xsl:variable>" +
+                         "<xsl:evaluate xpath='$e'/>";
+    final String sLib = "<xsl:package name='urn:strip' package-version='1.0' version='3.0'" +
+                        " xmlns:xsl='http://www.w3.org/1999/XSL/Transform' xmlns:f='urn:f'>" +
+                        (sLibStrip == null ? "" : "<xsl:strip-space elements='" + sLibStrip + "'/>") +
+                        "<xsl:function name='f:eval' visibility='public'>" +
+                        sEval +
+                        "</xsl:function></xsl:package>";
+    final String sPrincipal = "<xsl:package version='3.0' xmlns:xsl='http://www.w3.org/1999/XSL/Transform' xmlns:f='urn:f'>" +
+                              "<xsl:output method='text'/>" +
+                              (sPrincipalStrip == null ? "" : "<xsl:strip-space elements='" + sPrincipalStrip + "'/>") +
+                              "<xsl:use-package name='urn:strip'/>" +
+                              "<xsl:template name='xsl:initial-template' visibility='public'>" +
+                              "<xsl:variable name='v' as='xs:integer*' xmlns:xs='http://www.w3.org/2001/XMLSchema'>" +
+                              "<xsl:sequence select='f:eval()'/>" +
+                              sEval +
+                              "</xsl:variable><xsl:value-of select='$v'/></xsl:template></xsl:package>";
+    final XsltCompileOptions aOptions = new XsltCompileOptions ().addPackage (new XsltCompileOptions.PackageSource (sLib,
+                                                                                                                  null,
+                                                                                                                  null));
+    return XsltCompiler.compile (sPrincipal, aOptions)
+                       .transform (new XsltTransformRequest ().setResolver (_createSpaceResolver ()))
+                       .principalSerialized ();
+  }
+
+  @Test
+  public void testStripSpacePerPackageEvaluate ()
+  {
+    // XSLT 3.0 sections 4.4 and 10.4.2: the target expression of xsl:evaluate
+    // reads with the available documents of the package of the instruction
+    assertEquals ("0 0 2 2", _runStripSpaceEvaluate ("*", null));
+    assertEquals ("2 2 0 0", _runStripSpaceEvaluate (null, "*"));
+    assertEquals ("0 0 0 0", _runStripSpaceEvaluate ("*", "*"));
+    assertEquals ("2 2 2 2", _runStripSpaceEvaluate (null, null));
+  }
 }

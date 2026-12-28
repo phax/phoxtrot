@@ -321,6 +321,14 @@ its optimisations. `CompiledXPath.explain ()`, `XsltExecutable.explain ()` and t
   `active-pattern/@id` of an SVRL created by the ISO Schematron skeleton from abstract patterns, differs between
   processors; compare such output with the generated IDs normalised.
 
+## Known deviations
+
+* Streamed `xsl:merge` (streaming claim only): two numbers of a merge key are compared as the `lt` operator promotes
+  that pair, not as the most specific type of all values of the key (XSLT 3.0 section 13.1.2), because the values of
+  the records not read yet are unknown without buffering the inputs.
+  The order differs from the buffered merge only for a key with `xs:decimal` or `xs:integer` values together with
+  `xs:double` or `xs:float` values; a cast in the merge key (`select="xs:double(@k)"`) avoids the difference.
+
 ## Origin and acknowledgements
 
 This library is a port of [go-xslt](https://github.com/tim-riep/go-xslt) by Tim Riep (Apache 2.0), a from-scratch Go

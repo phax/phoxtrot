@@ -457,7 +457,20 @@ public final class MergeInstruction
            AccumulatorExtension.isStreamable (aCtx.getEngine ().getStylesheet (), aSource.accumulators ());
   }
 
-  /** Read all inputs together, one entry at a time, and run the action per group. */
+  /**
+   * Read all inputs together, one entry at a time, and run the action per group. Used only by the
+   * streamed merge ({@link #_executeStreamed(XsltContext, IXsltOutput)}).
+   * <p>
+   * Deviation from XSLT 3.0 section 13.1.2 (merge keys are compared as sort keys, section 15.5):
+   * two numbers of a merge key are compared as the lt operator promotes that pair, not as the
+   * most specific type of all values of the key over all inputs, because the values of the
+   * records not read yet are unknown without buffering the inputs, which streaming must avoid.
+   * The order differs from the buffered run only for a key with xs:decimal (or xs:integer) values
+   * together with xs:double or xs:float values: two decimals that are equal as doubles (or floats)
+   * are equal there and different here, and so is a decimal and an xs:float in a key with
+   * xs:double values.
+   * </p>
+   */
   private void _mergeInputs (@NonNull final ICommonsList <Input> aInputs,
                              final SortKeyDef.@NonNull Evaluated aKeys,
                              @NonNull final XsltContext aCtx,

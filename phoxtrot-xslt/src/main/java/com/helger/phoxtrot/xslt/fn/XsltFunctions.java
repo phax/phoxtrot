@@ -948,6 +948,25 @@ public final class XsltFunctions
     final IXPathFunction aDocument = (aCtx, aArgs) -> _document (aCtx, aArgs, aScope);
     aLib.register (NS, "document", "(item()*) as node()*", aDocument);
     aLib.register (NS, "document", "(item()*, node()) as node()*", aDocument);
+    registerScopedResourceFunctions (aLib, aScope);
+  }
+
+  /**
+   * Register <code>fn:doc</code>, <code>fn:doc-available</code> and <code>fn:collection</code>
+   * (not <code>document()</code>) again in a function library, reading and caching their documents
+   * with the available documents of a library package (XSLT 3.0 section 4.4). Used by
+   * {@link #registerDocumentScope(FunctionLibrary, DocumentScope)} and for the dynamic expressions of
+   * xsl:evaluate in such a package, whose static context has no <code>document()</code> (XSLT 3.0
+   * section 10.4.1).
+   *
+   * @param aLib
+   *        The function library to register into. May not be <code>null</code>.
+   * @param aScope
+   *        The available documents of the package. May not be <code>null</code>.
+   */
+  public static void registerScopedResourceFunctions (@NonNull final FunctionLibrary aLib,
+                                                      @NonNull final DocumentScope aScope)
+  {
     FnResource.registerDocumentFunctions (aLib,
                                           aCtx -> _xslt (aCtx, "doc").getEngine ().getDocumentResolver (aScope),
                                           aScope.cacheScope ());

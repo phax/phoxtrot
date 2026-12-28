@@ -410,8 +410,10 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   function library, so the calls written in it read through `Engine.getDocumentResolver (scope)` and keep their
   documents under their own run cache keys; `xsl:source-document` takes the scope of its package
   (`CompiledStylesheet.getDocumentScope`). A single-package compilation and packages with the same rules register
-  nothing and keep the principal path. The nodes of a collection are stripped like documents. `xsl:evaluate` in a
-  used package still reads with the rules of the principal package (its own library).
+  nothing and keep the principal path. The nodes of a collection are stripped like documents. `xsl:evaluate`
+  (sections 4.4 and 10.4.2) reads with the rules of its package too: `EvaluateExtension` builds a child of its
+  dynamic-expression library per `DocumentScope` with `XsltFunctions.registerScopedResourceFunctions` (`fn:doc`, `fn:doc-available`,
+  `fn:collection`; `document()` is not in the static context of a dynamic expression, section 10.4.1, XTDE3160).
 - Extension functions: `XsltExtensionRegistry.registerFunctions` contributors registered while the registry is built
   (`XsltFunctions.registerRuntime`, the default extensions) go only into the stylesheet library; later (user)
   contributors also into the library of the static expressions (`contributeUserFunctions`, called by the
@@ -775,7 +777,9 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   from several entries is sorted. Composite values with a number are kept apart by the doubles of their numbers and
   compared atom by atom. Sort keys (`SortKeyDef`): without data-type, decimals in a key column with xs:double (else
   xs:float) values compare as that type (XSLT 3.0 section 13.1.2, decided once per column, a settings copy only then);
-  xsl:merge decides it over all inputs (buffered run only).
+  xsl:merge decides it over all inputs (buffered run only). The streamed merge (`MergeInstruction._mergeInputs`)
+  compares each pair as the lt operator promotes it, since the values of records not read yet are unknown: a
+  deviation, listed in README "Known deviations".
   `CompiledXsltPattern` opens a parenthesised union whose predicates pass `ExprWalker.isFocusFreeBoolean`
   (`(P1 | P2)[q]` is matched as `P1[q] | P2[q]`, the source, priority and alternatives unchanged), so it has union
   paths and final names. A union path of only `child`/`attribute` steps without `position`/`last`/`function-lookup`
