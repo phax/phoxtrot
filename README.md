@@ -491,6 +491,15 @@ v0.6.2 - work in progress
   sources, `XdmStreamReader`) and from bytes with a caller-given encoding; a document declaring a version `1.x` other
   than 1.0 and 1.1 (e.g. `<?xml version="1.2"?>`) is processed as XML 1.0, as XML 1.0 section 2.8 requires, instead of
   being refused (positions unchanged; not for UCS-4/EBCDIC, sources the JDK opens itself and external entities)
+* `xsl:evaluate` in a library package whose `xsl:strip-space`/`xsl:preserve-space` differ from the top-level package
+  reads `fn:doc`, `fn:doc-available` and `fn:collection` with that package's whitespace stripping (XSLT 3.0 sections
+  4.4 and 10.4.2); `document()` is no longer available in the target expression of `xsl:evaluate` (XTDE3160, section
+  10.4.1)
+* Back-references under the regex `i` flag compare characters as F&O 3.1 section 5.6.2 defines case variants, not by
+  Java's case folding (e.g. U+0130 no longer matches `i`, U+FB05 matches U+FB06); back-references to a group inside a
+  repetition are fixed (`matches('a', '^(a)*\1$')` was true); `XPathRegex.matcher` returns an `XPathRegexMatcher`
+  with XPath group numbers instead of a `java.util.regex.Matcher`
+* An XML declaration whose encoding literal contains `>` is refused on every read path (one byte stream path accepted it)
   * The typed value of an element whose complex type has an empty model (`<xs:sequence/>`) is the empty sequence
     (it raised FOTY0012)
   * Serialization: `fn:serialize` raises SEPM0004 and SEPM0016 as XSLT does; an unsupported `normalization-form` is
