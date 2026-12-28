@@ -3490,7 +3490,7 @@ the context shared between rules (`Engine.getPatternContext`), the read-only `en
 
 ### S83 - Template rules by attribute or child value
 
-Status: implemented (2026-12-28), benchmark case `schematron`/`values`; not measured yet (needs a quiet machine); the `fn:translate` table is left out (a table per call is unlikely to pay off without a measurement).
+Status: implemented (2026-12-28), benchmark case `schematron`/`values`; measured (2026-12-28, `docs/benchmarks/2026-12-28-s83.md`): `values` 0.33 of the time before, `samepath` 0.8, the cases without value conditions unchanged; the `fn:translate` table is left out (a table per call is unlikely to pay off without a measurement).
 
 go-xslt indexes template rules not only by the name of the node but also by the value of one attribute
 (`be14c6c`, `cbc:*[@schemeID = 'X']`) or of one child element (`79a59bf`, `ram:Tax[ram:CategoryCode = 'S']`).
