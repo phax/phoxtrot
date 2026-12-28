@@ -20,7 +20,7 @@ paragraph) first.
 
 | Class | Purpose |
 |-------|---------|
-| `XsdSchema` | Compiled schema. `compile (List<XsdSchemaSource>, EXsdVersion, XsdCompileOptions)`, `compileFiles (List<Path>, ...)`, `validate (Path)` / `validate (Path, XsdValidationOptions)`, `validateText (String)` / `validateText (String, XsdValidationOptions)`, `getView ()`. Immutable after compile, shared between threads. |
+| `XsdSchema` | Compiled schema. `compile (List<XsdSchemaSource>, EXsdVersion, XsdCompileOptions)`, `compileFiles (List<Path>, ...)`, `validate (Path)` / `validate (Path, XsdValidationOptions)`, `validateText (String)` / `validateText (String, XsdValidationOptions)`, `validateNode (IXdmNode)` / `validateNode (IXdmNode, XsdValidationOptions)` (a parsed document or element, only read), `assessText (String, XsdValidationOptions)` / `assessNode (IXdmNode, XsdValidationOptions)`, `getView ()`. Immutable after compile, shared between threads. |
 | `XsdSchemaSource` | A schema document: `ofFile (Path)` (base directory = its folder) or `ofText (String, Path baseDir)`. |
 | `XsdCompileOptions` | `setKeepDocumentation (boolean)` (go-xslt `CompileWithDocs`), `setFileAccess (XsdFileAccess)`. |
 | `XsdFileAccess` | File reads of the validator: `LOCAL_FILES` (default, any local file) or `confinedTo (Path...)`. Never the network: a location with another URI scheme than `file:` is unavailable like a missing file. `resolveLocation (baseDir, location)`, `readFile (Path)`. |
@@ -176,6 +176,10 @@ the first error can differ).
   (not well-formed = invalid), assess from the document element. Per-call state belongs in `XsdValidationRun`
   (go-xslt's per-call `Schema` copy: ids, typeCache, childModels, unparsed, unassessed, nodeTypes, ...), never in
   `XsdSchema`.
+* `XsdInstanceValidator.validateNode (schema, IXdmNode, options)` / `assessNode`: validate a parsed tree with the result
+  of its text (lines only if the tree has locations). The caller's tree is never written: an unnumbered tree is
+  validated as a numbered copy (`XsdNodes.copyTreeOf`). The hints resolve against the directory of the root's base
+  URI.
 * `xsi:schemaLocation` hints: read through `schema.m_aFileAccess`, resolved with `XsdFileAccess.resolveLocation`
   against the schema's base directory (go-xslt `hintDocs` uses `Schema.baseDir`; for the empty schema set it is
   `null` in Java, so resolve against the instance's own directory then). Re-compile with `schema.m_aSourceDocs`

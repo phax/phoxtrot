@@ -16,7 +16,9 @@
  */
 package com.helger.phoxtrot.xsd;
 
+import java.net.URI;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Collections;
@@ -43,6 +45,7 @@ import com.helger.phoxtrot.xdm.XdmParseException;
 import com.helger.phoxtrot.xdm.XdmParser;
 import com.helger.phoxtrot.xdm.XdmQName;
 import com.helger.phoxtrot.xpath.context.EXsdVersion;
+import com.helger.phoxtrot.xpath.fn.FnAccessor;
 import com.helger.phoxtrot.xpath.value.EAtomicType;
 import com.helger.phoxtrot.xsd.XsdIdentityValidator.KeyTable;
 import com.helger.phoxtrot.xsd.XsdValidationRun.ChildModel;
@@ -2228,6 +2231,17 @@ final class XsdInstanceValidator
   }
 
   /**
+   * Validate the validation root of an instance.
+   *
+   * @param aDocument
+   *        The document of the instance (for its unparsed entities),
+   *        <code>null</code> for a tree without document node.
+   * @param aRoot
+   *        The validation root, <code>null</code> if the document has no
+   *        document element.
+   * @param aInstanceDir
+   *        The directory against which the schema location hints resolve if
+   *        the schema has no base directory, <code>null</code> if unknown.
    * @param aOptions
    *        The options, <code>null</code> to stop at the first error (the
    *        verdict is the same; only the list of errors is shorter).
@@ -2237,13 +2251,13 @@ final class XsdInstanceValidator
    */
   @NonNull
   private static XsdValidationResult _validateDocument (@NonNull final XsdSchema aSchemaIn,
-                                                        @NonNull final IXdmNode aDocument,
+                                                        @Nullable final IXdmNode aDocument,
+                                                        @Nullable final IXdmNode aRoot,
                                                         @Nullable final Path aInstanceDir,
                                                         @Nullable final XsdValidationOptions aOptions,
                                                         @Nullable final Wrapper <XsdValidationRun> aRunHolder)
   {
     XsdSchema aSchema = aSchemaIn;
-    final IXdmNode aRoot = XsdNodes.rootElement (aDocument);
     if (aRoot == null)
       return XsdValidationResult.createInvalid (XsdError.of ("", "no document element"));
     // xsi:schemaLocation hints on the document element may supply schema
@@ -2348,7 +2362,7 @@ final class XsdInstanceValidator
       return XsdValidationResult.createInvalid (XsdError.of ("", "instance not well-formed: " + ex.getMessage ()));
     }
     final Path aAbsolute = aInstance.toAbsolutePath ();
-    return _validateDocument (aSchema, aDocument, aAbsolute.getParent (), aOptions, null);
+    return _validateDocument (aSchema, aDocument, XsdNodes.rootElement (aDocument), aAbsolute.getParent (), aOptions, null);
   }
 
   /**
@@ -2376,7 +2390,7 @@ final class XsdInstanceValidator
     {
       return XsdValidationResult.createInvalid (XsdError.of ("", "instance not well-formed: " + ex.getMessage ()));
     }
-    return _validateDocument (aSchema, aDocument, null, aOptions, null);
+    return _validateDocument (aSchema, aDocument, XsdNodes.rootElement (aDocument), null, aOptions, null);
   }
 
   private static void _collectNodeTypesRecursive (@NonNull final IXdmNode aElement,
@@ -2415,6 +2429,87 @@ final class XsdInstanceValidator
   }
 
   /**
+   * The 0-based element-only positions from the root of the tree down to an
+   * element, as {@link XsdNodeType#elementPath()} gives them: the document
+   * element is <code>[0]</code>, and so is a parentless element.
+   *
+   * @param aElement
+   *        The element.
+   * @return A new list. Never <code>null</code> or empty.
+   */
+  @NonNull
+  private static ICommonsList <Integer> _elementPositionPath (@NonNull final IXdmNode aElement)
+  {
+    final ICommonsList <Integer> aReversed = new CommonsArrayList <> ();
+    IXdmNode aCur = aElement;
+    for (IXdmNode aParent = aCur.getParent (); aParent != null; aCur = aParent, aParent = aCur.getParent ())
+    {
+      int nIndex = 0;
+      final int nCount = aParent.getChildCount ();
+      for (int i = 0; i < nCount; i++)
+      {
+        final IXdmNode aSibling = aParent.getChildAtIndex (i);
+        if (aSibling == aCur)
+          break;
+        if (aSibling.isElement ())
+          nIndex++;
+      }
+      aReversed.add (Integer.valueOf (nIndex));
+    }
+    // A parentless element stands where the document element would
+    if (aCur.isElement ())
+      aReversed.add (Integer.valueOf (0));
+    final ICommonsList <Integer> ret = new CommonsArrayList <> (aReversed.size ());
+    for (int i = aReversed.size () - 1; i >= 0; i--)
+      ret.add (aReversed.get (i));
+    return ret;
+  }
+
+  /**
+   * Validate the validation root of an instance and record the governing type
+   * of every element and attribute below it.
+   *
+   * @param aDocument
+   *        The document of the instance, <code>null</code> for a tree without
+   *        document node.
+   * @param aRoot
+   *        The validation root, <code>null</code> if the document has no
+   *        document element.
+   * @param aInstanceDir
+   *        The directory of the instance for the schema location hints,
+   *        <code>null</code> if unknown.
+   * @param aOptions
+   *        The options.
+   * @return The assessment. Never <code>null</code>.
+   */
+  @NonNull
+  private static XsdAssessment _assess (@NonNull final XsdSchema aSchema,
+                                        @Nullable final IXdmNode aDocument,
+                                        @Nullable final IXdmNode aRoot,
+                                        @Nullable final Path aInstanceDir,
+                                        @NonNull final XsdValidationOptions aOptions)
+  {
+    final Wrapper <XsdValidationRun> aRunHolder = new Wrapper <> ();
+    final XsdValidationResult aResult = _validateDocument (aSchema,
+                                                           aDocument,
+                                                           aRoot,
+                                                           aInstanceDir,
+                                                           aOptions,
+                                                           aRunHolder);
+    final ICommonsList <XsdNodeType> aNodeTypes = new CommonsArrayList <> ();
+    final XsdValidationRun aRun = aRunHolder.get ();
+    // No run if the validation stopped before (e.g. a misplaced schema location hint)
+    if (aRun != null && aRoot != null)
+      _collectNodeTypesRecursive (aRoot,
+                                  _elementPositionPath (aRoot),
+                                  aRun.getNodeTypes (),
+                                  aRun.getNodeDeclarations (),
+                                  aRun.getSchema ().getView (),
+                                  aNodeTypes);
+    return new XsdAssessment (aResult, aNodeTypes);
+  }
+
+  /**
    * Validate instance text and record the governing type of every element
    * and attribute.
    *
@@ -2443,19 +2538,107 @@ final class XsdInstanceValidator
                                                                                     ex.getMessage ())),
                                 new CommonsArrayList <> ());
     }
-    final Wrapper <XsdValidationRun> aRunHolder = new Wrapper <> ();
-    final XsdValidationResult aResult = _validateDocument (aSchema, aDocument, null, aOptions, aRunHolder);
-    final ICommonsList <XsdNodeType> aNodeTypes = new CommonsArrayList <> ();
-    final XsdValidationRun aRun = aRunHolder.get ();
-    final IXdmNode aRoot = XsdNodes.rootElement (aDocument);
-    // No run if the validation stopped before (e.g. a misplaced schema location hint)
-    if (aRun != null && aRoot != null)
-      _collectNodeTypesRecursive (aRoot,
-                                  new CommonsArrayList <> (Integer.valueOf (0)),
-                                  aRun.getNodeTypes (),
-                                  aRun.getNodeDeclarations (),
-                                  aRun.getSchema ().getView (),
-                                  aNodeTypes);
-    return new XsdAssessment (aResult, aNodeTypes);
+    return _assess (aSchema, aDocument, XsdNodes.rootElement (aDocument), null, aOptions);
+  }
+
+  /**
+   * The tree a validation of a caller's node reads: the node itself if its
+   * tree is numbered in document order, otherwise the copy of the node in a
+   * numbered copy of its tree. The validation reads the document order
+   * (identity constraints), and numbering the caller's tree on demand would
+   * write to it without synchronisation, while another thread may read it.
+   *
+   * @param aNode
+   *        A document or element node.
+   * @return The node to validate. Never <code>null</code>.
+   * @throws IllegalArgumentException
+   *         if the node is neither a document nor an element node, or belongs
+   *         to a document read as a stream
+   */
+  @NonNull
+  private static IXdmNode _getReadableNode (@NonNull final IXdmNode aNode)
+  {
+    if (!aNode.isDocument () && !aNode.isElement ())
+      throw new IllegalArgumentException ("Only a document or an element node can be validated, not a " +
+                                          aNode.getKind () +
+                                          " node");
+    if (aNode.getOwnerDocument () instanceof final XdmDocumentNode aDoc && aDoc.isStreamed ())
+      throw new IllegalArgumentException ("A document read as a stream cannot be validated as a tree");
+    if (aNode.isDocumentOrderAssigned ())
+      return aNode;
+    final Wrapper <IXdmNode> aCopy = new Wrapper <> ();
+    XsdNodes.copyTreeOf (aNode, aCopy);
+    return aCopy.get ();
+  }
+
+  /**
+   * The directory of an instance node for the schema location hints: that of
+   * its base URI if it is a <code>file:</code> URI.
+   *
+   * @param aRoot
+   *        The validation root, <code>null</code> for none.
+   * @return The directory or <code>null</code>.
+   */
+  @Nullable
+  private static Path _getInstanceDir (@Nullable final IXdmNode aRoot)
+  {
+    if (aRoot == null)
+      return null;
+    final String sBaseUri = FnAccessor.getBaseUri (aRoot);
+    if (sBaseUri == null || !sBaseUri.regionMatches (true, 0, "file:", 0, 5))
+      return null;
+    try
+    {
+      return Paths.get (URI.create (sBaseUri)).normalize ().getParent ();
+    }
+    catch (final RuntimeException ex)
+    {
+      return null;
+    }
+  }
+
+  /**
+   * Validate a parsed instance: a document node (from its document element) or
+   * an element (the validation root). The tree is only read.
+   *
+   * @param aSchema
+   *        The compiled schema.
+   * @param aNode
+   *        The document or element node.
+   * @param aOptions
+   *        The options.
+   * @return The result. Never <code>null</code>.
+   */
+  @NonNull
+  static XsdValidationResult validateNode (@NonNull final XsdSchema aSchema,
+                                           @NonNull final IXdmNode aNode,
+                                           @NonNull final XsdValidationOptions aOptions)
+  {
+    final IXdmNode aOwn = _getReadableNode (aNode);
+    final IXdmNode aRoot = XsdNodes.rootElement (aOwn);
+    return _validateDocument (aSchema, aOwn.getOwnerDocument (), aRoot, _getInstanceDir (aRoot), aOptions, null);
+  }
+
+  /**
+   * {@link #validateNode(XsdSchema, IXdmNode, XsdValidationOptions)} that also
+   * records the governing type of every element and attribute below the
+   * validation root.
+   *
+   * @param aSchema
+   *        The compiled schema.
+   * @param aNode
+   *        The document or element node.
+   * @param aOptions
+   *        The options.
+   * @return The assessment. Never <code>null</code>.
+   */
+  @NonNull
+  static XsdAssessment assessNode (@NonNull final XsdSchema aSchema,
+                                   @NonNull final IXdmNode aNode,
+                                   @NonNull final XsdValidationOptions aOptions)
+  {
+    final IXdmNode aOwn = _getReadableNode (aNode);
+    final IXdmNode aRoot = XsdNodes.rootElement (aOwn);
+    return _assess (aSchema, aOwn.getOwnerDocument (), aRoot, _getInstanceDir (aRoot), aOptions);
   }
 }

@@ -21,12 +21,17 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
+import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.function.Supplier;
+
+import javax.xml.parsers.DocumentBuilderFactory;
 
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 import org.junit.Test;
+import org.xml.sax.InputSource;
 
 import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.ICommonsList;
@@ -34,6 +39,7 @@ import com.helger.phoxtrot.xdm.ENodeKind;
 import com.helger.phoxtrot.xdm.IXdmNode;
 import com.helger.phoxtrot.xdm.XdmParseException;
 import com.helger.phoxtrot.xdm.XdmParser;
+import com.helger.phoxtrot.xdm.bridge.DomToXdm;
 import com.helger.phoxtrot.xpath.context.EXsdVersion;
 import com.helger.unittest.property.Generators;
 import com.helger.unittest.property.IGenerator;
@@ -46,7 +52,10 @@ import com.helger.unittest.property.PropertyChecker;
  * schema and instance documents (only the documented outcomes, never a runtime
  * exception of the implementation), and the stability of the node positions of
  * {@link XsdSchema#assessText(String, XsdValidationOptions)}, which XMLPerm
- * relies on.
+ * relies on. The tree entry points
+ * {@link XsdSchema#validateNode(IXdmNode, XsdValidationOptions)} and
+ * {@link XsdSchema#assessNode(IXdmNode, XsdValidationOptions)} must give the
+ * results of the text.
  *
  * @author Philip Helger
  */
@@ -239,6 +248,86 @@ public final class XsdSchemaPropertyTest
   }
 
   /**
+   * The result of a validation, or the class name of the
+   * {@link XsdUnsupportedException} it threw (no verdict).
+   */
+  @NonNull
+  private static Object _resultOrFailure (@NonNull final Supplier <Object> aAction)
+  {
+    try
+    {
+      return aAction.get ();
+    }
+    catch (final XsdUnsupportedException ex)
+    {
+      return ex.getClass ().getName ();
+    }
+  }
+
+  /**
+   * Check that validating the parsed trees of an instance gives the result of
+   * its text: exactly with a located tree (also one whose numbering was
+   * dropped, which must stay unnumbered), without positions for a tree
+   * without locations and for the tree of a JDK DOM.
+   */
+  private static void _checkNodeMatchesText (@NonNull final XsdSchema aSchema, @NonNull final String sInstance)
+  {
+    final XsdValidationOptions aOptions = new XsdValidationOptions ();
+    final IXdmNode aLocated;
+    final IXdmNode aUnlocated;
+    try
+    {
+      aLocated = new XdmParser ().setRecordLocations (true).parse (sInstance);
+      aUnlocated = new XdmParser ().parse (sInstance);
+    }
+    catch (final XdmParseException ex)
+    {
+      // Nothing to validate as a tree
+      return;
+    }
+    final Object aText = _resultOrFailure ( () -> aSchema.validateText (sInstance, aOptions));
+    assertEquals (sInstance, aText, _resultOrFailure ( () -> aSchema.validateNode (aLocated, aOptions)));
+    if (!(aText instanceof final XsdValidationResult aTextResult))
+      return;
+    final XsdAssessment aTextAssessment = aSchema.assessText (sInstance, aOptions);
+    final XsdAssessment aNodeAssessment = aSchema.assessNode (aLocated, aOptions);
+    assertEquals (sInstance, aTextAssessment.result (), aNodeAssessment.result ());
+    assertEquals (sInstance,
+                  XsdValidateNodeTest.getNodeTypes (aTextAssessment),
+                  XsdValidateNodeTest.getNodeTypes (aNodeAssessment));
+
+    final ICommonsList <String> aExpected = XsdValidateNodeTest.getUnlocated (aTextResult);
+    final XsdValidationResult aNoLocations = aSchema.validateNode (aUnlocated, aOptions);
+    assertEquals (sInstance, aExpected, XsdValidateNodeTest.getUnlocated (aNoLocations));
+    for (final XsdError aError : aNoLocations.errors ())
+      assertEquals (sInstance, 0, aError.line ());
+
+    // A structural change drops the numbering: the validation reads a copy
+    final IXdmNode aComment = IXdmNode.createComment ("c");
+    aLocated.appendChild (aComment);
+    aLocated.removeChild (aComment);
+    assertEquals (sInstance, aTextResult, aSchema.validateNode (aLocated, aOptions));
+    assertFalse (sInstance, aLocated.isDocumentOrderAssigned ());
+
+    final IXdmNode aFromDom;
+    try
+    {
+      final DocumentBuilderFactory aDBF = DocumentBuilderFactory.newInstance ();
+      aDBF.setNamespaceAware (true);
+      aFromDom = DomToXdm.convert (aDBF.newDocumentBuilder ().parse (new InputSource (new StringReader (sInstance))),
+                                   null);
+    }
+    catch (final Exception ex)
+    {
+      // The JDK DOM parser refuses some texts the XdmParser accepts
+      return;
+    }
+    assertEquals (sInstance,
+                  aExpected,
+                  XsdValidateNodeTest.getUnlocated (aSchema.validateNode (aFromDom, aOptions)));
+  }
+
+  /**
    * @return The instance built by interpreting the operations: 0 opens a child element, 1 closes
    *         the current element (never the document element), 2 adds text, 3 a comment, 4 a
    *         processing instruction and 5 the attribute <code>n</code> (with the next of the
@@ -410,6 +499,41 @@ public final class XsdSchemaPropertyTest
                               for (final String sReported : aReported)
                                 assertTrue (aInstance.xml () + " " + sReported, aInstance.expected ().contains (sReported));
                             _checkAssessment (aSchema, aInstance.xml ());
+                          });
+  }
+
+  /**
+   * Differential property for
+   * {@link XsdSchema#validateNode(IXdmNode, XsdValidationOptions)} and
+   * {@link XsdSchema#assessNode(IXdmNode, XsdValidationOptions)}: a tree
+   * parsed from a (mutated) instance gives the result of the text, see
+   * {@link #_checkNodeMatchesText(XsdSchema, String)}.
+   */
+  @Test
+  public void testValidateNodeMatchesText ()
+  {
+    final XsdSchema aSchema10 = _compile (ORDER_SCHEMA, EXsdVersion.V10);
+    final XsdSchema aSchema11 = _compile (ASSERT_SCHEMA, EXsdVersion.V11);
+    for (final String sInstance : ORDER_INSTANCES)
+      _checkNodeMatchesText (aSchema10, sInstance);
+    new PropertyChecker ().setTries (600)
+                          .forAll (_mutated (ORDER_INSTANCES), Generators.booleans (), (sInstance, aV11) -> {
+                            _checkNodeMatchesText (aV11.booleanValue () ? aSchema11 : aSchema10, sInstance);
+                          });
+  }
+
+  /**
+   * {@link #testValidateNodeMatchesText()} for generated instances of
+   * recursive mixed elements with text, comments and processing instructions.
+   */
+  @Test
+  public void testValidateNodeMatchesTextOfGeneratedInstances ()
+  {
+    final XsdSchema aSchema = _compile (ITEM_SCHEMA, EXsdVersion.V11);
+    final IGenerator <List <String>> aAttrValues = Generators.lists (Generators.of ("1", " -7 ", "x", ""), 1, 4);
+    new PropertyChecker ().setTries (300)
+                          .forAll (Generators.lists (Generators.ints (0, 5), 0, 40), aAttrValues, (aOps, aValues) -> {
+                            _checkNodeMatchesText (aSchema, _buildItemInstance (aOps, aValues).xml ());
                           });
   }
 }
