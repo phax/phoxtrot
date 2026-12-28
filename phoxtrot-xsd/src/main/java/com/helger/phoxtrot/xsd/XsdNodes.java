@@ -24,6 +24,8 @@ import org.jspecify.annotations.Nullable;
 import com.helger.annotation.concurrent.Immutable;
 import com.helger.annotation.style.PresentForCodeCoverage;
 import com.helger.annotation.style.ReturnsMutableCopy;
+import com.helger.base.wrapper.Wrapper;
+import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.ICommonsList;
 import com.helger.collection.commons.ICommonsOrderedMap;
 import com.helger.phoxtrot.xdm.IXdmNode;
@@ -255,5 +257,126 @@ final class XsdNodes
   static String describe (@NonNull final IXdmNode aNode)
   {
     return aNode.getName () == null ? aNode.getKind ().toString () : aNode.getName ().getLexicalName ();
+  }
+
+  /**
+   * Copy one node without its children: name, value, location, namespace
+   * declarations, base URI, document URI, entities and the type properties.
+   * Attributes are copied by the caller, children by the walk of
+   * {@link #copyTreeOf(IXdmNode, Wrapper)}.
+   */
+  @NonNull
+  private static IXdmNode _copyNodeShallow (@NonNull final IXdmNode aSrc)
+  {
+    final IXdmNode ret;
+    switch (aSrc.getKind ())
+    {
+      case DOCUMENT:
+        ret = IXdmNode.createDocument ();
+        ret.setDocumentUri (aSrc.getDocumentUri ());
+        for (final String sName : aSrc.getAllUnparsedEntityNames ())
+        {
+          final String [] aIDs = aSrc.getUnparsedEntity (sName);
+          ret.addUnparsedEntity (sName, aIDs[0], aIDs[1]);
+        }
+        for (final String sName : aSrc.getAllParsedEntityNames ())
+          ret.addParsedEntityName (sName);
+        break;
+      case ELEMENT:
+        // The copy keeps the location of its original in its own fields
+        ret = IXdmNode.createElement (aSrc.getName (), aSrc.getLine (), aSrc.getColumn ());
+        if (aSrc.hasDeclaredNamespaces ())
+          for (final Map.Entry <String, String> aEntry : aSrc.getDeclaredNamespaces ().entrySet ())
+            ret.declareNamespace (aEntry.getKey (), aEntry.getValue ());
+        ret.setNilled (aSrc.isNilled ());
+        break;
+      case ATTRIBUTE:
+        ret = IXdmNode.createAttribute (aSrc.getName (), aSrc.getValue ());
+        break;
+      case TEXT:
+        ret = IXdmNode.createText (aSrc.getValue ());
+        ret.setDisableOutputEscaping (aSrc.isDisableOutputEscaping ());
+        break;
+      case COMMENT:
+        ret = IXdmNode.createComment (aSrc.getValue ());
+        if (aSrc.getLine () > 0 || aSrc.getColumn () > 0)
+          ret.setLocation (aSrc.getLine (), aSrc.getColumn ());
+        break;
+      case PROCESSING_INSTRUCTION:
+        ret = IXdmNode.createProcessingInstruction (aSrc.getName ().localName (), aSrc.getValue ());
+        if (aSrc.getLine () > 0 || aSrc.getColumn () > 0)
+          ret.setLocation (aSrc.getLine (), aSrc.getColumn ());
+        break;
+      default:
+        throw new IllegalArgumentException ("Cannot copy a node of kind " + aSrc.getKind ());
+    }
+    if (aSrc.getBaseUri () != null)
+      ret.setBaseUri (aSrc.getBaseUri ());
+    if (aSrc.isElement () || aSrc.isAttribute ())
+    {
+      ret.setIDKind (aSrc.getIDKind ());
+      // The annotation of a node with a schema type is the name of that type
+      if (aSrc.getSchemaType () != null)
+        ret.setSchemaType (aSrc.getSchemaType ());
+      else
+        ret.setTypeAnnotation (aSrc.getTypeAnnotation ());
+    }
+    return ret;
+  }
+
+  /**
+   * A deep copy of the whole tree of a node, numbered in document order, for a
+   * reader that must not write to the original (an unnumbered tree would be
+   * numbered on demand, without synchronisation). Iterative, so the depth of
+   * the tree does not matter. Namespace nodes are not stored and so not
+   * copied; the copy has no recorded maximum depth or attribute namespaces, so
+   * readers fall back to their walks.
+   *
+   * @param aNode
+   *        A node of the tree to copy. Its whole tree, from its root, is copied.
+   * @param aCopyOfNode
+   *        Receives the copy of <code>aNode</code>.
+   * @return The root of the numbered copy. Never <code>null</code>.
+   */
+  @NonNull
+  static IXdmNode copyTreeOf (@NonNull final IXdmNode aNode, @NonNull final Wrapper <IXdmNode> aCopyOfNode)
+  {
+    final IXdmNode aSrcRoot = aNode.getRoot ();
+    final IXdmNode aDstRoot = _copyNodeShallow (aSrcRoot);
+    // Pairs of a source node whose attributes and children are still to be copied and its copy
+    final ICommonsList <IXdmNode> aSrcStack = new CommonsArrayList <> ();
+    final ICommonsList <IXdmNode> aDstStack = new CommonsArrayList <> ();
+    aSrcStack.add (aSrcRoot);
+    aDstStack.add (aDstRoot);
+    while (aSrcStack.isNotEmpty ())
+    {
+      final IXdmNode aSrc = aSrcStack.removeLast ();
+      final IXdmNode aDst = aDstStack.removeLast ();
+      if (aSrc == aNode)
+        aCopyOfNode.set (aDst);
+      final int nAttrs = aSrc.getAttributeCount ();
+      for (int i = 0; i < nAttrs; i++)
+      {
+        final IXdmNode aAttr = aSrc.getAttributeAtIndex (i);
+        final IXdmNode aAttrCopy = _copyNodeShallow (aAttr);
+        aDst.addAttribute (aAttrCopy);
+        if (aAttr == aNode)
+          aCopyOfNode.set (aAttrCopy);
+      }
+      final int nCount = aSrc.getChildCount ();
+      for (int i = 0; i < nCount; i++)
+      {
+        final IXdmNode aChild = aSrc.getChildAtIndex (i);
+        final IXdmNode aChildCopy = _copyNodeShallow (aChild);
+        aDst.appendChild (aChildCopy);
+        if (aChild.getChildCount () > 0 || aChild.getAttributeCount () > 0 || aChild == aNode)
+        {
+          aSrcStack.add (aChild);
+          aDstStack.add (aChildCopy);
+        }
+      }
+    }
+    aDstRoot.assignDocumentOrder ();
+    return aDstRoot;
   }
 }

@@ -71,6 +71,9 @@ is set. `phoxtrot-xsd` can also be used on its own to validate documents (`XsdSc
 errors), against XSD 1.0 or 1.1; the `xsi:schemaLocation` hints of an instance are only followed with
 `XsdValidationOptions.setFollowSchemaLocationHints (true)`, because the instance then decides which local files are
 read.
+`XsdSchema.validateNode` validates a document (or an element) that is already parsed, so that one parse serves several validations and further processing (e.g. Schematron); `assessNode` is the same variant of `assessText`.
+The result is that of the document's text, with error lines only for a tree parsed with `XdmParser.setRecordLocations (true)` (without locations, the errors have line and column 0 and come in the order they were found).
+The tree is only read, so several threads may validate it at once; a tree that is not numbered in document order is validated as a numbered copy.
 
 ```xml
 <dependency>

@@ -21,8 +21,12 @@ import java.nio.file.Path;
 import java.util.List;
 
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import com.helger.annotation.concurrent.NotThreadSafe;
+import com.helger.phoxtrot.xdm.IXdmNode;
+import com.helger.phoxtrot.xdm.XdmParseException;
+import com.helger.phoxtrot.xdm.XdmParser;
 import com.helger.phoxtrot.xsd.XsdCompileOptions;
 import com.helger.phoxtrot.xsd.XsdFileAccess;
 import com.helger.phoxtrot.xsd.XsdInvalidException;
@@ -46,6 +50,13 @@ public final class NativeXsdTestValidator implements IXsdTestValidator
   private static final String DISPLAY_NAME = "phoxtrot native XSD";
 
   /**
+   * With <code>-Dxsd.validateNode=true</code> every instance is also validated
+   * as a parsed tree, and a result that differs from that of the file fails the
+   * case with "harness".
+   */
+  private static final boolean VALIDATE_NODE = Boolean.getBoolean ("xsd.validateNode");
+
+  /**
    * Create a native validator.
    */
   public NativeXsdTestValidator ()
@@ -59,6 +70,43 @@ public final class NativeXsdTestValidator implements IXsdTestValidator
     NativeSchema (@NonNull final XsdSchema aSchema)
     {
       m_aSchema = aSchema;
+    }
+
+    /**
+     * Validate the instance once more as a parsed tree
+     * ({@link XsdSchema#validateNode(IXdmNode, XsdValidationOptions)}).
+     *
+     * @return A description of the difference to the result of the file, or
+     *         <code>null</code> if there is none (or the instance does not
+     *         parse).
+     */
+    @Nullable
+    private String _getNodeDifference (@NonNull final Path aInstance,
+                                       @NonNull final XsdValidationOptions aOptions,
+                                       @NonNull final XsdValidationResult aFileResult)
+    {
+      final IXdmNode aDocument;
+      try
+      {
+        aDocument = new XdmParser ().setRecordLocations (true).parse (aInstance);
+      }
+      catch (final XdmParseException ex)
+      {
+        // Not well-formed: there is no tree to validate
+        return null;
+      }
+      final XsdValidationResult aNodeResult;
+      try
+      {
+        aNodeResult = m_aSchema.validateNode (aDocument, aOptions);
+      }
+      catch (final XsdUnsupportedException ex)
+      {
+        return "validateNode has no verdict (" + ex.getMessage () + "), the file has one";
+      }
+      if (aNodeResult.equals (aFileResult))
+        return null;
+      return "validateNode gives " + aNodeResult + ", the file " + aFileResult;
     }
 
     /**
@@ -76,8 +124,14 @@ public final class NativeXsdTestValidator implements IXsdTestValidator
       try
       {
         // The suite tests schema location hints, which are off by default
-        final XsdValidationResult aResult = m_aSchema.validate (aInstance,
-                                                                new XsdValidationOptions ().setFollowSchemaLocationHints (true));
+        final XsdValidationOptions aOptions = new XsdValidationOptions ().setFollowSchemaLocationHints (true);
+        final XsdValidationResult aResult = m_aSchema.validate (aInstance, aOptions);
+        if (VALIDATE_NODE)
+        {
+          final String sDifference = _getNodeDifference (aInstance, aOptions, aResult);
+          if (sDifference != null)
+            return XsdVerdict.invalid ("harness: " + sDifference);
+        }
         if (aResult.valid ())
           return XsdVerdict.valid ();
         return XsdVerdict.invalid (aResult.errors ().isEmpty () ? null : aResult.errors ().getFirstOrNull ().toString ());

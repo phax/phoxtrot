@@ -329,6 +329,15 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   element edges beat wildcard edges in `XsdExplain.hasValidationPath`. A particle with maxOccurs="0" is no
   component: choices never become emptiable through it (`XsdContentMatcher`, `XsdBigMatch`, `XsdUpa._nullableSeen`,
   `XsdExplain`).
+- XSD: `XsdSchema.validateNode`/`assessNode` validate a parsed `IXdmNode` (document: from its document element;
+  element: the validation root, error paths and `XsdNodeType` positions from the root of its tree) with the result of
+  its text (`XsdSchemaPropertyTest.testValidateNodeMatchesText*`, `XsdValidateNodeTest`); lines only if the tree has
+  locations, otherwise 0 and the errors in the order found (the collector sorts by position). They never write to the
+  caller's tree: `XsdInstanceValidator._getReadableNode` validates a tree that is not numbered
+  (`IXdmNode.isDocumentOrderAssigned`) as a numbered copy (`XsdNodes.copyTreeOf`, which copies every node property the
+  validator can read; a new one it reads must be copied there too), because the validation reads document order. The
+  hints resolve against the directory of the root's base URI (`file:` only). `-Dxsd.validateNode=true` makes
+  `NativeXsdTestValidator` (XsdNativeIT) also validate every instance as a tree and fail a differing case with "harness".
 - XSD: `XsdSchema.assessText` exposes the governing types the validator records (`XsdValidationRun.noteNodeType`,
   otherwise only used by `XsdBridge`) as `XsdNodeType` (0-based element-only position path + attribute name + view).
   It is the public API XMLPerm (`../xmlperm`) uses to derive facets per instance node - keep it stable.

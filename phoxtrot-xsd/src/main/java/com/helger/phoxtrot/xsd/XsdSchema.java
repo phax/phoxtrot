@@ -34,13 +34,15 @@ import com.helger.collection.commons.ICommonsList;
 import com.helger.collection.commons.ICommonsMap;
 import com.helger.collection.commons.ICommonsOrderedMap;
 import com.helger.collection.commons.ICommonsSet;
+import com.helger.phoxtrot.xdm.IXdmNode;
 import com.helger.phoxtrot.xpath.context.EXsdVersion;
 
 /**
  * A compiled set of schema documents: the schema component model (go-xslt
  * <code>Schema</code>). Compile with {@link #compile(List, EXsdVersion, XsdCompileOptions)}
  * or {@link #compileFiles(List, EXsdVersion, XsdCompileOptions)}, validate
- * instances with {@link #validate(Path)}, and read the components through
+ * instances with {@link #validate(Path)}, {@link #validateText(String)} or,
+ * already parsed, {@link #validateNode(IXdmNode)}, and read the components through
  * {@link #getView()}.
  * <p>
  * A compiled schema is immutable and may be shared between threads; the state
@@ -711,6 +713,75 @@ public final class XsdSchema
   }
 
   /**
+   * Assess the schema-validity of a parsed instance with the default options.
+   *
+   * @param aInstance
+   *        The document node or element to validate.
+   * @return The result. Never <code>null</code>.
+   * @throws IllegalArgumentException
+   *         if the node is neither a document nor an element node, or belongs
+   *         to a document read as a stream
+   * @throws XsdUnsupportedException
+   *         if the instance or schema uses a construct that is not implemented
+   *         (no verdict)
+   * @see #validateNode(IXdmNode, XsdValidationOptions)
+   */
+  @NonNull
+  public XsdValidationResult validateNode (@NonNull final IXdmNode aInstance)
+  {
+    return validateNode (aInstance, new XsdValidationOptions ());
+  }
+
+  /**
+   * Assess the schema-validity of a parsed instance, so that a document parsed
+   * once can be validated against several schemas (and used for other
+   * processing) without parsing it again.
+   * <p>
+   * The node is either a document node, validated from its document element
+   * as {@link #validateText(String, XsdValidationOptions)} validates its text,
+   * or an element, which is the validation root (its ancestors are not
+   * assessed, error paths start at the root of its tree). A tree parsed from a
+   * text gives the result of that text: the same verdict and errors, with
+   * their lines and columns if the tree was parsed with locations
+   * (<code>XdmParser.setRecordLocations (true)</code>), else with line and
+   * column 0 and in the order in which they were found (errors are sorted by
+   * their position, which such a tree does not have). Unparsed entities (<code>xs:ENTITY</code>) are those of the
+   * document node. The schema location hints of the root are followed only
+   * with {@link XsdValidationOptions#isFollowSchemaLocationHints()}; without a
+   * base directory of the schema they resolve against the directory of the
+   * base URI of the root, if that is a <code>file:</code> URI.
+   * <p>
+   * The tree is only read, so one parsed document can be validated against
+   * several schemas, also from several threads at once. A tree that is not
+   * numbered in document order ({@link IXdmNode#isDocumentOrderAssigned()}:
+   * built with the <code>create*</code> factories or changed after it was
+   * built) is validated as a numbered copy, which costs a copy of the tree;
+   * trees of <code>XdmParser</code>, <code>XdmTreeBuilder</code> and
+   * <code>DomToXdm</code> are numbered.
+   *
+   * @param aInstance
+   *        The document node or element to validate.
+   * @param aOptions
+   *        The language of the messages, the error limit and the schema
+   *        location hints.
+   * @return The result. Never <code>null</code>.
+   * @throws IllegalArgumentException
+   *         if the node is neither a document nor an element node, or belongs
+   *         to a document read as a stream
+   * @throws XsdUnsupportedException
+   *         if the instance or schema uses a construct that is not implemented
+   *         (no verdict)
+   */
+  @NonNull
+  public XsdValidationResult validateNode (@NonNull final IXdmNode aInstance,
+                                           @NonNull final XsdValidationOptions aOptions)
+  {
+    ValueEnforcer.notNull (aInstance, "Instance");
+    ValueEnforcer.notNull (aOptions, "Options");
+    return _noVerdictOnMissingFunctionality ( () -> XsdInstanceValidator.validateNode (this, aInstance, aOptions));
+  }
+
+  /**
    * Assess instance document text like
    * {@link #validateText(String, XsdValidationOptions)} and also report the
    * governing type definition of every element and attribute: the type the
@@ -734,6 +805,60 @@ public final class XsdSchema
     ValueEnforcer.notNull (sInstance, "Instance");
     ValueEnforcer.notNull (aOptions, "Options");
     return _noVerdictOnMissingFunctionality ( () -> XsdInstanceValidator.assessText (this, sInstance, aOptions));
+  }
+
+  /**
+   * Assess a parsed instance like
+   * {@link #validateNode(IXdmNode, XsdValidationOptions)} and also report the
+   * governing type definition of every element and attribute below the
+   * validation root, as {@link #assessText(String, XsdValidationOptions)}
+   * does. The element positions of {@link XsdNodeType#elementPath()} are
+   * counted from the root of the tree of the node (the document element, or a
+   * parentless element, is <code>[0]</code>), also for an element below the
+   * document element, so they are the positions of the nodes in the given
+   * tree.
+   * <p>
+   * The node is either a document node, validated from its document element
+   * as {@link #validateText(String, XsdValidationOptions)} validates its text,
+   * or an element, which is the validation root (its ancestors are not
+   * assessed, error paths start at the root of its tree). A tree parsed from a
+   * text gives the result of that text: the same verdict and errors, with
+   * their lines and columns if the tree was parsed with locations
+   * (<code>XdmParser.setRecordLocations (true)</code>), else with line and
+   * column 0 and in the order in which they were found (errors are sorted by
+   * their position, which such a tree does not have). Unparsed entities (<code>xs:ENTITY</code>) are those of the
+   * document node. The schema location hints of the root are followed only
+   * with {@link XsdValidationOptions#isFollowSchemaLocationHints()}; without a
+   * base directory of the schema they resolve against the directory of the
+   * base URI of the root, if that is a <code>file:</code> URI.
+   * <p>
+   * The tree is only read, so one parsed document can be validated against
+   * several schemas, also from several threads at once. A tree that is not
+   * numbered in document order ({@link IXdmNode#isDocumentOrderAssigned()}:
+   * built with the <code>create*</code> factories or changed after it was
+   * built) is validated as a numbered copy, which costs a copy of the tree;
+   * trees of <code>XdmParser</code>, <code>XdmTreeBuilder</code> and
+   * <code>DomToXdm</code> are numbered.
+   *
+   * @param aInstance
+   *        The document node or element to assess.
+   * @param aOptions
+   *        The language of the messages, the error limit and the schema
+   *        location hints.
+   * @return The assessment. Never <code>null</code>.
+   * @throws IllegalArgumentException
+   *         if the node is neither a document nor an element node, or belongs
+   *         to a document read as a stream
+   * @throws XsdUnsupportedException
+   *         if the instance or schema uses a construct that is not implemented
+   *         (no verdict)
+   */
+  @NonNull
+  public XsdAssessment assessNode (@NonNull final IXdmNode aInstance, @NonNull final XsdValidationOptions aOptions)
+  {
+    ValueEnforcer.notNull (aInstance, "Instance");
+    ValueEnforcer.notNull (aOptions, "Options");
+    return _noVerdictOnMissingFunctionality ( () -> XsdInstanceValidator.assessNode (this, aInstance, aOptions));
   }
 
   /**

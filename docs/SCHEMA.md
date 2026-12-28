@@ -60,6 +60,8 @@ compile dependency of the (not deployed) `phoxtrot-xsd-conformance`:
 * **xsdtests** (`phoxtrot-xsd-conformance`): `XsdNativeIT` runs the native validator for XSD 1.0 and 1.1 and gates on
   `docs/accepted-failures/xsd-native.md` (go-xslt's five 1.0 and four 1.1 fails); `XsdBridgeDifferentialIT` checks
   that validating a tree in place gives the verdict of validating its text, for every XSD 1.0 and 1.1 instance.
+  `-Dxsd.validateNode=true` makes `XsdNativeIT` also validate every instance as a parsed tree
+  (`XsdSchema.validateNode`) and fail a case whose result differs from that of the file.
   `-Dxsd.validator=xerces` (the default of `XsdIT`) is the Xerces-J 2.12.2 baseline, a differential reference only
   (`docs/accepted-failures/xsd.md`); Xerces-J is a dependency of this not deployed module only.
 * **`NoSchemaProcessorTest`**: a second surefire execution of `phoxtrot-xslt` without `phoxtrot-xsd` on the class path

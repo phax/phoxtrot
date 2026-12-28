@@ -17,6 +17,7 @@
 package com.helger.phoxtrot.xdm;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
@@ -214,6 +215,24 @@ public final class XdmDocumentOrderTest
     final IXdmNode aElement = IXdmNode.createElement (X);
     aElement.addAttribute (aAttr);
     assertNull (((AbstractXdmNode) aAttr).internalGetTree ());
+  }
+
+  @Test
+  public void testIsDocumentOrderAssigned () throws XdmParseException
+  {
+    final IXdmNode aDoc = new XdmParser ().parse ("<r xmlns:p='urn:p' a='1'><c/></r>");
+    final IXdmNode aR = aDoc.getChildAtIndex (0);
+    assertTrue (aDoc.isDocumentOrderAssigned ());
+    assertTrue (aR.getAttributeAtIndex (0).isDocumentOrderAssigned ());
+    // A structural change removes the numbering of the whole tree
+    aR.appendChild (IXdmNode.createElement (X));
+    assertFalse (aDoc.isDocumentOrderAssigned ());
+    assertFalse (aR.getChildAtIndex (0).isDocumentOrderAssigned ());
+    // Reading the order numbers it again
+    IXdmNode.compareDocumentOrder (aR, aR.getChildAtIndex (0));
+    assertTrue (aR.getChildAtIndex (1).isDocumentOrderAssigned ());
+    // Namespace nodes are never numbered
+    assertFalse (aR.getNamespaceNodes ().getFirstOrNull ().isDocumentOrderAssigned ());
   }
 
   @Test
