@@ -2362,7 +2362,12 @@ final class XsdInstanceValidator
       return XsdValidationResult.createInvalid (XsdError.of ("", "instance not well-formed: " + ex.getMessage ()));
     }
     final Path aAbsolute = aInstance.toAbsolutePath ();
-    return _validateDocument (aSchema, aDocument, XsdNodes.rootElement (aDocument), aAbsolute.getParent (), aOptions, null);
+    return _validateDocument (aSchema,
+                              aDocument,
+                              XsdNodes.rootElement (aDocument),
+                              aAbsolute.getParent (),
+                              aOptions,
+                              null);
   }
 
   /**
