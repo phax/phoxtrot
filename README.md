@@ -361,7 +361,8 @@ v0.6.2 - work in progress
   predicates share one context per node across the rules of a mode, and rules whose patterns need element names the
   document does not contain (`x//*[@y]`, as Schematron rules for other document types) are skipped for its nodes
 * Faster built-in shallow copy (suggestion S86): no sequence and no new context per child, no base URI walk to the
-  root for every copied element, text copied without an intermediate node
+  root for every copied element, text copied without an intermediate node; `xsl:copy` makes the base URI walk only
+  for a copy that can stay parentless too
 * Fewer temporary objects in serialisation and simple content (suggestion S89): the start tag buffers are reused,
   `xsl:value-of` of one untyped node writes its string value directly, an attribute value template of two parts
   needs no builder

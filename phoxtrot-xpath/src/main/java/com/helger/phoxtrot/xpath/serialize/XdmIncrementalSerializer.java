@@ -53,6 +53,8 @@ public final class XdmIncrementalSerializer
   private final StringBuilder m_aSB = new StringBuilder ();
   // null for the text method, which writes no markup
   private final MarkupWriter m_aMarkup;
+  // A head element must be written as a whole (html and xhtml methods with include-content-type)
+  private final boolean m_bHeadWrittenWhole;
   private boolean m_bBegun;
   private int m_nOpen;
 
@@ -81,6 +83,8 @@ public final class XdmIncrementalSerializer
     final String sMethod = aParams.getMethod ();
     m_aMarkup = SerializationParams.METHOD_TEXT.equals (sMethod) ? null
                                                                   : new MarkupWriter (aParams, m_aCharset, m_aSB, sMethod, aWriter);
+    m_bHeadWrittenWhole = (SerializationParams.METHOD_HTML.equals (sMethod) || SerializationParams.METHOD_XHTML.equals (sMethod)) &&
+                          aParams.isIncludeContentType ();
   }
 
   /**
@@ -224,7 +228,8 @@ public final class XdmIncrementalSerializer
    */
   public boolean isWrittenWhole (@NonNull final IXdmNode aElement)
   {
-    return m_aMarkup != null && m_aParams.isIncludeContentType () && m_aMarkup.isHead (aElement);
+    // Fast path: only the html and xhtml methods look at the name
+    return m_bHeadWrittenWhole && m_aMarkup.isHead (aElement);
   }
 
   /** Write the end tag of the innermost element opened by startElement. */

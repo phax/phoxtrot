@@ -45,7 +45,9 @@ phoxtrot before and after, in the workloads the suggestions were aimed at (milli
 * `keys`, `muenchian` and `dispatch` (S87, S88) improved by 20 to 30 % and allocate a third less to two thirds less; Saxon is still 1.3 to 1.5 times faster there through its own API.
 * `serialize-html` (S85, S89) is now as fast as Dagný: with `indent="no"` and the default include-content-type, its result is written while it is built (only `head` is held back) and the tree walk of the html checks is gone.
 * `native` `identity-rule` got slower (2.39 → 2.76 ms at 1,000 lines, 24.3 → 26.9 ms at 10,000; allocation unchanged), beyond the error of the scores.
-  This case writes with the xml method and takes the drain now; not yet profiled.
+  Profiled afterwards (`MainProfile`, the engine before S85 against the current one, two rounds each): most of it came from the change of the measurement, as writing `identity-rule` while it is built was already about 5 to 10 % slower than building the tree first in the old engine.
+  The profile showed two flaws, fixed afterwards: `xsl:copy` walked to the root of the source for the base URI of every copied element (about 10 % of the samples; S86 had removed that walk from the built-in rule only), and the drain tested every element case-insensitively for `head`, also with the xml method (about 2 %).
+  With both fixes the engine is faster than before S85 on both paths (tree 22.1 to 22.4 against 23.9 to 24.9 ms, writer 23.6 to 24.1 against 25.5 to 27.1 ms, 10,000 lines; `MainProfile` means, not JMH).
   The other increases (`jaxp` `dispatch` at 1,000 lines, `native` `serialize-json` at 10,000 lines, a few Schematron cases through JAXP) are within the error.
 
 ## Results: XSLT workloads: JAXP (parse, transform, serialise to a string)

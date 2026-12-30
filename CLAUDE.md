@@ -649,7 +649,7 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   (a rule invoking itself for the children, the built-in rules). The built-in rule's context is derived in one step
   (`XsltContext.forCall` without a frame), and its implicit apply-templates (`Engine._applyToChildren`, no sequence of
   the children) runs the built-in rule of a child with that same context (`_applyTemplatesFromBuiltIn`): the built-in
-  rules must never read the focus of their context. The shallow-copy rule sets the base URI of an element copy only
+  rules must never read the focus of their context. The shallow-copy rule and `xsl:copy` set the base URI of an element copy only
   for an output that can leave it parentless (`IXsltOutput.isNodeContent`: content drops it anyway) and appends a
   copied text node as text.
 - A single-node named child or descendant step whose result is a complete list of the name index

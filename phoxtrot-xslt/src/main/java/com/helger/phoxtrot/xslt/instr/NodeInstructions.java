@@ -500,7 +500,11 @@ public final class NodeInstructions
         case ELEMENT:
         {
           final IXdmNode aCopy = NodeCopier.copyShallow (aNode);
-          aCopy.setBaseUri (FnAccessor.getBaseUri (aNode));
+          // The copy keeps the base URI of the original. Optimisation: the content of a node takes
+          // its base URI from its position and drops a set one, so the walk to the root is only
+          // made for a copy that can stay parentless
+          if (!aRtOut.isNodeContent ())
+            aCopy.setBaseUri (FnAccessor.getBaseUri (aNode));
           if (bCopyNamespaces)
             aCtx2.getEngine ().copyInScopeNamespaces (aNode, aCopy);
           final ContentOutput aContent = ContentOutput.createFor (aCopy, aRtOut, !bNoInherit && aValidation == null);
