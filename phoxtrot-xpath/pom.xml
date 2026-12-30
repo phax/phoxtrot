@@ -30,6 +30,11 @@
   <name>phoxtrot-xpath</name>
   <description>XPath 3.1 engine: values, parser, evaluator and function library</description>
   
+  <properties>
+    <!-- Stricter than the 80 % of the parent ("coverage" profile) -->
+    <jacoco.check.minimum>0.90</jacoco.check.minimum>
+  </properties>
+  
   <dependencies>
     <dependency>
       <groupId>com.helger.phoxtrot</groupId>

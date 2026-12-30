@@ -29,6 +29,11 @@
   <name>phoxtrot-xslt</name>
   <description>XSLT 3.0 engine: compiler, runtime and transformation API</description>
   
+  <properties>
+    <!-- Stricter than the 80 % of the parent ("coverage" profile) -->
+    <jacoco.check.minimum>0.90</jacoco.check.minimum>
+  </properties>
+  
   <dependencies>
     <dependency>
       <groupId>com.helger.phoxtrot</groupId>

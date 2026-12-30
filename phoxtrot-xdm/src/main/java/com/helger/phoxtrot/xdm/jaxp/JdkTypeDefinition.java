@@ -214,19 +214,28 @@ final class JdkTypeDefinition implements IXdmTypeDefinition
   }
 
   /**
-   * Derived from a definition over the identical reported type, otherwise checked by the name of
-   * the base; an anonymous base never matches.
+   * Derived from a definition over the identical reported type and the same view (a list type and
+   * the view of its item type are different types), otherwise checked by the name of the base; an
+   * anonymous base never matches.
    */
   public boolean isDerivedFrom (@NonNull final IXdmTypeDefinition aBase)
   {
-    if (aBase instanceof final JdkTypeDefinition aOther && aOther.m_aTypeInfo == m_aTypeInfo)
+    if (aBase instanceof final JdkTypeDefinition aOther &&
+        aOther.m_aTypeInfo == m_aTypeInfo &&
+        aOther.m_bListItem == m_bListItem)
       return true;
     final XdmQName aBaseName = aBase.getName ();
     return aBaseName != null && isDerivedFrom (aBaseName);
   }
 
+  /**
+   * The view of the item type of a list derives from what the item type of the list derives from
+   * (DOM Level 3 <code>TypeInfo.DERIVATION_LIST</code>), not from the list type itself.
+   */
   public boolean isDerivedFrom (@NonNull final XdmQName aBase)
   {
+    if (m_bListItem)
+      return m_aTypeInfo.isDerivedFrom (aBase.namespaceUri (), aBase.localName (), TypeInfo.DERIVATION_LIST);
     return _isDerivedFrom (m_aTypeInfo, aBase.namespaceUri (), aBase.localName (), DERIVATION_RESTRICTION_EXTENSION);
   }
 

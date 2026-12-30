@@ -6,8 +6,8 @@ for the architecture). Roadmap: `docs/PLAN.md`.
 - Build: `mvn install` (JDK 21; local runs and gates use JDK 21 only, JDK 25 is left to the CI). Maven parent is
   `ph-parent-pom`, ph-commons is the base library.
 - Coverage gate: `mvn install -Pcoverage` (JaCoCo, the `coverage` profile of the parent POM plus a `check` in the root
-  POM, as ph-commons) fails a module below `jacoco.check.minimum` (0.80) instruction coverage; the conformance modules
-  set `jacoco.skip`. Only the unit tests count (the W3C suites run as `*IT` in their own modules); new code comes with
+  POM, as ph-commons) fails a module below `jacoco.check.minimum` instruction coverage (0.80, 0.90 in `phoxtrot-xdm`,
+  `-xpath` and `-xslt`); the conformance modules set `jacoco.skip`. Only the unit tests count (the W3C suites run as `*IT` in their own modules); new code comes with
   tests that keep every module above the limit.
 - The W3C suite runs are integration tests (`*IT`, failsafe) and only run with `-Pconformance`:
   `mvn install -Pconformance` is the full gate; `-Dit.test=<IT class>` picks one. XSLT30 alone takes about 12 minutes.

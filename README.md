@@ -531,7 +531,10 @@ v0.6.2 - work in progress
   * The case variants of the regex `i` flag follow F&O 3.1 section 5.6.2 (`matches('ı', 'i', 'i')` is true);
     back-references with the `i` flag still compare as `java.util.regex` does
 * Build: `mvn install -Pcoverage` measures the test coverage with JaCoCo and fails a module below 80% of the
-  instructions (all modules except the W3C conformance harnesses); more tests for the command line client
+  instructions (90% for `phoxtrot-xdm`, `phoxtrot-xpath` and `phoxtrot-xslt`; all modules except the W3C conformance
+  harnesses); more tests for the command line client and the JDK schema provider
+* JDK schema provider (`JdkSchemaProvider`): the item type of a list type now derives from the type it names
+  (`xs:int` for a list of `xs:int`), and a list type and its item type are no longer derived from each other
 
 v0.6.1 - 2026-12-11
 * Faster template rule matching (suggestion S69): the direct pattern matcher no longer tests the last step twice,
