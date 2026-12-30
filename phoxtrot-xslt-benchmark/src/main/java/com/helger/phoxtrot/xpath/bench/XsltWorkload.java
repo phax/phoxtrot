@@ -35,10 +35,29 @@ import com.helger.phoxtrot.xslt.XsltTransformRequest;
  */
 public final class XsltWorkload implements IWorkload
 {
-  private final EXsltCase m_eCase;
-  private final BenchData m_aData;
+  private final TransformInput m_aInput;
   private final IXdmNode m_aDoc;
   private final XsltExecutable m_aExecutable;
+
+  /**
+   * @param eCase
+   *        The stylesheet to run.
+   * @param nLines
+   *        The number of invoice lines of the document.
+   * @return The stylesheet, the generated document and the check of the result. Never
+   *         <code>null</code>.
+   * @throws Exception
+   *         if the stylesheet cannot be read
+   */
+  @NonNull
+  public static TransformInput createInput (@NonNull final EXsltCase eCase, final int nLines) throws Exception
+  {
+    final BenchData aData = BenchData.create (nLines, true);
+    return new TransformInput (BenchResources.getText (eCase.getResourceName ()),
+                               aData.getBytes (),
+                               "urn:bench:invoice.xml",
+                               sOutput -> eCase.verify (aData, sOutput));
+  }
 
   /**
    * @param eCase
@@ -50,10 +69,9 @@ public final class XsltWorkload implements IWorkload
    */
   public XsltWorkload (@NonNull final EXsltCase eCase, final int nLines) throws Exception
   {
-    m_eCase = eCase;
-    m_aData = BenchData.create (nLines, true);
-    m_aDoc = BenchData.parse (m_aData.getBytes (), "urn:bench:invoice.xml");
-    m_aExecutable = BenchExplain.apply (XsltCompiler.compile (BenchResources.getText (eCase.getResourceName ()), new XsltCompileOptions ()));
+    m_aInput = createInput (eCase, nLines);
+    m_aDoc = BenchData.parse (m_aInput.document (), m_aInput.systemID ());
+    m_aExecutable = BenchExplain.apply (XsltCompiler.compile (m_aInput.stylesheet (), new XsltCompileOptions ()));
   }
 
   @NonNull
@@ -67,6 +85,6 @@ public final class XsltWorkload implements IWorkload
 
   public void verify (@NonNull final Object aResult)
   {
-    m_eCase.verify (m_aData, (String) aResult);
+    m_aInput.verify ((String) aResult);
   }
 }

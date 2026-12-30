@@ -325,8 +325,7 @@ public final class SchematronWorkload implements IWorkload
     }
   }
 
-  private final List <List <Rule>> m_aPatterns;
-  private final BenchData m_aData;
+  private final TransformInput m_aInput;
   private final IXdmNode m_aDoc;
   private final XsltExecutable m_aExecutable;
 
@@ -404,13 +403,51 @@ public final class SchematronWorkload implements IWorkload
    */
   public SchematronWorkload (@NonNull final String sCase, final int nSize) throws Exception
   {
+    m_aInput = createInput (sCase, nSize);
+    m_aDoc = BenchData.parse (m_aInput.document (), m_aInput.systemID ());
+    m_aExecutable = BenchExplain.apply (XsltCompiler.compile (m_aInput.stylesheet (), new XsltCompileOptions ()));
+  }
+
+  /**
+   * Check the result: the patterns run one after the other, each over the document in document
+   * order; a pattern whose rules can fail has one failing rule, which fires once per line.
+   */
+  private static void _verify (@NonNull final List <List <Rule>> aPatterns,
+                               @NonNull final BenchData aData,
+                               @NonNull final String sResult)
+  {
+    final StringBuilder aExpected = new StringBuilder ();
+    final ICommonsList <BenchData.Line> aLines = aData.getAllLines ();
+    for (final List <Rule> aRules : aPatterns)
+      for (final Rule aRule : aRules)
+        if (aRule.aFails () != null)
+          for (final BenchData.Line aLine : aLines)
+            if (aRule.aFails ().test (aLine))
+              aExpected.append (aRule.aReport ().apply (aLine));
+    BenchAssert.assertEquals ("Schematron output", aExpected.toString (), sResult);
+  }
+
+  /**
+   * @param sCase
+   *        The case ID.
+   * @param nSize
+   *        The number of invoice lines of the document.
+   * @return The generated stylesheet and document and the check of the result. Never
+   *         <code>null</code>.
+   * @throws IllegalArgumentException
+   *         for an unknown case
+   */
+  @NonNull
+  public static TransformInput createInput (@NonNull final String sCase, final int nSize)
+  {
     final List <List <Rule>> aPatterns = _getPatterns (sCase);
     if (aPatterns == null)
       throw new IllegalArgumentException ("Unknown Schematron case '" + sCase + "'");
-    m_aPatterns = aPatterns;
-    m_aData = BenchData.create (nSize, true);
-    m_aDoc = BenchData.parse (m_aData.getBytes (), "urn:bench:invoice.xml");
-    m_aExecutable = BenchExplain.apply (XsltCompiler.compile (_createStylesheet (aPatterns), new XsltCompileOptions ()));
+    final BenchData aData = BenchData.create (nSize, true);
+    return new TransformInput (_createStylesheet (aPatterns),
+                               aData.getBytes (),
+                               "urn:bench:invoice.xml",
+                               sResult -> _verify (aPatterns, aData, sResult));
   }
 
   /** @return The IDs of all cases in their order. Never <code>null</code>. */
@@ -431,16 +468,6 @@ public final class SchematronWorkload implements IWorkload
 
   public void verify (@NonNull final Object aResult)
   {
-    // The patterns run one after the other, each over the document in document order; a pattern
-    // whose rules can fail has one failing rule, which fires once per line
-    final StringBuilder aExpected = new StringBuilder ();
-    final ICommonsList <BenchData.Line> aLines = m_aData.getAllLines ();
-    for (final List <Rule> aRules : m_aPatterns)
-      for (final Rule aRule : aRules)
-        if (aRule.aFails () != null)
-          for (final BenchData.Line aLine : aLines)
-            if (aRule.aFails ().test (aLine))
-              aExpected.append (aRule.aReport ().apply (aLine));
-    BenchAssert.assertEquals ("Schematron output", aExpected.toString (), aResult);
+    m_aInput.verify ((String) aResult);
   }
 }

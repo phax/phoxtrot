@@ -55,6 +55,7 @@ it do less. `MainProfile verify` runs these checks for every case.
 | `recursion` (`RecursionBenchmark`) | `function`, `sort`, `replace`, `position`, `tail`, `subsequence`, `index` | 457 | SchXslt's recursive `schxslt:replace-params` (suggestion S58): a document of n `<p name="param{i}" value="v{i}"/>` and an XSLT 2.0 function over `element(p)*` that calls itself with the rest of the list, n levels per call, called for the first 40 elements; per level the whole function (sort by name length, two regex replacements, `[position() > 1]`), only the sort, only the replacements, or only the recursion with `$params[position() > 1]`, `tail($params)` or `subsequence($params, 2)`; `index` recurses over an index instead, as ph-schematron's `iae:multi-macro-expand` (`count($params)` and `$params[$index]` per level, suggestion S59) |
 | `expr` (`ExpressionBenchmark`) | `call`, `call-constant`, `call-inline`, `preceding-contains`, `preceding-exists`, `preceding-any`, `call-literal`, `call-literal-inline`, `template-literal`, `template-map`, `template-map-as` | 250 | single tests of the XSLT that SchXslt2 creates from the BII rules (suggestion S60), each for every element of a document of n elements (a `cbc:CustomizationID`, then empty elements), 40 times: `f:ns(string(@name)) ge 0` with SchXslt2's `schxslt:numeric-severity` as `f:ns`, with a body of only `4`, or written inline; `contains(preceding::cbc:CustomizationID, 'urn')`, `exists(preceding::cbc:CustomizationID)` and `exists(preceding::*)`; `f:ns('info') ge 0 and $i gt 0` (the same for the whole filter) and its inline form, and a template applied to every element that tests `f:ns('info') ge 5` or builds a 20-entry map as SchXslt2 does (suggestion S61), without or with the declared types SchXslt2 writes (`as="xs:string"` on the severity, `map(xs:string, xs:integer)`) |
 | `schematron` (`SchematronBenchmark`) | `skeleton`, `codelist`, `parent`, `descendant`, `samepath`, `scope-rules`, `scope-paths`, `scope-names`, `values` | 200 | stylesheets of the shape of the ISO Schematron skeleton (suggestion S62) over the invoice document with faults: one mode per pattern applied to the document node, rule templates with falling priorities that test an assertion with `xsl:choose` and apply the mode to `@*\|*\|comment()\|processing-instruction()`, `text()` at priority -1 and `@*\|node()` at priority -2 per mode; failed assertions write a letter and the line ID. `skeleton`: eight patterns with rules on exact names, `/` and an absolute path; `codelist`: `some $c in $list satisfies $c = @a` (and `E = $c`) against lists of about 150 codes; `parent`: `p/*` and `p/@*` rules, 60 each for parents the document does not contain; `descendant`: `p//*[q]` rules, 60 for names the document does not contain; `samepath`: 20 rules each with the same steps as the rule that matches and a predicate the document never fulfils (`/invoice/lines/line/tax[normalize-space(@rate) = 'R1']`, `/invoice/lines/line[@cat = 'K1'][qty]`, suggestion S69); `scope-rules`, `scope-paths`, `scope-names`: a scope check (whitelist) of 68 allowed element paths under 30 names that reports every `note` (suggestion S76), as one empty rule per path and a last rule `//*`, as one rule `*[not((self::C and parent::B[parent::A[not(parent::*)]]) or ...)]` in path order, and as that rule with the operands grouped by the element name; `values` (`SchematronValueWorkload`, go-xslt `b6e6b1c`, suggestion S82): the lines as a trade document with deep names in namespaces of long URIs and one mode of 103 rules, most of them for a few names and told apart by the value of a child element (`//ram:LineSettlement/ram:Tax[ram:CategoryCode = 'E']`) or attribute (`ram:ID[@schemeID = 'VA']`, `ram:*[@schemeID = 'X1']`), with long tests that begin with `//`; failed assertions write their ID and the line ID |
+| `compare` (`CompareXsltBenchmark`, `CompareSchematronBenchmark`) | `xslt` and `schematron` cases through `jaxp` and `native` (`api:case` in `MainProfile`) | 1,000, 10,000; 200 | the same stylesheets and documents run by phoxtrot, Saxon-HE 12, Saxon-HE 13 or Dagný (`-p m_sProcessor=`), see [Comparing XSLT processors](#comparing-xslt-processors) |
 
 Not measured: generating and parsing the input (except in `parse`, `xsd` and `streaming`), compiling (except in
 `compile`). The XPath and XSLT workloads parse their document once per trial, so the name indexes a document builds on
@@ -99,11 +100,12 @@ The defaults are 3 warm-up and 5 measurement iterations of 1 second in one fork 
 the line `gc.alloc.rate.norm` is the allocation per operation in bytes (for `parse`: per parsed document); no JOL
 agent is needed. For the retained heap of a tree see `phoxtrot-xdm-memory-benchmark`.
 
-Check all workloads without timing (default 1,000 lines):
+Check all workloads (or the workloads of one group) without timing (default 1,000 lines):
 
 ```bash
 $J com.helger.phoxtrot.xpath.bench.MainProfile verify
 $J com.helger.phoxtrot.xpath.bench.MainProfile verify 10000
+$J com.helger.phoxtrot.xpath.bench.MainProfile verify 1000 xslt
 ```
 
 ## Profile
@@ -146,6 +148,32 @@ and its load, compare ratios.
 `-jvmArgsAppend -Dphoxtrot.bench.explain=true` makes every workload call `explain ()` (0.6.0 and later) on its compiled
 stylesheet or expression before the measured runs (`BenchExplain`, by reflection: an older engine ignores it), to
 check that an explained stylesheet runs as fast as one that was never explained.
+
+## Comparing XSLT processors
+
+`CompareXsltBenchmark` (the cases of `XsltBenchmark` except `number`, 1,000 and 10,000 lines) and `CompareSchematronBenchmark` (the cases of `SchematronBenchmark`, 200 lines) run the same stylesheets and documents with phoxtrot, Saxon-HE 12.10, Saxon-HE 13.1 or Dagný 1.0.0, each through two APIs (`m_sApi`):
+
+* `jaxp`: the processor's `TransformerFactory`, created by its class name (never by the JAXP service lookup); the stylesheet is compiled once into `Templates`, and every run creates a transformer, parses the document from bytes in memory and serialises the result into a string.
+  phoxtrot gets `ATTR_MAX_STEPS` = `Long.MAX_VALUE`, as the others have no step limit.
+* `native`: the processor's own API, the document parsed once; every run transforms and serialises into a string (phoxtrot `XsltExecutable`, Saxon s9api `Xslt30Transformer.applyTemplates`, Dagný's direct pipeline with the output properties of the stylesheet).
+
+Saxon-HE 12 and 13 cannot share a class path, so each processor is a Maven profile (`saxon12`, `saxon13`, `dagny`) that adds the processor and the adapter of its native API (`src/saxon/java`, `src/dagny/java`); phoxtrot is always on the class path.
+Dagný needs Java 25, so the comparison runs on Java 25 (the `dagny` profile compiles for release 25).
+Every case checks its result once in the setup, as the phoxtrot workloads do, after `CompareWorkload.getNormalizedOutput` has replaced the serialisation variants in which the processors differ and which the specifications allow (an empty element with an end tag, the case of `<!DOCTYPE html>` and a line break after it, `<meta charset>` instead of the `http-equiv` form).
+
+```bash
+# All four processors one after the other (about an hour), report in the output directory
+./compare-processors.sh /tmp/compare
+
+# Only some processors or cases
+BENCH_PROCESSORS="phoxtrot dagny" ./compare-processors.sh /tmp/compare -p m_sCase=keys,sort -p m_nSize=10000
+
+# Check the results of one processor without timing
+mvn -o -q clean package -Pdagny
+java -Dphoxtrot.bench.processor=dagny -cp target/classes:$(cat target/classpath.txt) com.helger.phoxtrot.xpath.bench.MainProfile verify 10000 compare
+```
+
+The script writes the JMH results (`<processor>.json`, with `-prof gc`), `versions.txt`, `results.csv` and `report.md` (`compare-report.py`: milliseconds and allocation per transformation, the factor to phoxtrot and its geometric mean).
 
 ## Reports
 

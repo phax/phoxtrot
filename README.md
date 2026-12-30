@@ -344,6 +344,8 @@ v0.6.2 - work in progress
 * Requires at least ph-commons 12.9.2
 * `PhoxtrotVersion` now reads the version via `BuildVersionInfo` from ph-commons 12.9.2
 * Renamed `PhoxtrotVersion` to `CPhoxtrotVersion` (incompatible change, no deprecated alias)
+* Benchmark: the XSLT and Schematron workloads can also run on Saxon-HE 12 and 13 and on Dagny, through JAXP and
+  through each processor's own API (`compare-processors.sh`, Java 25)
 * Benchmark cases `schematron`/`scope-rules`, `scope-paths` and `scope-names`: one scope check written as rules and as
   disjunctions of `self::` tests and parent chains
 * Faster disjunctions of `self::` name tests and parent chains (suggestion S76, Schematron scope checks in one rule):

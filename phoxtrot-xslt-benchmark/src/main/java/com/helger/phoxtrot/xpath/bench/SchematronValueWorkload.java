@@ -91,12 +91,9 @@ public final class SchematronValueWorkload implements IWorkload
   private record Rule (@NonNull String sMatch, @NonNull List <String> aTests)
   {}
 
-  private final BenchData m_aData;
+  private final TransformInput m_aInput;
   private final IXdmNode m_aDoc;
   private final XsltExecutable m_aExecutable;
-  // The numbers of the two assertions that fail
-  private final int m_nQuantityTest;
-  private final int m_nExemptionTest;
 
   /**
    * @return The tax category of a line: S for 19, AA for 7, E for 0.
@@ -320,12 +317,49 @@ public final class SchematronValueWorkload implements IWorkload
    */
   public SchematronValueWorkload (final int nSize) throws Exception
   {
+    m_aInput = createInput (nSize);
+    m_aDoc = BenchData.parse (m_aInput.document (), m_aInput.systemID ());
+    m_aExecutable = BenchExplain.apply (XsltCompiler.compile (m_aInput.stylesheet (), new XsltCompileOptions ()));
+  }
+
+  /**
+   * Check the result: in document order, per line first its quantity (the rule of the line), then
+   * the exemption reason of its tax; nothing else fails.
+   */
+  private static void _verify (@NonNull final BenchData aData,
+                               final int nQuantityTest,
+                               final int nExemptionTest,
+                               @NonNull final String sResult)
+  {
+    final StringBuilder aExpected = new StringBuilder ();
+    for (final BenchData.Line aLine : aData.getAllLines ())
+    {
+      if (aLine.qty () == 0)
+        aExpected.append ("TR-").append (nQuantityTest).append (':').append (aLine.id ()).append (';');
+      if ("E".equals (_getCategory (aLine)) && aLine.reason () == null)
+        aExpected.append ("TR-").append (nExemptionTest).append (':').append (aLine.id ()).append (';');
+    }
+    BenchAssert.assertEquals ("Schematron output", aExpected.toString (), sResult);
+  }
+
+  /**
+   * @param nSize
+   *        The number of invoice lines of the document.
+   * @return The generated stylesheet and document and the check of the result. Never
+   *         <code>null</code>.
+   */
+  @NonNull
+  public static TransformInput createInput (final int nSize)
+  {
     final ICommonsList <Rule> aRules = _createRules ();
-    m_aData = BenchData.create (nSize, true);
-    m_aDoc = BenchData.parse (_createDocument (m_aData.getAllLines ()).getBytes (StandardCharsets.UTF_8), "urn:bench:trade.xml");
-    m_aExecutable = BenchExplain.apply (XsltCompiler.compile (_createStylesheet (aRules), new XsltCompileOptions ()));
-    m_nQuantityTest = _getFirstTestNumber (aRules, "//ram:IncludedLine") + 2;
-    m_nExemptionTest = _getFirstTestNumber (aRules, "//ram:LineSettlement/ram:Tax[ram:CategoryCode = 'E']") + 2;
+    final BenchData aData = BenchData.create (nSize, true);
+    // The numbers of the two assertions that fail
+    final int nQuantityTest = _getFirstTestNumber (aRules, "//ram:IncludedLine") + 2;
+    final int nExemptionTest = _getFirstTestNumber (aRules, "//ram:LineSettlement/ram:Tax[ram:CategoryCode = 'E']") + 2;
+    return new TransformInput (_createStylesheet (aRules),
+                               _createDocument (aData.getAllLines ()).getBytes (StandardCharsets.UTF_8),
+                               "urn:bench:trade.xml",
+                               sResult -> _verify (aData, nQuantityTest, nExemptionTest, sResult));
   }
 
   /** @return The IDs of all cases. Never &lt;code&gt;null&lt;/code&gt;. */
@@ -346,16 +380,6 @@ public final class SchematronValueWorkload implements IWorkload
 
   public void verify (@NonNull final Object aResult)
   {
-    // In document order: per line first its quantity (the rule of the line), then the exemption
-    // reason of its tax; nothing else fails
-    final StringBuilder aExpected = new StringBuilder ();
-    for (final BenchData.Line aLine : m_aData.getAllLines ())
-    {
-      if (aLine.qty () == 0)
-        aExpected.append ("TR-").append (m_nQuantityTest).append (':').append (aLine.id ()).append (';');
-      if ("E".equals (_getCategory (aLine)) && aLine.reason () == null)
-        aExpected.append ("TR-").append (m_nExemptionTest).append (':').append (aLine.id ()).append (';');
-    }
-    BenchAssert.assertEquals ("Schematron output", aExpected.toString (), aResult);
+    m_aInput.verify ((String) aResult);
   }
 }

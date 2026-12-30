@@ -27,6 +27,12 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   `json` (`JsonWorkload`: `parse`, `lookup`, `json-to-xml`, `xml-to-json`) runs the JSON functions on a JSON array of the
   `BenchData` lines; the `xml-to-json` case must give back the generated text, so the generator writes JSON in the form
   `fn:xml-to-json` writes.
+- Processor comparison (`CompareXsltBenchmark`, `CompareSchematronBenchmark`, `compare-processors.sh`): phoxtrot,
+  Saxon-HE 12/13 and Dagny through JAXP and their own APIs, one Maven profile per processor (`saxon12`, `saxon13`,
+  `dagny`; adapters in `src/saxon/java`, `src/dagny/java`), Java 25. The cases share their stylesheet, document and
+  check with the phoxtrot workloads (`TransformInput`, `XsltWorkload.createInput`, `SchematronWorkload.createInput`); a
+  serialisation variant of another processor is accepted only in `CompareWorkload.getNormalizedOutput`. Dagny is
+  Apache-2.0: its sources may be read for ideas (Saxon's never).
 - Command line client (`phoxtrot-cli`, package `com.helger.phoxtrot.cli`, modelled on `../xmlperm/ph-xmlperm-cli`):
   picocli, shaded executable JAR (not in the BOM), groups `xslt` (`check`, `run`, `explain`), `xpath` (`check`, `streamability`,
   `eval`, `explain`) and `xsd` (`check`, `validate`); exit codes 0/1/2/3 (`PhoxtrotCli.EXIT_*`). Secure by default: every file

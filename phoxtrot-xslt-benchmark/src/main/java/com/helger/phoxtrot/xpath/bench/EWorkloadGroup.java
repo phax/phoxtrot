@@ -61,7 +61,12 @@ public enum EWorkloadGroup implements IHasID <String>
    */
   SCHEMATRON ("schematron"),
   /** A JSON round trip: {@link JsonWorkload}. */
-  JSON ("json");
+  JSON ("json"),
+  /**
+   * The XSLT and Schematron workloads run by the processor of the system property
+   * <code>phoxtrot.bench.processor</code> through JAXP or its own API: {@link CompareWorkload}.
+   */
+  COMPARE ("compare");
 
   /** The case of the XPath group that runs the rule set. */
   public static final String XPATH_RULES = "rules";
@@ -140,6 +145,9 @@ public enum EWorkloadGroup implements IHasID <String>
       case JSON:
         ret.addAll (JsonWorkload.getAllCaseIDs ());
         break;
+      case COMPARE:
+        ret.addAll (CompareWorkload.getAllCaseIDs ());
+        break;
     }
     return ret;
   }
@@ -191,6 +199,8 @@ public enum EWorkloadGroup implements IHasID <String>
         return new SchematronWorkload (sCase, nSize);
       case JSON:
         return new JsonWorkload (sCase, nSize);
+      case COMPARE:
+        return CompareWorkload.createForProfile (sCase, nSize);
     }
     throw new IllegalArgumentException ("Unknown case '" + sCase + "' of group '" + m_sID + "'");
   }

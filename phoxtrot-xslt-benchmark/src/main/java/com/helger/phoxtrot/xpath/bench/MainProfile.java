@@ -19,6 +19,7 @@ package com.helger.phoxtrot.xpath.bench;
 import java.util.Locale;
 
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Runs one workload repeatedly for a profiler, e.g. with
@@ -26,8 +27,8 @@ import org.jspecify.annotations.NonNull;
  * Arguments: group, case, number of lines (default 10000), seconds (default 20). The first fifth
  * of the time is a warm-up whose runs are not counted in the printed mean.
  * <p>
- * <code>verify [lines]</code> instead prepares and checks every case of every group once (default
- * 1000 lines) and exits with 1 if one fails.
+ * <code>verify [lines] [group]</code> instead prepares and checks every case of every group (or of
+ * the one group) once (default 1000 lines) and exits with 1 if one fails.
  *
  * @author Philip Helger
  */
@@ -36,24 +37,25 @@ public final class MainProfile
   private MainProfile ()
   {}
 
-  private static int _verifyAll (final int nSize)
+  private static int _verifyAll (final int nSize, @Nullable final EWorkloadGroup eOnlyGroup)
   {
     int nFailed = 0;
     for (final EWorkloadGroup eGroup : EWorkloadGroup.values ())
-      for (final String sCase : eGroup.getAllCaseIDs ())
-      {
-        final long nStart = System.nanoTime ();
-        try
+      if (eOnlyGroup == null || eGroup == eOnlyGroup)
+        for (final String sCase : eGroup.getAllCaseIDs ())
         {
-          eGroup.createVerified (sCase, nSize);
-          System.out.println ("OK   " + eGroup.getID () + " " + sCase + " (" + (System.nanoTime () - nStart) / 1_000_000 + " ms)");
+          final long nStart = System.nanoTime ();
+          try
+          {
+            eGroup.createVerified (sCase, nSize);
+            System.out.println ("OK   " + eGroup.getID () + " " + sCase + " (" + (System.nanoTime () - nStart) / 1_000_000 + " ms)");
+          }
+          catch (final Exception | Error ex)
+          {
+            nFailed++;
+            System.out.println ("FAIL " + eGroup.getID () + " " + sCase + ": " + ex);
+          }
         }
-        catch (final Exception | Error ex)
-        {
-          nFailed++;
-          System.out.println ("FAIL " + eGroup.getID () + " " + sCase + ": " + ex);
-        }
-      }
     return nFailed;
   }
 
@@ -101,11 +103,18 @@ public final class MainProfile
     if (aArgs.length >= 1 && "verify".equals (aArgs[0]))
     {
       final int nSize = aArgs.length > 1 ? Integer.parseInt (aArgs[1]) : 1000;
-      System.exit (_verifyAll (nSize) == 0 ? 0 : 1);
+      EWorkloadGroup eOnlyGroup = null;
+      if (aArgs.length > 2)
+      {
+        eOnlyGroup = EWorkloadGroup.getFromIDOrNull (aArgs[2]);
+        if (eOnlyGroup == null)
+          throw new IllegalArgumentException ("Unknown group '" + aArgs[2] + "'");
+      }
+      System.exit (_verifyAll (nSize, eOnlyGroup) == 0 ? 0 : 1);
     }
     if (aArgs.length < 2)
     {
-      System.err.println ("Usage: MainProfile <group> <case> [lines] [seconds]  or  MainProfile verify [lines]");
+      System.err.println ("Usage: MainProfile <group> <case> [lines] [seconds]  or  MainProfile verify [lines] [group]");
       for (final EWorkloadGroup eGroup : EWorkloadGroup.values ())
         System.err.println ("  " + eGroup.getID () + ": " + eGroup.getAllCaseIDs ());
       System.exit (2);
