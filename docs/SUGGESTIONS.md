@@ -3576,7 +3576,7 @@ Status: implemented in part (2026-12-30): `XsltState.withCurrentRule` keeps up t
 
 ### S88 - Key index without concatenated strings (`keys`)
 
-Status: implemented (2026-12-30): string keys without prefix, direct `use="@a"`/`use="c"` (`Engine._indexDirectUse`), single nodes without a list, no sort in `build`, lookups by one untyped node without atomising; not measured yet.
+Status: implemented (2026-12-30): string keys without prefix, direct `use="@a"`/`use="c"` (`Engine._indexDirectUse`), single nodes without a list, no sort in `build`, lookups by one untyped node without atomising.
 
 `keys` builds three indexes over 10,000 lines per run; Saxon needs 0.59 of the time.
 
