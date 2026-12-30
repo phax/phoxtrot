@@ -3532,8 +3532,17 @@ Ordered by expected gain per effort; nothing is measured yet.
 
 ### S85 - Measure the native API with a writer, and drain the html method
 
-Status: implemented in part (2026-12-30): `PhoxtrotCompareAdapter` writes to a `StringWriter`, the html and xhtml methods drain with include-content-type (the `head` element is written as a whole), and the serializer raises SERE0014/SERE0015 itself (no tree walk, `fn:serialize` has them too).
-Not done: `principalSerialized ()` still builds the tree (it also returns the tree and the raw sequence); an indented result is still not drained.
+Status: closed (2026-12-30), implemented in part. Measured in `docs/benchmarks/2026-12-30-processor-comparison-s85-s90.md`.
+Done:
+* `PhoxtrotCompareAdapter` writes to a `StringWriter` (`transform (request, Writer)`), as the Saxon and Dagný adapters do; `XsltWorkload` keeps measuring the tree path.
+* The html and xhtml methods are drained with include-content-type: a `head` element is written as a whole when it is complete (`XdmIncrementalSerializer.isWrittenWhole`, `IResultDrainSink.isWrittenWhole`), everything else as before.
+* The serializer raises SERE0015 and SERE0014 itself while it writes (`MarkupWriter._checkHtmlC1`, `_writeLeaf`); the tree walk `SerializationChecks.checkHtmlContent` is gone, and `fn:serialize` has the checks too.
+* Found while testing: the drain reported the `xmlns=""` of a detached element after its other declarations (SAX order only); fixed in `ResultDrain._commit`.
+
+Not done:
+* `principalSerialized ()` without the tree: `XsltTransformResult` also hands out the tree and the raw sequence, which a caller may read after asking for the string, so the string alone cannot decide the path; a request flag would be a new API for what `transform (request, Writer)` already offers.
+* Draining an indented result: indentation depends on the following siblings (mixed content, suppress-indentation), so the serializer would need a look-ahead of one node per level; not worth it while `indent="no"` and the writer give the fast path.
+* Measured afterwards: for `identity-rule` writing while building is about 5 % slower than building the tree first (the drain's per-element bookkeeping); no single flaw, left as it is.
 
 `PhoxtrotCompareAdapter` and `XsltWorkload` call `transform (request).principalSerialized ()`, which builds the whole result tree, numbers it with the namespace fixup (`NamespaceFixup.finish`: 6.6 % of `identity`, 12 % of `serialize-html`) and serialises it afterwards.
 The Saxon and Dagný adapters write to a serializer over a `StringWriter`, which phoxtrot can do too: `XsltExecutable.transform (request, Writer)` drains the result while it is built (`ResultDrain`).
@@ -3547,7 +3556,16 @@ The Saxon and Dagný adapters write to a serializer over a `StringWriter`, which
 
 ### S86 - Built-in shallow copy without double copies and base URI walks (`identity`)
 
-Status: implemented in part (2026-12-30): text copied as text, base URI only for an output that can leave the copy parentless, built-in rules recurse without a sequence and with the context of the calling built-in rule; not done: the replay of the buffered principal result into the result document still copies the tree (moving it would empty the document of `principalRaw ()`; the writer of S85 avoids the buffer), the escaping (the growth is that of the whole result string).
+Status: closed (2026-12-30), implemented in part. Measured in `docs/benchmarks/2026-12-30-processor-comparison-s85-s90.md`.
+Done:
+* Text nodes are copied as text (`appendText`), without the intermediate node.
+* The base URI walk is made only for a copy that can stay parentless (`IXsltOutput.isNodeContent`); a copy appended as content takes its base URI from its position anyway. Afterwards (profile of `identity-rule`) the same for `xsl:copy`, which also walked to the root for every element.
+* The built-in rules recurse over attributes and children without a sequence, and the built-in rule of a child runs with the context of the calling built-in rule (`Engine._applyTemplatesFromBuiltIn`); contexts are created only when a template rule is invoked.
+
+Not done:
+* A deep copy for a mode without rules: after the recursion without contexts `identity` was already faster than Dagný and Saxon (24.5 to 12.8 ms native), and a separate deep-copy path would need its own handling of type annotations, namespaces and the drain.
+* The replay of the buffered principal result into the result document still copies the tree: moving the nodes would empty `principalRaw ()`, which the result also hands out. The writer path (S85) has no buffer.
+* `_escapeText` writing runs without a builder: the profiled growth is that of the whole result string, not of a per-text buffer, so there is nothing to save per text.
 
 `identity` (`on-no-match="shallow-copy"`, no rules) allocates 102 MB per run of 10,000 lines (Dagný 41 MB, Saxon 72 MB).
 
@@ -3562,7 +3580,14 @@ Status: implemented in part (2026-12-30): text copied as text, base URI only for
 
 ### S87 - Cheaper template invocations (`dispatch`)
 
-Status: implemented in part (2026-12-30): `XsltState.withCurrentRule` keeps up to 8 derived states; not done: the lazy `DynamicContext` of `XsltContext` (the state lives in the dynamic context, so it would change the context layout throughout), the pattern-level comparisons with literals (the value index of S83 already picks the candidate rules); the text method output goes with S85.
+Status: closed (2026-12-30), implemented in part. Measured in `docs/benchmarks/2026-12-30-processor-comparison-s85-s90.md`. `dispatch`: 14.0 to 11.3 ms and 49 to 33 MB at 10,000 lines (native).
+Done:
+* `XsltState.withCurrentRule` keeps up to 8 derived states per state (not on the shared `EMPTY`), so the calls of one `xsl:apply-templates` share one state per rule.
+* The text method output: with the writer of S85 the result is written while it is built instead of being replayed.
+
+Not done:
+* A lazy `DynamicContext` in `XsltContext`: the XSLT state, the frame and the focus live in the dynamic context, and every instruction reads them through it, so making it lazy changes the context layout throughout the engine, and a field more per context has cost before (closure compilation C3: 8 bytes more per context, 2 to 6 % more allocation in the XSLT workloads). Left as the largest remaining lever for `dispatch`; a new suggestion needs a profile first.
+* Pattern predicates with literals decided on the node: the value index of S83 already selects the candidate rules by the attribute or child value, and S90 decides `[@a]`/`[a]` without a context; the remaining comparison shapes were not profiled again, so their share is unknown.
 
 `dispatch` (one rule invocation per element in three modes) allocates 49 MB per 10,000 lines (Saxon 27 to 30 MB, Dagný 7 MB); 46 % of it is three objects per invocation: `DynamicContext.forHostCall` (18 %), `XsltContext.forCall` (13 %) and `XsltState.withCurrentRule` (14 %).
 
@@ -3576,7 +3601,8 @@ Status: implemented in part (2026-12-30): `XsltState.withCurrentRule` keeps up t
 
 ### S88 - Key index without concatenated strings (`keys`)
 
-Status: implemented (2026-12-30): string keys without prefix, direct `use="@a"`/`use="c"` (`Engine._indexDirectUse`), single nodes without a list, no sort in `build`, lookups by one untyped node without atomising.
+Status: closed (2026-12-30), implemented, except the index across runs (not suggested). Measured in `docs/benchmarks/2026-12-30-processor-comparison-s85-s90.md`. `keys`: 3.46 to 2.68 ms and 13.1 to 4.2 MB at 10,000 lines (native).
+String keys without prefix, direct `use="@a"`/`use="c"` (`Engine._indexDirectUse`), single nodes without a list, no sort in `build` (the nodes arrive in document order), lookups by one untyped node without atomising.
 
 `keys` builds three indexes over 10,000 lines per run; Saxon needs 0.59 of the time.
 
@@ -3591,7 +3617,10 @@ Status: implemented (2026-12-30): string keys without prefix, direct `use="@a"`/
 
 ### S89 - Serializer allocation for start tags (`serialize-html`)
 
-Status: implemented in part (2026-12-30): start tag buffers reused, attributes read by index, `xsl:value-of` of one untyped node and AVTs of two parts without a builder; the lower-case names are left (`toLowerCase` returns the string itself when it is lower case already).
+Status: closed (2026-12-30), implemented in part. Measured in `docs/benchmarks/2026-12-30-processor-comparison-s85-s90.md`. `serialize-html` (with S85): 10.8 to 8.2 ms and 41 to 29 MB at 10,000 lines (native).
+Done: the start tag buffers are fields of the writer, attributes are read by index, `xsl:value-of` of one untyped node and AVTs of two parts need no builder.
+
+Not done: a per-name cache of the lower-case name and the element class. `toLowerCase` returns the string itself when it is lower case already (the usual case), so it allocates nothing there, and a map per writer would add a lookup per element; the trade was not measured and judged too small to be worth the code.
 
 * `MarkupWriter._writeStartTag` allocates two `StringBuilder`s per element (`aDecls`, `aAttrs`; 15 % of the allocation of `serialize-html`), and `_openElement`/`_closeElement` grow the output builder.
   Both can be fields of the writer, reset per element.
@@ -3600,7 +3629,12 @@ Status: implemented in part (2026-12-30): start tag buffers reused, attributes r
 
 ### S90 - Rules `p//*[q]` for names the document does not contain (Schematron `descendant`)
 
-Status: implemented (2026-12-30): existence predicates of the last step on the node, one shared focus context per node and pattern context, rules skipped by the names of the document (`Engine._getImpossibleRules`, explain `required-names`); `XdmQName.equals` already tells different names apart by their cached hash codes, so only its call count was the cost.
+Status: closed (2026-12-30), implemented. Measured in `docs/benchmarks/2026-12-30-processor-comparison-s85-s90.md`. `descendant`: 2.49 to 0.43 ms and 6.9 to 0.9 MB (native), now faster than Dagný.
+* `[@a]`/`[a]` of the last step are decided on the node (`XPathEvaluator.isExistenceStepTrue`); the other last-step predicates share one focus context per node and pattern context (`DynamicContext.getSharedFocusAndCurrentItem`).
+* Rules whose every alternative needs an element name the document lacks are skipped for its nodes (`XsltPattern.getRequiredElementNames`, `Engine._getImpossibleRules`, explain `required-names`).
+  Deviation from the proposal: the names come from the document's name index, not from the builder's name cache (that cache is per builder and gone with it; the index is built once per document and shared by every later lookup).
+* `XdmQName.equals` was not changed: different names are already told apart by their cached hash codes before any character is compared, so the cost was the number of calls, which the skipped rules remove.
+* `[@a = 'lit']` on the node: see S87.
 
 In `descendant` (60 rules `x#//*[@y]` for absent names, one mode) Dagný needs 0.34 of phoxtrot's time and a quarter of the allocation.
 `PatternMatcher.LastStepPredicates` already tests `[@y]` before the ancestors, as Dagný does; the cost is around it: 83 % of the allocation is `DynamicContext.withFocusAndCurrentItem`, created per rule and node in `CompiledXsltPattern._matchesUnionPaths`, and `PathNode._existsInPath` plus `_selectsFromNode` are 51 % of the CPU for a one-attribute test.
