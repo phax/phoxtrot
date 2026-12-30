@@ -3574,7 +3574,7 @@ Status: proposal.
 
 ### S88 - Key index without concatenated strings (`keys`)
 
-Status: proposal.
+Status: implemented (2026-12-30): string keys without prefix, direct `use="@a"`/`use="c"` (`Engine._indexDirectUse`), single nodes without a list, no sort in `build`, lookups by one untyped node without atomising; not measured yet.
 
 `keys` builds three indexes over 10,000 lines per run; Saxon needs 0.59 of the time.
 

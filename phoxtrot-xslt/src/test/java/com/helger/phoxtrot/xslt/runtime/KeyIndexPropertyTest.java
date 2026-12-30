@@ -216,4 +216,71 @@ public final class KeyIndexPropertyTest
       }
     });
   }
+
+  /** The use expressions read directly (an attribute, child elements) */
+  private static final IGenerator <String> DIRECT_USES = Generators.of ("@k", "@m", "a", "c");
+
+  @NonNull
+  private static String _directUseSheet (@NonNull final String sUse, @NonNull final String sCollation)
+  {
+    final String sCollationAttr = sCollation.isEmpty () ? "" : " collation='" + sCollation + "'";
+    final String sSelect = "(/, //*, //@*) ! (" +
+                           "string-join(key('direct', ., /) ! generate-id(), ',') || '/' || " +
+                           "string-join(key('general', ., /) ! generate-id(), ',') || '/' || " +
+                           "string-join(key('direct', string(.), /) ! generate-id(), ',') || '/' || " +
+                           "string-join(key('general', string(.), /) ! generate-id(), ',') || '/' || " +
+                           "string-join(key('compat', ., /) ! generate-id(), ',') || '|')";
+    return XsltTestHelper.SHEET +
+           "<xsl:output method='text'/>" +
+           "<xsl:key name='direct' match='*' use='" +
+           sUse +
+           "'" +
+           sCollationAttr +
+           "/>" +
+           "<xsl:key name='general' match='*' use='(" +
+           sUse +
+           ")[true()]'" +
+           sCollationAttr +
+           "/>" +
+           "<xsl:key name='compat' match='*' use='" +
+           sUse +
+           "' version='1.0'" +
+           sCollationAttr +
+           "/>" +
+           "<xsl:template match='/'><xsl:value-of select=\"" +
+           sSelect +
+           "\" separator=''/></xsl:template>" +
+           XsltTestHelper.END;
+  }
+
+  /**
+   * A key whose use expression is a single attribute or child step (read from the nodes directly)
+   * finds the same nodes as the same expression in a form that is evaluated, with and without a
+   * collation and in backwards compatible mode, for lookups by an untyped node and by its string
+   * value. Over all tries the direct path must have been used.
+   */
+  @Test
+  public void testDirectUseMatchesEvaluatedUse ()
+  {
+    final long nBefore = Engine.getKeyDirectUseCount ();
+    new PropertyChecker ().setTries (500)
+                          .forAll (DIRECT_USES,
+                                   Generators.of ("", "http://www.w3.org/2005/xpath-functions/collation/html-ascii-case-insensitive"),
+                                   RandomXmlDocument.simpleDocuments (3, 8),
+                                   (sUse, sCollation, sSource) -> {
+                                     final XsltExecutable aExec = XsltCompiler.compile (_directUseSheet (sUse, sCollation),
+                                                                                        new XsltCompileOptions ());
+                                     final String sResult = aExec.transform (new XsltTransformRequest ().setGlobalContextItem (XsltTestHelper.parse (sSource)))
+                                                                 .principalSerialized ();
+                                     for (final String sCase : sResult.split ("\\|"))
+                                     {
+                                       final String [] aParts = sCase.split ("/", -1);
+                                       assertEquals (sResult, 5, aParts.length);
+                                       assertEquals (sResult, aParts[1], aParts[0]);
+                                       assertEquals (sResult, aParts[3], aParts[2]);
+                                       assertEquals (sResult, aParts[1], aParts[4]);
+                                     }
+                                   });
+    assertTrue (Engine.getKeyDirectUseCount () > nBefore);
+  }
 }

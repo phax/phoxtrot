@@ -21,6 +21,10 @@ import org.jspecify.annotations.Nullable;
 
 import com.helger.annotation.concurrent.Immutable;
 import com.helger.phoxtrot.xdm.XdmQName;
+import com.helger.phoxtrot.xpath.ast.EAxis;
+import com.helger.phoxtrot.xpath.ast.ENodeTestKind;
+import com.helger.phoxtrot.xpath.ast.IExpr;
+import com.helger.phoxtrot.xpath.ast.NodeTest;
 import com.helger.phoxtrot.xslt.compile.CompiledPattern;
 import com.helger.phoxtrot.xslt.compile.XPathExpr;
 import com.helger.phoxtrot.xslt.instr.SequenceConstructor;
@@ -46,6 +50,37 @@ public final class KeyDefinition
   private final boolean m_bComposite;
   private final String m_sCollation;
   private final boolean m_bXslt10;
+  private final IExpr.StepExpr m_aDirectUseStep;
+
+  /**
+   * The step of a use expression that is a single attribute or child step with an exact name and
+   * without predicates (<code>use="@a"</code>, <code>use="c"</code>).
+   *
+   * @return The step or <code>null</code> for any other use expression.
+   */
+  private static IExpr.@Nullable StepExpr _getDirectUseStep (@Nullable final XPathExpr aUse)
+  {
+    if (aUse == null ||
+        !(aUse.getExpression () instanceof final IExpr.PathExpr aPath) ||
+        aPath.start () != null ||
+        aPath.absolute () ||
+        aPath.steps ().size () != 1)
+      return null;
+    final IExpr.StepExpr aStep = aPath.steps ().get (0);
+    final NodeTest aTest = aStep.test ();
+    if (aStep.postfix () != null ||
+        aStep.fused () != null ||
+        !aStep.predicates ().isEmpty () ||
+        (aStep.axis () != EAxis.ATTRIBUTE && aStep.axis () != EAxis.CHILD) ||
+        aTest == null ||
+        aTest.kind () != ENodeTestKind.NAME ||
+        aTest.anyName () ||
+        aTest.anyNamespace () ||
+        aTest.anyLocalName () ||
+        aTest.name () == null)
+      return null;
+    return aStep;
+  }
 
   /**
    * Create a key declaration.
@@ -85,6 +120,20 @@ public final class KeyDefinition
     m_bComposite = bComposite;
     m_sCollation = sCollation;
     m_bXslt10 = bXslt10;
+    m_aDirectUseStep = _getDirectUseStep (aUse);
+  }
+
+  /**
+   * Get the step of a use expression that reads one attribute or the child elements of one exact
+   * name (<code>use="@a"</code>, <code>use="c"</code>), which the key index can read from the node
+   * directly where the nodes are untyped.
+   *
+   * @return The attribute or child step, <code>null</code> for any other use expression and for a
+   *         key given by its content.
+   */
+  public IExpr.@Nullable StepExpr getDirectUseStep ()
+  {
+    return m_aDirectUseStep;
   }
 
   /**

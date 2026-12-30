@@ -341,4 +341,27 @@ public final class SchemaAwareTest
     aRules.append ("<xsl:template xmlns:t='urn:t' mode='m p' match='t:e'>none;</xsl:template>");
     assertEquals ("m0;m2;none;p0;p2;none;", _run (sSchema + sMain + aRules, true));
   }
+
+  /**
+   * Keys with <code>use="@k"</code> and <code>use="t:n"</code> on typed nodes and lookups with a
+   * typed node: the typed values (lists) are the keys, not the string values that the direct path
+   * for untyped nodes reads.
+   */
+  @Test
+  public void testKeysOnTypedNodes ()
+  {
+    final String sSchema = "<xsl:import-schema><xs:schema targetNamespace='urn:t' xmlns:t='urn:t' elementFormDefault='qualified'>" +
+                           "<xs:simpleType name='strings'><xs:list itemType='xs:string'/></xs:simpleType>" +
+                           "<xs:element name='e'><xs:complexType><xs:sequence><xs:element name='n' type='t:strings'/>" +
+                           "</xs:sequence><xs:attribute name='k' type='t:strings'/></xs:complexType></xs:element>" +
+                           "</xs:schema></xsl:import-schema>";
+    final String sMain = "<xsl:key name='a' match='t:e' use='@k' xmlns:t='urn:t'/>" +
+                         "<xsl:key name='c' match='t:e' use='t:n' xmlns:t='urn:t'/>" +
+                         "<xsl:template name='xsl:initial-template' xmlns:t='urn:t'><xsl:variable name='d'>" +
+                         "<t:e k='2 1' xsl:validation='strict'><t:n>2 1</t:n></t:e></xsl:variable>" +
+                         "<xsl:value-of select=\"count(key('a', '1', $d)), count(key('a', '2 1', $d)), count(key('c', '1', $d))," +
+                         " count(key('c', '2 1', $d)), count(key('a', $d/t:e/@k, $d)), count(key('c', $d/t:e/t:n, $d))\"/>" +
+                         "</xsl:template>";
+    assertEquals ("1 0 1 0 1 1", _run (sSchema + sMain, true));
+  }
 }

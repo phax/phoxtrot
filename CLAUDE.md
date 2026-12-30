@@ -803,8 +803,12 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   alternative ends in one, and `Engine._buildKeyIndex` then tests only those nodes from the document's name index
   instead of walking the tree (`Engine.getKeyIndexFromNamesCount ()` tells tests which path ran). A key index keeps
   the nodes of each value as one `XdmSequence` in document order without duplicates, which `key()` with one value
-  returns as it is: never change it, and keep a new way of filling the index sorting its entries
-  (`KeyIndexBuilder.build`). Numbers are kept by kind (`Engine.KeyIndex`: xs:decimal/xs:integer by exact value,
+  returns as it is: never change it. `KeyIndexBuilder.add` must get the nodes in document order (both ways of filling,
+  the tree walk and the name index candidates, do), so `build` needs no sort; a new way of filling must keep that
+  order or sort. A value with one node keeps the node without a list; strings are kept as the string itself (no other
+  kind of value gives a `String`). `use="@a"`/`use="c"` (exact name, `KeyDefinition.getDirectUseStep`) read untyped
+  nodes directly (`Engine._indexDirectUse`, not with an expression trace listener, `getKeyDirectUseCount ()` for
+  tests), and `key()` with one untyped node looks up its string value without atomising. Numbers are kept by kind (`Engine.KeyIndex`: xs:decimal/xs:integer by exact value,
   xs:double, xs:float), as eq is not transitive across kinds; a number is also looked up under the other kinds present,
   promoted as eq promotes it (decimals by double or float in views built on first need), and only a result merged
   from several entries is sorted. Composite values with a number are kept apart by the doubles of their numbers and

@@ -54,7 +54,10 @@ import com.helger.phoxtrot.xdm.XdmStreamReader;
 import com.helger.phoxtrot.xdm.XdmStreamUnsupportedException;
 import com.helger.phoxtrot.xdm.XmlNames;
 import com.helger.phoxtrot.xpath.XPathException;
+import com.helger.phoxtrot.xpath.ast.EAxis;
 import com.helger.phoxtrot.xpath.ast.EComparisonOp;
+import com.helger.phoxtrot.xpath.ast.IExpr;
+import com.helger.phoxtrot.xpath.ast.NodeTest;
 import com.helger.phoxtrot.xpath.collation.CollationRegistry;
 import com.helger.phoxtrot.xpath.collation.ICollation;
 import com.helger.phoxtrot.xpath.context.DynamicContext;
@@ -127,6 +130,8 @@ public final class Engine
   private static final Object NAN_KEY = new Object ();
   // The key indexes built from the name index of the document, for tests
   private static final AtomicLong KEY_INDEXES_FROM_NAMES = new AtomicLong (0);
+  // The key values read from the node without evaluating the use expression, for tests
+  private static final AtomicLong KEY_DIRECT_USES = new AtomicLong (0);
   // The key() calls that looked up the declarations, the index and the collation themselves, for tests
   private static final AtomicLong KEY_FULL_LOOKUPS = new AtomicLong (0);
 
@@ -426,7 +431,8 @@ public final class Engine
   @NotThreadSafe
   private static final class KeyIndexBuilder
   {
-    private final ICommonsMap <Object, ICommonsList <IXdmNode>> m_aLists = new CommonsHashMap <> ();
+    // Per lookup key the node (one node) or a CommonsArrayList of nodes (two or more)
+    private final ICommonsMap <Object, Object> m_aLists = new CommonsHashMap <> ();
     private boolean m_bHasDecimals;
     private boolean m_bHasDoubles;
     private boolean m_bHasFloats;
@@ -436,8 +442,12 @@ public final class Engine
 
     /**
      * Add a node to the entry of a lookup key. A node that is already the last one in the entry (the
-     * same node with several equal key values) is not added twice.
+     * same node with several equal key values) is not added twice. The nodes must be added in
+     * document order (both ways of filling an index, the walk over the tree and the candidates of the
+     * name index, visit the nodes in document order), so every entry is in document order without
+     * duplicates.
      */
+    @SuppressWarnings ("unchecked")
     void add (@NonNull final Object aKey, @NonNull final IXdmNode aNode)
     {
       // The kinds of numbers, for the lookups of numbers of the other kinds
@@ -451,9 +461,23 @@ public final class Engine
           else
             m_bHasDecimals = true;
       }
-      final ICommonsList <IXdmNode> aList = m_aLists.computeIfAbsent (aKey, k -> new CommonsArrayList <> ());
-      if (aList.isEmpty () || aList.getLast () != aNode)
+      // Optimisation: a key with one node keeps the node without a list (unique keys are common)
+      final Object aOld = m_aLists.putIfAbsent (aKey, aNode);
+      if (aOld == null || aOld == aNode)
+        return;
+      if (aOld instanceof final IXdmNode aOldNode)
+      {
+        final ICommonsList <IXdmNode> aList = new CommonsArrayList <> (4);
+        aList.add (aOldNode);
         aList.add (aNode);
+        m_aLists.put (aKey, aList);
+      }
+      else
+      {
+        final ICommonsList <IXdmNode> aList = (ICommonsList <IXdmNode>) aOld;
+        if (aList.getLast () != aNode)
+          aList.add (aNode);
+      }
     }
 
     /** Add a composite key value that contains a number. */
@@ -484,8 +508,14 @@ public final class Engine
     KeyIndex build ()
     {
       final ICommonsMap <Object, XdmSequence> aEntries = new CommonsHashMap <> (m_aLists.size ());
-      for (final Map.Entry <Object, ICommonsList <IXdmNode>> aEntry : m_aLists.entrySet ())
-        aEntries.put (aEntry.getKey (), NodeSorter.sortAndDeduplicate (XdmSequence.of (aEntry.getValue ())));
+      // The nodes were added in document order without duplicates (see add), so no sorting is needed
+      for (final Map.Entry <Object, Object> aEntry : m_aLists.entrySet ())
+      {
+        final Object aValue = aEntry.getValue ();
+        aEntries.put (aEntry.getKey (),
+                      aValue instanceof final IXdmNode aNode ? XdmSequence.of (aNode)
+                                                             : XdmSequence.of ((List <? extends IXdmItem>) aValue));
+      }
       return new KeyIndex (aEntries,
                            m_bHasDecimals,
                            m_bHasDoubles,
@@ -2126,8 +2156,10 @@ public final class Engine
 
   /**
    * The lookup key of an atomic key value, built so that values of one kind that are equal under
-   * <code>eq</code> map to equal keys. String-like values give the string prefixed with "S" or, with
-   * a collation, its collation key. xs:decimal and xs:integer values give their exact value
+   * <code>eq</code> map to equal keys. String-like values give the string itself or, with a
+   * collation, its collation key (no other kind of value gives a {@link String}, so no prefix is
+   * needed; the string itself keeps its hash code, a new prefixed string per indexed node and per
+   * lookup had to hash it again). xs:decimal and xs:integer values give their exact value
    * ({@link AtomicComparator#getCanonicalNumber(Object)}, a {@link BigInteger} or
    * {@link BigDecimal}), xs:double values a {@link Double} and xs:float values a {@link Float}, with
    * negative zero normalised to zero; {@link KeyIndex#find(Object)} finds the numbers of the other
@@ -2146,7 +2178,7 @@ public final class Engine
     if (aValue.isStringLike ())
     {
       final String s = aValue.getString ();
-      return aCollation == null ? "S" + s : aCollation.getCollationKey (s);
+      return aCollation == null ? s : aCollation.getCollationKey (s);
     }
     if (aValue.isNumeric ())
     {
@@ -2210,6 +2242,74 @@ public final class Engine
     return _getKeyValue (bAsString ? XdmAtomic.string (Atomizer.getStringValue (aValue)) : aValue, aCollation);
   }
 
+  /** @return <code>true</code> if the node has neither a schema type nor a type annotation. */
+  private static boolean _isUntyped (@NonNull final IXdmNode aNode)
+  {
+    return aNode.getSchemaType () == null && aNode.getTypeAnnotation () == null;
+  }
+
+  /**
+   * Add the key values of a declaration whose use expression is a single attribute or child step
+   * with an exact name ({@link KeyDefinition#getDirectUseStep()}) to the index, read from the node
+   * directly: the atomised value of an untyped attribute or element is an xs:untypedAtomic with its
+   * string value, whose lookup key is the string (or its collation key), in backwards compatible
+   * mode too. Not used with an expression trace listener (the use expression would not be traced)
+   * or when a selected node is typed.
+   *
+   * @return <code>true</code> if the values were added, <code>false</code> if the use expression
+   *         must be evaluated (nothing was added).
+   */
+  private static boolean _indexDirectUse (@NonNull final IXdmNode aNode,
+                                          @NonNull final KeyDefinition aDef,
+                                          @NonNull final XsltContext aUseCtx,
+                                          @Nullable final ICollation aCollation,
+                                          @NonNull final KeyIndexBuilder aIndex)
+  {
+    final IExpr.StepExpr aStep = aDef.getDirectUseStep ();
+    if (aStep == null || aUseCtx.getEngine ().getExpressionTraceListener () != null)
+      return false;
+    final NodeTest aTest = aStep.test ();
+    if (aStep.axis () == EAxis.ATTRIBUTE)
+    {
+      final int nCount = aNode.getAttributeCount ();
+      for (int i = 0; i < nCount; ++i)
+      {
+        final IXdmNode aAttr = aNode.getAttributeAtIndex (i);
+        if (NodeTestMatcher.matches (aTest, aAttr, ENodeKind.ATTRIBUTE))
+        {
+          if (!_isUntyped (aAttr))
+            return false;
+          final String sValue = aAttr.getValue ();
+          aIndex.add (aCollation == null ? sValue : aCollation.getCollationKey (sValue), aNode);
+          KEY_DIRECT_USES.incrementAndGet ();
+          return true;
+        }
+      }
+      // No such attribute: no key value
+      KEY_DIRECT_USES.incrementAndGet ();
+      return true;
+    }
+    final int nCount = aNode.getChildCount ();
+    // First make sure every selected child is untyped, so that nothing is added before a fallback
+    for (int i = 0; i < nCount; ++i)
+    {
+      final IXdmNode aChild = aNode.getChildAtIndex (i);
+      if (NodeTestMatcher.matches (aTest, aChild, ENodeKind.ELEMENT) && !_isUntyped (aChild))
+        return false;
+    }
+    for (int i = 0; i < nCount; ++i)
+    {
+      final IXdmNode aChild = aNode.getChildAtIndex (i);
+      if (NodeTestMatcher.matches (aTest, aChild, ENodeKind.ELEMENT))
+      {
+        final String sValue = aChild.getStringValue ();
+        aIndex.add (aCollation == null ? sValue : aCollation.getCollationKey (sValue), aNode);
+      }
+    }
+    KEY_DIRECT_USES.incrementAndGet ();
+    return true;
+  }
+
   /**
    * Add one node to a key index: for every xsl:key declaration whose match pattern matches the
    * node, the key specifier (use attribute or content) is evaluated with the node as focus and
@@ -2243,6 +2343,9 @@ public final class Engine
     for (final KeyDefinition aDef : aDefs)
     {
       if (!aDef.getMatch ().matches (aNode, aUseCtx))
+        continue;
+      // Optimisation: use="@a" or use="c" on untyped nodes reads the values without evaluating
+      if (!bComposite && _indexDirectUse (aNode, aDef, aUseCtx, aCollation, aIndex))
         continue;
       final XsltContext aFocus = aUseCtx.withFocus (aNode, 1, 1);
       final XdmSequence aValues;
@@ -2352,6 +2455,19 @@ public final class Engine
   public static long getKeyIndexFromNamesCount ()
   {
     return KEY_INDEXES_FROM_NAMES.get ();
+  }
+
+  /**
+   * Get the number of nodes whose key values were read directly.
+   *
+   * @return The number of nodes (in this JVM) whose key values a use expression
+   *         <code>@a</code> or <code>c</code> gave without being evaluated (see
+   *         {@link KeyDefinition#getDirectUseStep()}). For tests that need to know which path ran:
+   *         the index is the same either way.
+   */
+  public static long getKeyDirectUseCount ()
+  {
+    return KEY_DIRECT_USES.get ();
   }
 
   /**
@@ -2557,6 +2673,28 @@ public final class Engine
   }
 
   /**
+   * @return The nodes of a key lookup that are the top node or below it (the third argument of
+   *         <code>key()</code>); the nodes themselves if the top node is the root of the tree.
+   */
+  @NonNull
+  private static XdmSequence _getWithinTop (@NonNull final XdmSequence aNodes,
+                                            @NonNull final IXdmNode aTop,
+                                            @NonNull final IXdmNode aRoot)
+  {
+    if (aTop == aRoot)
+      return aNodes;
+    final XdmSequence.Builder aFiltered = new XdmSequence.Builder ();
+    for (final IXdmItem aItem : aNodes)
+      for (IXdmNode aCur = (IXdmNode) aItem; aCur != null; aCur = aCur.getParent ())
+        if (aCur == aTop)
+        {
+          aFiltered.add (aItem);
+          break;
+        }
+    return aFiltered.build ();
+  }
+
+  /**
    * fn:key (XSLT 3.0 section 20.2.2). In a multi-package stylesheet only the xsl:key declarations
    * of the package of the calling expression are used. The index is built on first use per key
    * name, tree root and package, and cached for the run. Values are atomised; with a non-composite
@@ -2598,8 +2736,17 @@ public final class Engine
     }
     final KeyIndex aIndex = aLookup.index ();
     final ICollation aCollation = aLookup.collation ();
-    final XdmSequence aAtoms = Atomizer.atomize (aValues);
     XdmSequence ret;
+    if (!aLookup.composite () && aValues.size () == 1 && aValues.get (0) instanceof final IXdmNode aValueNode && _isUntyped (aValueNode))
+    {
+      // Optimisation: an untyped node atomises to one string-like value, its string value, whose
+      // lookup key is the string (or its collation key), also in backwards compatible mode; no
+      // atomised sequence and no atomic value per call
+      final String sValue = aValueNode.getStringValue ();
+      ret = aIndex.find (aCollation == null ? sValue : aCollation.getCollationKey (sValue));
+      return ret == null ? XdmSequence.EMPTY : _getWithinTop (ret, aTop, aRoot);
+    }
+    final XdmSequence aAtoms = Atomizer.atomize (aValues);
     if (aLookup.composite ())
     {
       final ICommonsList <Object> aKey = new CommonsArrayList <> ();
@@ -2637,19 +2784,7 @@ public final class Engine
     }
     if (ret == null)
       return XdmSequence.EMPTY;
-    if (aTop != aRoot)
-    {
-      final XdmSequence.Builder aFiltered = new XdmSequence.Builder ();
-      for (final IXdmItem aItem : ret)
-        for (IXdmNode aCur = (IXdmNode) aItem; aCur != null; aCur = aCur.getParent ())
-          if (aCur == aTop)
-          {
-            aFiltered.add (aItem);
-            break;
-          }
-      ret = aFiltered.build ();
-    }
-    return ret;
+    return _getWithinTop (ret, aTop, aRoot);
   }
 
   /**

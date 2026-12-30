@@ -146,6 +146,8 @@ Do:
   `preceding::`/`following::` steps use the name index too.
 - **Use keys for repeated lookups**: `key('k', $v)` builds the index once per transformation (from the name index if
   the `match` ends in exact names) and returns the nodes of a value without copying.
+  `use="@a"` and `use="c"` (one exact name) are read from untyped nodes without evaluating the expression, and a
+  lookup by one untyped node (`key('k', $line/sku)`) takes its string value directly.
 - **Write code list checks as `some $c in $list satisfies $c = @code`** (or simply `@code = $list`): with one binding
   without `as`, a general comparison and an operand that does not reference the variable, phoxtrot evaluates it as
   one comparison instead of a loop over the list. A list of 64 or more items that is the same value each time (a
