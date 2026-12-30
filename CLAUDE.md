@@ -953,7 +953,11 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   concurrent runs after a safe hand-over: run-time code never writes to them, and a lazy cache in them is `volatile`
   holding a value that is never changed (as `XslElement.getInScopeNamespaces`). The document order numbering on demand
   (`compareDocumentOrder`) is deliberately unsynchronised (documented on `IXdmNode`): a tree shared between threads is
-  numbered before it is handed over. Shared static tables are private or unmodifiable (`List.of`/`Set.of`).
+  numbered before it is handed over. Shared static tables are private or unmodifiable (`List.of`/`Set.of`). The
+  lazy shared caches are tested by concurrent first use: `XPathConcurrentEvaluationTest` (`phoxtrot-xpath`) and
+  `XsltConcurrentRunsTest` (`phoxtrot-xslt`) run new compiled expressions or a new stylesheet over a new document per
+  round on 8 threads released together and compare with single-threaded results; a new lazy cache in a compiled
+  artefact or a document gets a case there.
 - When merging parallel work, check for the same mechanism implemented twice in different places (a clean git merge
   does not catch it); it happened with the XPath 1.0 compatibility conversions.
 
