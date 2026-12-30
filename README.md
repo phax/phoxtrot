@@ -348,6 +348,10 @@ v0.6.2 - work in progress
   prefixed string per node and lookup, `use="@a"` and `use="c"` read untyped nodes directly, a value with one node
   needs no list, the entries are no longer sorted (they are built in document order), and `key()` with one untyped
   node takes its string value without atomising
+* Faster template rules (suggestions S87 and S90): the calls of one `xsl:apply-templates` share one state per rule,
+  `[@a]`/`[a]` on the last step of a pattern are tested on the node without a context, the other last-step
+  predicates share one context per node across the rules of a mode, and rules whose patterns need element names the
+  document does not contain (`x//*[@y]`, as Schematron rules for other document types) are skipped for its nodes
 * Faster built-in shallow copy (suggestion S86): no sequence and no new context per child, no base URI walk to the
   root for every copied element, text copied without an intermediate node
 * Fewer temporary objects in serialisation and simple content (suggestion S89): the start tag buffers are reused,

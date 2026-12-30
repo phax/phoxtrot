@@ -131,6 +131,8 @@ Avoid:
   sibling list and hand the path back to the search.
 - **Many rules without a final name or a named parent** in one mode: each of them is tested against every node of
   the kinds it can match.
+  An exception: a rule whose steps before the last name elements the document does not contain (`x//*[@y]`,
+  `x/*`) is skipped for the whole document once a mode has at least four such rules.
 - **`xsl:apply-templates` over the whole tree once per rule group** when one walk would do (the ISO Schematron
   skeleton walks the tree once per pattern). Fewer Schematron patterns with more rules each are cheaper than many
   patterns with one rule.

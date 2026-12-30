@@ -96,6 +96,7 @@ public final class CompiledXsltPattern implements XsltPattern
   private final Set <ENodeKind> m_aNodeKinds;
   // See getParentNames; null if not every path names the parent of the node
   private final List <XdmQName> m_aParentNames;
+  private final List <List <XdmQName>> m_aRequiredElementNames;
   // See isMatchedByNodeKind
   private final boolean m_bMatchedByNodeKind;
   // See getValueConditions; empty if the pattern puts none on its nodes
@@ -197,6 +198,7 @@ public final class CompiledXsltPattern implements XsltPattern
     m_aFinalNames = m_aUnionPaths == null ? null : _getFinalNames (m_aUnionPaths);
     m_aNodeKinds = m_aUnionPaths == null ? null : _getNodeKinds (m_aUnionPaths, m_aLastSteps);
     m_aParentNames = m_aUnionPaths == null ? null : _getParentNames (m_aUnionPaths);
+    m_aRequiredElementNames = m_aUnionPaths == null ? null : _getRequiredElementNames (m_aUnionPaths);
     m_bMatchedByNodeKind = m_aUnionPaths != null && m_aNodeKinds != null && _isMatchedByNodeKind (m_aUnionPaths, m_aDirectPaths);
     m_aValueConditions = m_aUnionPaths == null ? List.of () : _getValueConditions (m_aUnionPaths, aStaticCtx);
     final Map <IExpr, AbstractCompiledExpr> aCompiled = new IdentityHashMap <> ();
@@ -434,6 +436,47 @@ public final class CompiledXsltPattern implements XsltPattern
         ret.add (aTest.name ());
     }
     return Collections.unmodifiableList (ret);
+  }
+
+  /**
+   * The exact element names of the axis steps before the last step of each path (see
+   * {@link #getRequiredElementNames()}): child, descendant, descendant-or-self and self steps with
+   * a name test without wildcard.
+   *
+   * @param aPaths
+   *        The paths of a union pattern.
+   * @return Per path the distinct names, or <code>null</code> if a path has none.
+   */
+  @Nullable
+  private static List <List <XdmQName>> _getRequiredElementNames (@NonNull final List <IExpr.PathExpr> aPaths)
+  {
+    final ICommonsList <List <XdmQName>> ret = new CommonsArrayList <> ();
+    for (final IExpr.PathExpr aPath : aPaths)
+    {
+      final List <IExpr.StepExpr> aSteps = aPath.steps ();
+      final ICommonsList <XdmQName> aNames = new CommonsArrayList <> ();
+      for (int i = 0; i < aSteps.size () - 1; ++i)
+      {
+        final IExpr.StepExpr aStep = aSteps.get (i);
+        final EAxis eAxis = aStep.axis ();
+        if (aStep.postfix () != null ||
+            (eAxis != EAxis.CHILD && eAxis != EAxis.DESCENDANT && eAxis != EAxis.DESCENDANT_OR_SELF && eAxis != EAxis.SELF))
+          continue;
+        final NodeTest aTest = aStep.test ();
+        if (aTest != null &&
+            aTest.kind () == ENodeTestKind.NAME &&
+            !aTest.anyName () &&
+            !aTest.anyNamespace () &&
+            !aTest.anyLocalName () &&
+            aTest.name () != null &&
+            !aNames.contains (aTest.name ()))
+          aNames.add (aTest.name ());
+      }
+      if (aNames.isEmpty ())
+        return null;
+      ret.add (Collections.unmodifiableList (aNames));
+    }
+    return ret.isEmpty () ? null : Collections.unmodifiableList (ret);
   }
 
   /**
@@ -815,6 +858,13 @@ public final class CompiledXsltPattern implements XsltPattern
   }
 
   @Override
+  @Nullable
+  public List <List <XdmQName>> getRequiredElementNames ()
+  {
+    return m_aRequiredElementNames;
+  }
+
+  @Override
   @NonNull
   public List <PatternValueCondition> getValueConditions ()
   {
@@ -843,7 +893,6 @@ public final class CompiledXsltPattern implements XsltPattern
   private boolean _matchesUnionPaths (@NonNull final IXdmNode aNode, @NonNull final DynamicContext aCtx)
   {
     DynamicContext aNodeCtx = null;
-    DynamicContext aFocusCtx = null;
     PatternMatcher aMatcher = null;
     for (int i = 0; i < m_aLastSteps.length; ++i)
     {
@@ -872,16 +921,13 @@ public final class CompiledXsltPattern implements XsltPattern
       }
       // Optimisation for paths with a descendant step (a//*[b]): the predicates of the last step,
       // which the search would test first, reject most nodes without allocating a search; their
-      // context (focus and current item) is created once for all paths, the context for the search
-      // only for a node they do not reject
+      // context (focus and current item) is shared by all paths and by the patterns tested with
+      // the same context, the context for the search is created only for a node they do not reject
       final PatternMatcher.LastStepPredicates aLastPreds = m_aLastStepPredicates[i];
-      if (aLastPreds != null && aNode.getParent () != null)
-      {
-        if (aFocusCtx == null)
-          aFocusCtx = aCtx.withFocusAndCurrentItem (aNode);
-        if (aLastPreds.test (aFocusCtx) == PatternMatcher.EDirectMatch.NO_MATCH)
-          continue;
-      }
+      if (aLastPreds != null &&
+          aNode.getParent () != null &&
+          aLastPreds.test (aNode, aCtx) == PatternMatcher.EDirectMatch.NO_MATCH)
+        continue;
       if (aNodeCtx == null)
         aNodeCtx = aCtx.withCurrentItem (aNode);
       if (aMatcher == null)

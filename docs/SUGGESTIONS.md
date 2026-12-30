@@ -3560,7 +3560,7 @@ Status: implemented in part (2026-12-30): text copied as text, base URI only for
 
 ### S87 - Cheaper template invocations (`dispatch`)
 
-Status: proposal.
+Status: implemented in part (2026-12-30): `XsltState.withCurrentRule` keeps up to 8 derived states; not done: the lazy `DynamicContext` of `XsltContext` (the state lives in the dynamic context, so it would change the context layout throughout), the pattern-level comparisons with literals (the value index of S83 already picks the candidate rules); the text method output goes with S85. Not measured yet.
 
 `dispatch` (one rule invocation per element in three modes) allocates 49 MB per 10,000 lines (Saxon 27 to 30 MB, Dagný 7 MB); 46 % of it is three objects per invocation: `DynamicContext.forHostCall` (18 %), `XsltContext.forCall` (13 %) and `XsltState.withCurrentRule` (14 %).
 
@@ -3598,7 +3598,7 @@ Status: implemented in part (2026-12-30): start tag buffers reused, attributes r
 
 ### S90 - Rules `p//*[q]` for names the document does not contain (Schematron `descendant`)
 
-Status: proposal.
+Status: implemented (2026-12-30): existence predicates of the last step on the node, one shared focus context per node and pattern context, rules skipped by the names of the document (`Engine._getImpossibleRules`, explain `required-names`); `XdmQName.equals` already tells different names apart by their cached hash codes, so only its call count was the cost. Not measured yet.
 
 In `descendant` (60 rules `x#//*[@y]` for absent names, one mode) Dagný needs 0.34 of phoxtrot's time and a quarter of the allocation.
 `PatternMatcher.LastStepPredicates` already tests `[@y]` before the ancestors, as Dagný does; the cost is around it: 83 % of the allocation is `DynamicContext.withFocusAndCurrentItem`, created per rule and node in `CompiledXsltPattern._matchesUnionPaths`, and `PathNode._existsInPath` plus `_selectsFromNode` are 51 % of the CPU for a one-attribute test.

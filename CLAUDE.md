@@ -831,10 +831,20 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   predicate that returns a number hands the path back to the search. One without predicates evaluates nothing and
   gets the caller's context; the context with the candidate as current item is only created for a path that needs it.
   A path with a descendant step tests the predicates of its last step first (`PatternMatcher.LastStepPredicates`,
-  child or attribute axis, no `position`/`last`/`function-lookup`), in one context with the candidate as focus and
-  current item (`DynamicContext.withFocusAndCurrentItem`) shared by the paths of the union; a predicate that
+  child or attribute axis, no `position`/`last`/`function-lookup`): an existence predicate `[@a]`/`[a]` on the node
+  without a context (`XPathEvaluator.getExistenceStep`/`isExistenceStepTrue`), the others in one context with the
+  candidate as focus and current item, shared through the run (`DynamicContext.getSharedFocusAndCurrentItem`: one
+  per pattern context and node, so by all rules of a mode tested with the same pattern context); a predicate that
   `ExprWalker.isFocusFreeBoolean` accepts by its effective boolean value (early exit), any other one by its value (a
   number hands the path to the search).
+- Rules for absent names (S90): `XsltPattern.getRequiredElementNames` gives per alternative the exact element names
+  of the steps before the last (they select elements of the node's own tree); `Mode` keeps them when at least
+  `MIN_REQUIRED_NAME_RULES` rules have some, and `Engine._findRule` skips the rules whose every alternative needs a
+  name the document of the item lacks (`_getImpossibleRules`: per mode for the last document, from the name index,
+  not with an expression trace listener; `getImpossibleRuleSetCount ()` for tests, explain `required-names`).
+  `ImpossibleRulesPropertyTest` compares with a run that has an expression trace listener.
+- `XsltState.withCurrentRule` keeps up to `RULE_STATE_CACHE_SIZE` derived states per state (not on `EMPTY`, which all
+  runs share), so the calls of one apply-templates share one state per rule.
 - Template rules: `Mode.sortRules` also builds a rule index (modes with at least `Mode.MIN_INDEXED_RULES` rules, 2
   by measurement): the rule positions by the final element/attribute names of their patterns (`getFinalNames`) and
   the positions of all other rules, these also by the node kinds their patterns can match (`XsltPattern.getNodeKinds`,

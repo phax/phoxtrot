@@ -21,6 +21,7 @@ import java.math.BigInteger;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
@@ -130,6 +131,8 @@ public final class Engine
   private static final Object NAN_KEY = new Object ();
   // The key indexes built from the name index of the document, for tests
   private static final AtomicLong KEY_INDEXES_FROM_NAMES = new AtomicLong (0);
+  // The rule sets ruled out for a document by the element names they need, for tests
+  private static final AtomicLong IMPOSSIBLE_RULE_SETS = new AtomicLong (0);
   // The key values read from the node without evaluating the use expression, for tests
   private static final AtomicLong KEY_DIRECT_USES = new AtomicLong (0);
   // The key() calls that looked up the declarations, the index and the collation themselves, for tests
@@ -526,6 +529,11 @@ public final class Engine
     }
   }
 
+  /** The rules of a mode ruled out for a document (see {@link Engine#_getImpossibleRules(Mode, IXdmItem)}). */
+  @Immutable
+  private record ImpossibleRules (@NonNull XdmDocumentNode document, boolean @Nullable [] rules)
+  {}
+
   /**
    * One key lookup that succeeded (see {@link #findKeyNodes(XsltContext, XdmQName, XdmSequence, IXdmNode)}): the key
    * name, the tree root, the static context of the caller (in a multi-package stylesheet, where it selects the package,
@@ -543,6 +551,8 @@ public final class Engine
 
   private final CompiledStylesheet m_aSheet;
   private final XsltTransformRequest m_aRequest;
+  // Per mode the rules ruled out for the last document (see _getImpossibleRules), created on first use
+  private Map <Mode, ImpossibleRules> m_aImpossibleRules;
   private final DynamicContext m_aRootDyn;
   private final DynamicContext m_aPatternDyn;
   // The resolvers of the document scopes of library packages, created on first use (see
@@ -1309,6 +1319,71 @@ public final class Engine
   }
 
   /**
+   * The rules of a mode that cannot match any node of the document of an item, because their
+   * patterns need element names the document does not contain
+   * ({@link Mode#getRequiredElementNames(int)}, decided with the name index of the document). Kept
+   * per mode for the last document. Not used with an expression trace listener (the match attempts
+   * of the rules are traced).
+   *
+   * @return Per rule position <code>true</code> for a rule that cannot match, or <code>null</code>
+   *         if no rule is ruled out (or the mode keeps no names, the item is no node of a numbered
+   *         document).
+   */
+  private boolean @Nullable [] _getImpossibleRules (@NonNull final Mode aMode, @NonNull final IXdmItem aItem)
+  {
+    if (!aMode.hasRequiredElementNames () ||
+        m_aExpressionTraceListener != null ||
+        !(aItem instanceof final IXdmNode aNode) ||
+        !(aNode.getRoot () instanceof final XdmDocumentNode aDoc))
+      return null;
+    if (m_aImpossibleRules == null)
+      m_aImpossibleRules = new IdentityHashMap <> ();
+    final ImpossibleRules aKept = m_aImpossibleRules.get (aMode);
+    if (aKept != null && aKept.document () == aDoc)
+      return aKept.rules ();
+    final int nRules = aMode.rules ().size ();
+    boolean [] ret = new boolean [nRules];
+    boolean bAny = false;
+    for (int i = 0; i < nRules; ++i)
+    {
+      final List <List <XdmQName>> aAlternatives = aMode.getRequiredElementNames (i);
+      if (aAlternatives == null)
+        continue;
+      boolean bAllLack = true;
+      for (final List <XdmQName> aNames : aAlternatives)
+      {
+        boolean bLacks = false;
+        for (final XdmQName aName : aNames)
+        {
+          // null if the tree is not numbered or the document is streamed: then nothing is known
+          final List <IXdmNode> aElements = aDoc.getElementsByName (aName);
+          if (aElements != null && aElements.isEmpty ())
+          {
+            bLacks = true;
+            break;
+          }
+        }
+        if (!bLacks)
+        {
+          bAllLack = false;
+          break;
+        }
+      }
+      if (bAllLack)
+      {
+        ret[i] = true;
+        bAny = true;
+      }
+    }
+    if (bAny)
+      IMPOSSIBLE_RULE_SETS.incrementAndGet ();
+    else
+      ret = null;
+    m_aImpossibleRules.put (aMode, new ImpossibleRules (aDoc, ret));
+    return ret;
+  }
+
+  /**
    * Find the first rule of a mode that matches an item, scanning the rules in their sorted order
    * (import precedence, then priority, then declaration order, best first; XSLT 3.0 section 6.4).
    * Only rules whose import precedence lies in the given range are considered (xsl:apply-imports),
@@ -1353,12 +1428,16 @@ public final class Engine
                                    (aMode.isFailOnMultipleMatch () ||
                                     (aMode.isWarningOnMultipleMatch () && hasMessageListener ()));
     final int [] aCandidates = aMode.getCandidateRuleIndexes (aItem);
+    // Optimisation: rules whose patterns need element names the document of the item lacks are
+    // skipped (Schematron rules for elements of other document types)
+    final boolean [] aImpossible = _getImpossibleRules (aMode, aItem);
     if (aCandidates == null)
     {
       // No rule index: every rule in order
       final int nSize = aRules.size ();
       for (int i = nStart; i < nSize; ++i)
-        if (_isRuleMatch (aMode, i, aItem, aCtx, nMinPrecedence, nMaxPrecedence, bCheckMultiple))
+        if ((aImpossible == null || !aImpossible[i]) &&
+            _isRuleMatch (aMode, i, aItem, aCtx, nMinPrecedence, nMaxPrecedence, bCheckMultiple))
           return aRules.get (i);
       return null;
     }
@@ -1378,7 +1457,8 @@ public final class Engine
         i = aCandidates[nCandidate++];
       else
         i = aParent[nParent++];
-      if (_isRuleMatch (aMode, i, aItem, aCtx, nMinPrecedence, nMaxPrecedence, bCheckMultiple))
+      if ((aImpossible == null || !aImpossible[i]) &&
+          _isRuleMatch (aMode, i, aItem, aCtx, nMinPrecedence, nMaxPrecedence, bCheckMultiple))
         return aRules.get (i);
     }
     return null;
@@ -2520,6 +2600,18 @@ public final class Engine
   public static long getKeyIndexFromNamesCount ()
   {
     return KEY_INDEXES_FROM_NAMES.get ();
+  }
+
+  /**
+   * Get the number of rule sets ruled out by the element names of documents.
+   *
+   * @return The number of times (in this JVM) rules of a mode were ruled out for a document because
+   *         it lacks element names their patterns need (see
+   *         {@link Mode#getRequiredElementNames(int)}). For tests that need to know which path ran.
+   */
+  public static long getImpossibleRuleSetCount ()
+  {
+    return IMPOSSIBLE_RULE_SETS.get ();
   }
 
   /**

@@ -777,15 +777,19 @@ final class PatternMatcher
     private final AbstractCompiledExpr [] m_aPredicates;
     // Per predicate: true if it can only be a boolean or nodes (ExprWalker.isFocusFreeBoolean)
     private final boolean [] m_aNeverNumeric;
+    // Per predicate: the step of an existence predicate ([@a], [a]), decided on the node directly
+    private final IExpr.StepExpr [] m_aExistenceSteps;
 
     LastStepPredicates (@NonNull final List <IExpr> aPredicates, @Nullable final StaticContext aStaticCtx)
     {
       m_aPredicates = new AbstractCompiledExpr [aPredicates.size ()];
       m_aNeverNumeric = new boolean [m_aPredicates.length];
+      m_aExistenceSteps = new IExpr.StepExpr [m_aPredicates.length];
       for (int i = 0; i < m_aPredicates.length; ++i)
       {
         m_aPredicates[i] = compile (aPredicates.get (i), aStaticCtx);
         m_aNeverNumeric[i] = ExprWalker.isFocusFreeBoolean (aPredicates.get (i));
+        m_aExistenceSteps[i] = XPathEvaluator.getExistenceStep (m_aPredicates[i]);
       }
     }
 
@@ -793,18 +797,35 @@ final class PatternMatcher
      * Test the predicates on a node with a parent, as the direct matcher does: with the node as context item at
      * position 1 of 1.
      *
-     * @param aFocusCtx
-     *        The context with the candidate (a node with a parent) as context item at position 1 of 1 and as
-     *        current item ({@link DynamicContext#withFocusAndCurrentItem(IXdmItem)}).
+     * @param aNode
+     *        The candidate, a node with a parent.
+     * @param aCtx
+     *        The context of the pattern; a predicate that is evaluated gets the candidate as context item at
+     *        position 1 of 1 and as current item ({@link DynamicContext#getSharedFocusAndCurrentItem(IXdmItem)}).
      * @return {@link EDirectMatch#NO_MATCH} if a predicate is false (the path cannot match the node),
      *         {@link EDirectMatch#UNDECIDED} if one returned a single number, {@link EDirectMatch#MATCH} if all are
      *         true (the search decides).
      */
     @NonNull
-    EDirectMatch test (@NonNull final DynamicContext aFocusCtx)
+    EDirectMatch test (@NonNull final IXdmNode aNode, @NonNull final DynamicContext aCtx)
     {
+      DynamicContext aFocusCtx = null;
       for (int i = 0; i < m_aPredicates.length; ++i)
       {
+        final IExpr.StepExpr aExistenceStep = m_aExistenceSteps[i];
+        if (aExistenceStep != null)
+        {
+          // Optimisation: [@a] and [a] are decided on the node, without a context and an evaluation
+          // (rules p//*[@a] for many names test every element)
+          if (!XPathEvaluator.isExistenceStepTrue (aExistenceStep, aNode))
+            return EDirectMatch.NO_MATCH;
+          continue;
+        }
+        if (aFocusCtx == null)
+        {
+          // Optimisation: shared by the rules that test the node with the same pattern context
+          aFocusCtx = aCtx.getSharedFocusAndCurrentItem (aNode);
+        }
         final AbstractCompiledExpr aPred = m_aPredicates[i];
         if (m_aNeverNumeric[i])
         {

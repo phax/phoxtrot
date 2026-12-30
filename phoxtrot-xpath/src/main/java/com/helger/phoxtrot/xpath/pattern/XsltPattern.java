@@ -150,6 +150,26 @@ public interface XsltPattern
   }
 
   /**
+   * The element names a document must contain for this pattern to match one of its nodes: per
+   * alternative (the paths of top-level unions) the exact element names of the axis steps before
+   * the last one (child, descendant, descendant-or-self and self steps with a name test without
+   * wildcard, also with predicates). Every such step selects an element of the tree of the node the
+   * path matches (the ancestors of the node, or descendants of a start expression of which the node
+   * is a descendant too), so a path one of whose names does not occur in the document of a node
+   * cannot match the node (<code>x//*[@y]</code> where the document has no <code>x</code>). A host
+   * may skip the pattern for the nodes of a document in which every alternative lacks a name.
+   *
+   * @return Per alternative the distinct names (do not modify), or <code>null</code> if an
+   *         alternative names none (or the pattern is no union of paths): then no document rules out
+   *         the pattern.
+   */
+  @Nullable
+  default List <List <XdmQName>> getRequiredElementNames ()
+  {
+    return null;
+  }
+
+  /**
    * The conditions this pattern puts on the value of an attribute or child element of the nodes it
    * matches: every alternative is a path whose last step has, as a predicate or as an operand of an
    * &lt;code&gt;and&lt;/code&gt; in a predicate, a comparison by &lt;code&gt;=&lt;/code&gt; of a single attribute or child

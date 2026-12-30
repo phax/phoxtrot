@@ -97,6 +97,8 @@ public final class PatternDirectMatchTest
                                               { "r//*[@x = ../@x]", "r//*[@x = ../@x][position() ge 1]" },
                                               { "r//*[b][@x]", "r//*[b][@x][position() ge 1]" },
                                               { "r//*[b][$n]", "r//*[b][$n][position() ge 1]" },
+                                              { "r//*[@x][. = '1']", "r//*[@x][. = '1'][position() ge 1]" },
+                                              { "r//*[. = '1'][b]", "r//*[. = '1'][b][position() ge 1]" },
                                               // "/" has a direct matcher, document-node() keeps the search
                                               { "/", "document-node()" },
                                               { "/ | b[@x]", "document-node() | b[@x][position() ge 1]" } };

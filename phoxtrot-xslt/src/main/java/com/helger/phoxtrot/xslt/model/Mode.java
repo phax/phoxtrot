@@ -67,6 +67,13 @@ public final class Mode
    * string literals for which the list gets a value index (see {@link #getCandidateRuleIndexes}).
    */
   public static final int MIN_VALUE_INDEXED_RULES = 2;
+  /**
+   * The minimum number of rules whose patterns need element names in the document (see
+   * {@link #getRequiredElementNames(int)}) for which a mode keeps them: a host checks the names
+   * once per document, which pays off for modes with many such rules (Schematron patterns with
+   * rules for elements a document type does not use).
+   */
+  public static final int MIN_REQUIRED_NAME_RULES = 4;
   // The maximum number of rule positions of all lists of one value index; a larger one is not built
   private static final int MAX_VALUE_INDEX_ENTRIES = 1 << 20;
   private static final int [] NO_RULES = new int [0];
@@ -205,6 +212,9 @@ public final class Mode
   private ICommonsMap <XdmQName, ValueIndex> m_aElementValueIndexes;
   // The unnamed rules of elements split by a value, null if they are not split
   private ValueIndex m_aUnnamedElementValueIndex;
+  // Per rule position the element names its pattern needs in the document, per alternative (see
+  // getRequiredElementNames); null if fewer than MIN_REQUIRED_NAME_RULES rules need names
+  private List <List <XdmQName>> [] m_aRequiredElementNames;
 
   /**
    * Create a mode without rules and with the default properties.
@@ -661,6 +671,50 @@ public final class Mode
                              .thenComparingInt (TemplateRule::getOrder)
                              .reversed ());
     _buildRuleIndex ();
+    _collectRequiredElementNames ();
+  }
+
+  /** Keep the element names the patterns need (see {@link #getRequiredElementNames(int)}). */
+  @SuppressWarnings ("unchecked")
+  private void _collectRequiredElementNames ()
+  {
+    final int nRules = m_aRules.size ();
+    final List <List <XdmQName>> [] aNames = new List [nRules];
+    int nWithNames = 0;
+    for (int i = 0; i < nRules; ++i)
+    {
+      aNames[i] = m_aRules.get (i).getPattern ().pattern ().getRequiredElementNames ();
+      if (aNames[i] != null)
+        nWithNames++;
+    }
+    m_aRequiredElementNames = nWithNames >= MIN_REQUIRED_NAME_RULES ? aNames : null;
+  }
+
+  /**
+   * Check whether the mode keeps the element names its patterns need.
+   *
+   * @return <code>true</code> if at least {@link #MIN_REQUIRED_NAME_RULES} rules have patterns that
+   *         need element names in the document (see {@link #getRequiredElementNames(int)}).
+   */
+  public boolean hasRequiredElementNames ()
+  {
+    return m_aRequiredElementNames != null;
+  }
+
+  /**
+   * The element names a document must contain for the pattern of a rule to match one of its nodes
+   * ({@link XsltPattern#getRequiredElementNames()}), kept only by a mode for which
+   * {@link #hasRequiredElementNames()} is <code>true</code>.
+   *
+   * @param nRule
+   *        The position of the rule in {@link #rules()}.
+   * @return Per alternative of the pattern the names, or <code>null</code> if the pattern can match
+   *         in any document or the mode keeps no names.
+   */
+  @Nullable
+  public List <List <XdmQName>> getRequiredElementNames (final int nRule)
+  {
+    return m_aRequiredElementNames == null ? null : m_aRequiredElementNames[nRule];
   }
 
   /**
@@ -948,6 +1002,20 @@ public final class Mode
       aRuleNode.setAttribute ("priority", Double.toString (aRule.getPriority ()));
       aRuleNode.setAttribute ("precedence", Integer.toString (aRule.getPrecedence ()));
       _explainIndex (i, aRuleNode);
+      final List <List <XdmQName>> aRequired = getRequiredElementNames (i);
+      if (aRequired != null)
+      {
+        // Skipped for the nodes of a document that lacks a name of every alternative
+        final ICommonsList <String> aAlternatives = new CommonsArrayList <> ();
+        for (final List <XdmQName> aNames : aRequired)
+        {
+          final ICommonsList <String> aParts = new CommonsArrayList <> ();
+          for (final XdmQName aName : aNames)
+            aParts.add (aName.getEQName ());
+          aAlternatives.add (String.join (" ", aParts));
+        }
+        aRuleNode.setAttribute ("required-names", String.join (" | ", aAlternatives));
+      }
       aRule.getPattern ().pattern ().explain (aRuleNode);
       aTemplateExplainer.accept (aRule.getTemplate (), aRuleNode);
     }

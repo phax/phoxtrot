@@ -743,6 +743,43 @@ public final class XPathEvaluator
   }
 
   /**
+   * Get the step of an existence predicate, <code>[@a]</code> or <code>[a]</code>: a single
+   * attribute or child step with a name test and without predicates, whose effective boolean value
+   * on a node is whether the node has such an attribute or child element (see
+   * {@link #isExistenceStepTrue(IExpr.StepExpr, IXdmNode)}).
+   *
+   * @param aPredicate
+   *        The compiled predicate.
+   * @return The step, or <code>null</code> for any other predicate.
+   */
+  public static IExpr.@Nullable StepExpr getExistenceStep (@NonNull final AbstractCompiledExpr aPredicate)
+  {
+    return _getExistenceStep (aPredicate);
+  }
+
+  /**
+   * Decide an existence predicate (see {@link #getExistenceStep(AbstractCompiledExpr)}) on a node
+   * as its focus: without a context, a sequence or the evaluation of the path.
+   *
+   * @param aStep
+   *        The step of the predicate.
+   * @param aNode
+   *        The node.
+   * @return <code>true</code> if the node has an attribute or child element that passes the test of
+   *         the step.
+   */
+  public static boolean isExistenceStepTrue (final IExpr.@NonNull StepExpr aStep, @NonNull final IXdmNode aNode)
+  {
+    if (aStep.axis () == EAxis.ATTRIBUTE)
+      return _findAttribute (aNode, aStep.test ()) != null;
+    final int nCount = aNode.getChildCount ();
+    for (int i = 0; i < nCount; ++i)
+      if (NodeTestMatcher.matches (aStep.test (), aNode.getChildAtIndex (i), ENodeKind.ELEMENT))
+        return true;
+    return false;
+  }
+
+  /**
    * Test an existence predicate (see {@link #_getExistenceStep(AbstractCompiledExpr)}) for one
    * candidate: a node passes if it has an attribute or child element that passes the name test;
    * anything else goes through the generic evaluation (which raises the error of a path over an
@@ -757,13 +794,7 @@ public final class XPathEvaluator
   {
     if (!(aItem instanceof final IXdmNode aNode))
       return _isPredicateTrue (aPredicate, aItem, nPosition, nSize, aCtx);
-    if (aStep.axis () == EAxis.ATTRIBUTE)
-      return _findAttribute (aNode, aStep.test ()) != null;
-    final int nCount = aNode.getChildCount ();
-    for (int i = 0; i < nCount; ++i)
-      if (NodeTestMatcher.matches (aStep.test (), aNode.getChildAtIndex (i), ENodeKind.ELEMENT))
-        return true;
-    return false;
+    return isExistenceStepTrue (aStep, aNode);
   }
 
   /**

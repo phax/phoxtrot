@@ -76,6 +76,11 @@ public final class DynamicContext
     private BiFunction <DynamicContext, XdmQName, XdmSequence> m_aGlobalVariableResolver = null;
     private Map <Object, Object> m_aMemo = null;
     private IXdmItem m_aLoopFocus = null;
+    // The last context given by getSharedFocusAndCurrentItem, with the context and item it was
+    // derived from
+    private DynamicContext m_aSharedFocusBase = null;
+    private IXdmItem m_aSharedFocusItem = null;
+    private DynamicContext m_aSharedFocus = null;
   }
 
   /** The token of a variable that is not bound locally (see {@link #getVariableToken(XdmQName)}). */
@@ -277,6 +282,30 @@ public final class DynamicContext
   public DynamicContext withFocusAndCurrentItem (@NonNull final IXdmItem aItem)
   {
     return new DynamicContext (m_aStatic, m_aRun, aItem, aItem, 1, 1, m_aHostState, m_aVars, m_aFrame);
+  }
+
+  /**
+   * Get a context as {@link #withFocusAndCurrentItem(IXdmItem)} creates it, shared by the calls of
+   * one run with the same context and item in a row: the template rules of a mode that test the
+   * same node with the same pattern context (XSLT pattern pre-tests) create it once instead of once
+   * per rule. Contexts are immutable apart from the frame, which the shared context has in common
+   * with this one anyway.
+   *
+   * @param aItem
+   *        The context item and current item.
+   * @return A context with the item as context item at position 1 of 1 and as current item.
+   */
+  @NonNull
+  public DynamicContext getSharedFocusAndCurrentItem (@NonNull final IXdmItem aItem)
+  {
+    final RunState aRun = m_aRun;
+    if (aRun.m_aSharedFocusBase == this && aRun.m_aSharedFocusItem == aItem)
+      return aRun.m_aSharedFocus;
+    final DynamicContext ret = withFocusAndCurrentItem (aItem);
+    aRun.m_aSharedFocusBase = this;
+    aRun.m_aSharedFocusItem = aItem;
+    aRun.m_aSharedFocus = ret;
+    return ret;
   }
 
   /**

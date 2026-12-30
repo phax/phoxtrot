@@ -45,6 +45,14 @@ public final class XsltState
   /** A state with nothing set. */
   public static final XsltState EMPTY = new XsltState (null, null, null, null, null);
 
+  /** A state derived by {@link XsltState#withCurrentRule(TemplateRule, Mode)}, with its rule and mode. */
+  @Immutable
+  private record RuleState (@Nullable TemplateRule rule, @Nullable Mode mode, @NonNull XsltState state)
+  {}
+
+  /** The number of states derived for other rules that a state keeps. */
+  private static final int RULE_STATE_CACHE_SIZE = 8;
+
   @Immutable
   private record Tunnel (@NonNull XdmQName name, @NonNull XdmSequence value, @Nullable Tunnel next)
   {}
@@ -62,6 +70,10 @@ public final class XsltState
   private volatile XsltState m_aFunctionCallState;
   // The state at the start of a template invoked in this state, computed on first use; immutable
   private volatile XsltState m_aTemplateCallState;
+  // The states derived by withCurrentRule for other rules, at most RULE_STATE_CACHE_SIZE, in the
+  // order they were derived (never kept by EMPTY, which all runs share: it would keep their
+  // stylesheets); an immutable array replaced as a whole
+  private volatile RuleState [] m_aRuleStates;
 
   private XsltState (@Nullable final TemplateRule aCurrentRule,
                      @Nullable final Mode aCurrentMode,
@@ -194,7 +206,28 @@ public final class XsltState
     // "@*|node()" of a Schematron pattern) keeps its state
     if (aRule == m_aCurrentRule && aMode == m_aCurrentMode)
       return this;
-    return new XsltState (aRule, aMode, m_aTunnel, m_aRegexGroups, m_aSlots);
+    if (this == EMPTY)
+      return new XsltState (aRule, aMode, m_aTunnel, m_aRegexGroups, m_aSlots);
+    // Optimisation: the calls of one xsl:apply-templates start from the same state, and the rules
+    // they invoke are few, so the derived states are kept (one state per rule instead of one per
+    // call)
+    final RuleState [] aCache = m_aRuleStates;
+    if (aCache != null)
+      for (final RuleState aEntry : aCache)
+        if (aEntry.rule () == aRule && aEntry.mode () == aMode)
+          return aEntry.state ();
+    final XsltState ret = new XsltState (aRule, aMode, m_aTunnel, m_aRegexGroups, m_aSlots);
+    // A full cache stays as it is: with many rules, copying it per call would cost more than it saves
+    final int nCached = aCache == null ? 0 : aCache.length;
+    if (nCached < RULE_STATE_CACHE_SIZE)
+    {
+      final RuleState [] aNew = new RuleState [nCached + 1];
+      if (nCached > 0)
+        System.arraycopy (aCache, 0, aNew, 0, nCached);
+      aNew[nCached] = new RuleState (aRule, aMode, ret);
+      m_aRuleStates = aNew;
+    }
+    return ret;
   }
 
   /**
