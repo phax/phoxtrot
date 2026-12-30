@@ -97,4 +97,53 @@ public final class XsdCommandTest
     assertEquals (_output (aResult), PhoxtrotCli.EXIT_ERROR, aResult.exitCode ());
     assertTrue (aResult.err (), aResult.err ().contains ("The schema is invalid"));
   }
+
+  @Test
+  public void testMissingSchema ()
+  {
+    CliResult aResult = CliRunner.run ("xsd", "check", BASIC + "does-not-exist.xsd");
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_ERROR, aResult.exitCode ());
+    assertTrue (aResult.err (), aResult.err ().contains ("A schema document cannot be read"));
+
+    aResult = CliRunner.run ("xsd", "validate", "--xsd", BASIC + "does-not-exist.xsd", BASIC + "invoice.xml");
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_ERROR, aResult.exitCode ());
+    assertTrue (aResult.err (), aResult.err ().contains ("A schema document cannot be read"));
+  }
+
+  @Test
+  public void testValidateUsageErrors ()
+  {
+    CliResult aResult = CliRunner.run ("xsd",
+                                       "validate",
+                                       "--max-errors",
+                                       "-1",
+                                       "--xsd",
+                                       BASIC + "invoice.xsd",
+                                       BASIC + "invoice.xml");
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_USAGE, aResult.exitCode ());
+    assertTrue (aResult.err (), aResult.err ().contains ("--max-errors must not be negative"));
+
+    aResult = CliRunner.run ("xsd",
+                             "validate",
+                             "--xsd-version",
+                             "2.0",
+                             "--xsd",
+                             BASIC + "invoice.xsd",
+                             BASIC + "invoice.xml");
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_USAGE, aResult.exitCode ());
+  }
+
+  @Test
+  public void testValidateAllValid ()
+  {
+    final CliResult aResult = CliRunner.run ("xsd",
+                                             "validate",
+                                             "--xsd-version",
+                                             "1.1",
+                                             "--xsd",
+                                             BASIC + "invoice.xsd",
+                                             BASIC + "invoice.xml");
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_OK, aResult.exitCode ());
+    assertTrue (aResult.out (), aResult.out ().contains ("1 document(s) are valid"));
+  }
 }

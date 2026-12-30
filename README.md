@@ -530,6 +530,8 @@ v0.6.2 - work in progress
   * Casting: a duration overflow is FODT0002, a value that no member type of `xs:numeric` accepts FORG0001
   * The case variants of the regex `i` flag follow F&O 3.1 section 5.6.2 (`matches('ı', 'i', 'i')` is true);
     back-references with the `i` flag still compare as `java.util.regex` does
+* Build: `mvn install -Pcoverage` measures the test coverage with JaCoCo and fails a module below 80% of the
+  instructions (all modules except the W3C conformance harnesses); more tests for the command line client
 
 v0.6.1 - 2026-12-11
 * Faster template rule matching (suggestion S69): the direct pattern matcher no longer tests the last step twice,

@@ -345,4 +345,170 @@ public final class XsltCommandTest
     assertEquals (aResult.out () + aResult.err (), PhoxtrotCli.EXIT_FAILURE, aResult.exitCode ());
     assertTrue (aResult.err (), aResult.err ().contains ("XPST0008"));
   }
+
+  @Test
+  public void testStaticParams () throws IOException
+  {
+    final Path aXsl = _write ("static.xsl",
+                              "<xsl:stylesheet version='3.0' xmlns:xsl='http://www.w3.org/1999/XSL/Transform'>" +
+                                            "<xsl:param name='p' static='yes' select='1'/>" +
+                                            "<xsl:output method='text'/>" +
+                                            "<xsl:template name='xsl:initial-template'><xsl:value-of select='$p'/></xsl:template>" +
+                                            "</xsl:stylesheet>");
+    CliResult aResult = CliRunner.run ("xslt", "run", "-q", "--static-param", "p=7", "-s", aXsl.toString (), "--initial-template");
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_OK, aResult.exitCode ());
+    assertEquals ("7", aResult.out ());
+
+    for (final String sCmd : new String [] { "check", "explain" })
+    {
+      aResult = CliRunner.run ("xslt", sCmd, "--static-param", "p", aXsl.toString ());
+      assertEquals (_output (aResult), PhoxtrotCli.EXIT_USAGE, aResult.exitCode ());
+      assertTrue (aResult.err (), aResult.err ().contains ("is not of the form NAME=VALUE"));
+    }
+    aResult = CliRunner.run ("xslt", "run", "--static-param", "p", "-s", aXsl.toString (), "--initial-template");
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_USAGE, aResult.exitCode ());
+  }
+
+  @Test
+  public void testExplainNotWellFormed () throws IOException
+  {
+    final Path aXsl = _write ("bad.xsl", "<xsl:stylesheet");
+    final CliResult aResult = CliRunner.run ("xslt", "explain", aXsl.toString ());
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_FAILURE, aResult.exitCode ());
+    assertTrue (aResult.err (), aResult.err ().contains ("XTSE0010: The stylesheet is not well-formed"));
+  }
+
+  @Test
+  public void testRunNotWellFormed () throws IOException
+  {
+    final Path aBad = _write ("bad.xml", "<a>");
+    CliResult aResult = CliRunner.run ("xslt", "run", "-s", aBad.toString (), BASIC + "invoice.xml");
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_FAILURE, aResult.exitCode ());
+    assertTrue (aResult.err (), aResult.err ().contains ("XTSE0010: The stylesheet is not well-formed"));
+
+    aResult = CliRunner.run ("xslt", "run", "-s", BASIC + "invoice-to-html.xsl", aBad.toString ());
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_ERROR, aResult.exitCode ());
+    assertTrue (aResult.err (), aResult.err ().contains ("The source document cannot be read"));
+  }
+
+  @Test
+  public void testRunParamErrors ()
+  {
+    CliResult aResult = CliRunner.run ("xslt", "run", "-p", "a", "-s", BASIC + "invoice-to-html.xsl", BASIC + "invoice.xml");
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_USAGE, aResult.exitCode ());
+    assertTrue (aResult.err (), aResult.err ().contains ("is not of the form NAME=VALUE"));
+
+    aResult = CliRunner.run ("xslt", "run", "--xparam", "a", "-s", BASIC + "invoice-to-html.xsl", BASIC + "invoice.xml");
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_USAGE, aResult.exitCode ());
+    assertTrue (aResult.err (), aResult.err ().contains ("is not of the form NAME=XPATH"));
+
+    aResult = CliRunner.run ("xslt", "run", "-p", "1a=b", "-s", BASIC + "invoice-to-html.xsl", BASIC + "invoice.xml");
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_USAGE, aResult.exitCode ());
+  }
+
+  @Test
+  public void testRunXParamWithSource () throws IOException
+  {
+    final Path aXsl = _write ("xparam.xsl",
+                              "<xsl:stylesheet version='3.0' xmlns:xsl='http://www.w3.org/1999/XSL/Transform'>" +
+                                            "<xsl:param name='n'/>" +
+                                            "<xsl:output method='text'/>" +
+                                            "<xsl:template match='/'><xsl:value-of select='$n'/></xsl:template>" +
+                                            "<xsl:template match='/' mode='m'>m<xsl:value-of select='$n'/></xsl:template>" +
+                                            "</xsl:stylesheet>");
+    final Path aXml = _write ("in.xml", "<r><a/><a/><a/></r>");
+    CliResult aResult = CliRunner.run ("xslt", "run", "-q", "--xparam", "n=count(//a)", "-s", aXsl.toString (), aXml.toString ());
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_OK, aResult.exitCode ());
+    assertEquals ("3", aResult.out ());
+
+    aResult = CliRunner.run ("xslt",
+                             "run",
+                             "-q",
+                             "--initial-mode",
+                             "m",
+                             "--xparam",
+                             "n=count(//a)",
+                             "-s",
+                             aXsl.toString (),
+                             aXml.toString ());
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_OK, aResult.exitCode ());
+    assertEquals ("m3", aResult.out ());
+  }
+
+  @Test
+  public void testRunMaxSteps () throws IOException
+  {
+    final Path aXsl = _write ("loop.xsl",
+                              "<xsl:stylesheet version='3.0' xmlns:xsl='http://www.w3.org/1999/XSL/Transform'>" +
+                                          "<xsl:output method='text'/>" +
+                                          "<xsl:template name='xsl:initial-template'>" +
+                                          "<xsl:for-each select='1 to 100000'><xsl:value-of select='.'/></xsl:for-each>" +
+                                          "</xsl:template>" +
+                                          "</xsl:stylesheet>");
+    final CliResult aResult = CliRunner.run ("xslt", "run", "-q", "--max-steps", "100", "-s", aXsl.toString (), "--initial-template");
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_FAILURE, aResult.exitCode ());
+  }
+
+  @Test
+  public void testTraceNamedTemplatesAndInstructions () throws IOException
+  {
+    final Path aXsl = _write ("trace.xsl",
+                              "<xsl:stylesheet version='3.0' xmlns:xsl='http://www.w3.org/1999/XSL/Transform'>" +
+                                           "<xsl:output method='text'/>" +
+                                           "<xsl:template name='xsl:initial-template'>" +
+                                           "<xsl:call-template name='inner'/>" +
+                                           "<xsl:apply-templates select='1' mode='m'/>" +
+                                           "</xsl:template>" +
+                                           "<xsl:template name='inner'><xsl:message>hello</xsl:message><xsl:value-of select='1'/></xsl:template>" +
+                                           "<xsl:template match='.' mode='m'>x</xsl:template>" +
+                                           "</xsl:stylesheet>");
+    final CliResult aResult = CliRunner.run ("xslt",
+                                             "run",
+                                             "-q",
+                                             "--trace-instructions",
+                                             "-s",
+                                             aXsl.toString (),
+                                             "--initial-template");
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_OK, aResult.exitCode ());
+    assertTrue (aResult.err (), aResult.err ().contains ("[trace] template name=xsl:initial-template"));
+    assertTrue (aResult.err (), aResult.err ().contains ("template name=inner"));
+    assertTrue (aResult.err (), aResult.err ().contains ("xsl:value-of"));
+    assertTrue (aResult.err (), aResult.err ().contains (" mode=m for "));
+    assertTrue (aResult.err (), aResult.err ().contains ("[xsl:message] "));
+    assertTrue (aResult.err (), aResult.err ().contains (": hello"));
+  }
+
+  @Test
+  public void testModeWarning () throws IOException
+  {
+    final Path aXsl = _write ("warn.xsl",
+                              "<xsl:stylesheet version='3.0' xmlns:xsl='http://www.w3.org/1999/XSL/Transform'>" +
+                                          "<xsl:mode on-no-match='shallow-skip' warning-on-no-match='yes'/>" +
+                                          "<xsl:output method='text'/>" +
+                                          "</xsl:stylesheet>");
+    final Path aXml = _write ("in.xml", "<r/>");
+    final CliResult aResult = CliRunner.run ("xslt", "run", "-q", "-s", aXsl.toString (), aXml.toString ());
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_OK, aResult.exitCode ());
+    assertTrue (aResult.err (), aResult.err ().contains ("[warning] "));
+  }
+
+  @Test
+  public void testUnparsedTextAccess () throws IOException
+  {
+    _write ("other/data.txt", "secret");
+    final Path aXsl = _write ("main/text.xsl",
+                              "<xsl:stylesheet version='3.0' xmlns:xsl='http://www.w3.org/1999/XSL/Transform'>" +
+                                               "<xsl:output method='text'/>" +
+                                               "<xsl:template name='xsl:initial-template'>" +
+                                               "<xsl:value-of select=\"unparsed-text-available('../other/data.txt'), unparsed-text-available('../other/missing.txt')\"/>" +
+                                               "</xsl:template>" +
+                                               "</xsl:stylesheet>");
+    CliResult aResult = CliRunner.run ("xslt", "run", "-q", "-s", aXsl.toString (), "--initial-template");
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_OK, aResult.exitCode ());
+    assertEquals ("false false", aResult.out ());
+
+    aResult = CliRunner.run ("xslt", "run", "-q", "-s", aXsl.toString (), "--initial-template", "--allow-file-access");
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_OK, aResult.exitCode ());
+    assertEquals ("true false", aResult.out ());
+  }
 }

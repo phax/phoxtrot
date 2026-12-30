@@ -211,4 +211,94 @@ public final class XPathCommandTest
     assertEquals (_output (aResult), PhoxtrotCli.EXIT_FAILURE, aResult.exitCode ());
     assertTrue (aResult.err (), aResult.err ().contains ("XPST0003"));
   }
+
+  @Test
+  public void testUsageErrors ()
+  {
+    // No expression at all
+    for (final String sCmd : new String [] { "check", "eval", "explain", "streamability" })
+    {
+      final CliResult aResult = CliRunner.run ("xpath", sCmd);
+      assertEquals (sCmd + ": " + _output (aResult), PhoxtrotCli.EXIT_USAGE, aResult.exitCode ());
+      assertTrue (aResult.err (), aResult.err ().contains ("At least one expression or --file is required"));
+    }
+
+    // Namespace binding without URI
+    CliResult aResult = CliRunner.run ("xpath", "check", "--ns", "inv", "1");
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_USAGE, aResult.exitCode ());
+    assertTrue (aResult.err (), aResult.err ().contains ("is not of the form PREFIX=URI"));
+
+    // A context item type that is no item type
+    aResult = CliRunner.run ("xpath", "check", "--context-type", "empty-sequence()", "1");
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_USAGE, aResult.exitCode ());
+    assertTrue (aResult.err (), aResult.err ().contains ("is no item type"));
+
+    // A context item type that is no sequence type
+    aResult = CliRunner.run ("xpath", "check", "--context-type", "1 +", "1");
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_USAGE, aResult.exitCode ());
+
+    // Variables without value
+    aResult = CliRunner.run ("xpath", "eval", "--var", "a", "$a");
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_USAGE, aResult.exitCode ());
+    assertTrue (aResult.err (), aResult.err ().contains ("is not of the form NAME=VALUE"));
+    aResult = CliRunner.run ("xpath", "eval", "--xvar", "a", "$a");
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_USAGE, aResult.exitCode ());
+    assertTrue (aResult.err (), aResult.err ().contains ("is not of the form NAME=XPATH"));
+    aResult = CliRunner.run ("xpath", "eval", "--xvar", "a=1 +", "$a");
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_USAGE, aResult.exitCode ());
+
+    // Invalid variable names
+    aResult = CliRunner.run ("xpath", "explain", "--declare", "1a", "$a");
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_USAGE, aResult.exitCode ());
+    aResult = CliRunner.run ("xpath", "streamability", "--declare", "1a", "$a");
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_USAGE, aResult.exitCode ());
+  }
+
+  @Test
+  public void testXsltFunctions ()
+  {
+    CliResult aResult = CliRunner.run ("xpath", "check", "current()");
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_FAILURE, aResult.exitCode ());
+
+    aResult = CliRunner.run ("xpath", "check", "--xslt-functions", "current()");
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_OK, aResult.exitCode ());
+
+    aResult = CliRunner.run ("xpath", "explain", "--xslt-functions", "key('k', 'v')");
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_OK, aResult.exitCode ());
+
+    aResult = CliRunner.run ("xpath", "streamability", "--xslt-functions", "current()/@a");
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_OK, aResult.exitCode ());
+  }
+
+  @Test
+  public void testStreamabilityVariables ()
+  {
+    CliResult aResult = CliRunner.run ("xpath", "streamability", "--streamed-var", "s", "--declare", "g", "count($g)", "$s/@a");
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_OK, aResult.exitCode ());
+
+    // A syntax error
+    aResult = CliRunner.run ("xpath", "streamability", "count(");
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_FAILURE, aResult.exitCode ());
+    assertTrue (aResult.err (), aResult.err ().contains ("XPST0003"));
+  }
+
+  @Test
+  public void testEvalMaxSteps ()
+  {
+    final CliResult aResult = CliRunner.run ("xpath", "eval", "--max-steps", "10", "count(for $i in 1 to 1000 return $i)");
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_FAILURE, aResult.exitCode ());
+    assertTrue (aResult.err (), aResult.err ().contains ("XPDY0130"));
+  }
+
+  @Test
+  public void testEvalBrokenContext ()
+  {
+    final CliResult aResult = CliRunner.run ("xpath", "eval", "-c", BASIC + "broken.xsl", "1");
+    // broken.xsl is well-formed, so the expression runs
+    assertEquals (_output (aResult), PhoxtrotCli.EXIT_OK, aResult.exitCode ());
+
+    final CliResult aResult2 = CliRunner.run ("xpath", "eval", "-c", BASIC + "total-check.xpath", "1");
+    assertEquals (_output (aResult2), PhoxtrotCli.EXIT_ERROR, aResult2.exitCode ());
+    assertTrue (aResult2.err (), aResult2.err ().contains ("The context document cannot be read"));
+  }
 }
