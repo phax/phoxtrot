@@ -188,6 +188,66 @@ public final class XsltTransformToTest
             true);
   }
 
+  /**
+   * With include-content-type (the default) the head element is written as a whole once it is
+   * complete, everything else is drained.
+   */
+  @Test
+  public void testHtmlContentTypeDrained ()
+  {
+    final String sHtml = _check (XsltTestHelper.SHEET +
+                                 "<xsl:output method='html' indent='no'/>" +
+                                 "<xsl:template match='/'><html><head><title>t</title><xsl:for-each select='//rec'><link id='{@id}'/></xsl:for-each></head>" +
+                                 "<body><xsl:for-each select='//rec'><div><xsl:value-of select='v'/></div></xsl:for-each></body></html></xsl:template>" +
+                                 XsltTestHelper.END,
+                                 SOURCE,
+                                 true);
+    assertTrue (sHtml, sHtml.contains ("<head><meta http-equiv=\"Content-Type\" content=\"text/html; charset=UTF-8\"><title>t</title>"));
+    // An existing Content-Type meta element is rewritten, a head in upper case is a head too
+    final String sMeta = _check (XsltTestHelper.SHEET +
+                                 "<xsl:output method='html' indent='no' version='4.01'/>" +
+                                 "<xsl:template match='/'><HTML><HEAD><meta http-equiv='content-type' content='x'/><title>t</title></HEAD><body/></HTML></xsl:template>" +
+                                 XsltTestHelper.END,
+                                 SOURCE,
+                                 true);
+    assertTrue (sMeta, sMeta.contains ("content=\"text/html; charset=UTF-8\""));
+    _check (XsltTestHelper.SHEET +
+            "<xsl:output method='xhtml' indent='no'/>" +
+            "<xsl:template match='/'><html xmlns='http://www.w3.org/1999/xhtml'><head><title>t</title></head><body><p>x</p></body></html></xsl:template>" +
+            XsltTestHelper.END,
+            SOURCE,
+            true);
+    // A head at the top level and one with a namespace the html method does not treat as HTML
+    _check (XsltTestHelper.SHEET +
+            "<xsl:output method='html' indent='no'/>" +
+            "<xsl:template match='/'><head><title>t</title></head><x:head xmlns:x='urn:x'><b/></x:head></xsl:template>" +
+            XsltTestHelper.END,
+            SOURCE,
+            true);
+    // The serializer raises the html content errors on the drained path too
+    assertEquals ("SERE0014",
+                  _errorCode (XsltTestHelper.SHEET +
+                              "<xsl:output method='html' indent='no' version='4.01'/>" +
+                              "<xsl:template name='xsl:initial-template'><html><head><title>&#x85;</title></head></html></xsl:template>" +
+                              XsltTestHelper.END,
+                              null,
+                              new StringWriter ()));
+    assertEquals ("SERE0014",
+                  _errorCode (XsltTestHelper.SHEET +
+                              "<xsl:output method='html' indent='no' version='4.01'/>" +
+                              "<xsl:template name='xsl:initial-template'><html><body a='&#x9F;'/></html></xsl:template>" +
+                              XsltTestHelper.END,
+                              null,
+                              new StringWriter ()));
+    // Top-level text, on both paths
+    final String sTopText = XsltTestHelper.SHEET +
+                            "<xsl:output method='html' indent='no' version='4.01'/>" +
+                            "<xsl:template name='xsl:initial-template'>a&#x7F;<b/></xsl:template>" +
+                            XsltTestHelper.END;
+    assertEquals ("SERE0014", XsltTestHelper.errorCode (sTopText, null));
+    assertEquals ("SERE0014", _errorCode (sTopText, null, new StringWriter ()));
+  }
+
   @Test
   public void testParametersDrained ()
   {
@@ -231,7 +291,7 @@ public final class XsltTransformToTest
     final String sBody = "<xsl:template match='/'><out><xsl:copy-of select='//rec'/>text</out></xsl:template>";
     // No method: it is only known from the result
     _check (XsltTestHelper.SHEET + sBody + XsltTestHelper.END, SOURCE, false);
-    // html with the Content-Type meta element (the default)
+    // html with indentation (the default)
     _check (XsltTestHelper.SHEET +
             "<xsl:output method='html'/>" +
             "<xsl:template match='/'><html><head><title>t</title></head><body/></html></xsl:template>" +

@@ -286,6 +286,8 @@ final class MarkupWriter
   private final boolean m_bHtml;
   private final boolean m_bXhtml;
   private final boolean m_bHtml5;
+  // The html method below HTML5 refuses the characters #x7F-#x9F in text and attribute values (SERE0014)
+  private final boolean m_bCheckHtmlC1;
   private final boolean m_bXml11;
   private final boolean m_bIndent;
   // Text and attribute values need neither the character map nor Unicode normalisation
@@ -346,6 +348,7 @@ final class MarkupWriter
     m_bHtml = SerializationParams.METHOD_HTML.equals (sMethod);
     m_bXhtml = SerializationParams.METHOD_XHTML.equals (sMethod);
     m_bHtml5 = (m_bHtml || m_bXhtml) && _getHtmlVersion (aParams, m_bHtml).compareTo (BigDecimal.valueOf (5)) >= 0;
+    m_bCheckHtmlC1 = m_bHtml && _isBelowHtml5 (aParams);
     m_bXml11 = !m_bHtml && aParams.isXml11 ();
     m_bIndent = aParams.isIndent ();
     m_bDirectEscape = !aParams.hasCharacterMap () && "none".equals (aParams.getNormalizationForm ());
@@ -403,6 +406,46 @@ final class MarkupWriter
    *        <code>true</code> for the html method.
    * @return The HTML version.
    */
+  /**
+   * @return <code>true</code> if the requested HTML version of the html method is below 5.0 for the
+   *         content check SERE0014: the html-version parameter, else the version parameter; a
+   *         version that is no decimal number counts as below 5.0, no version at all as HTML5 (the
+   *         reading of the former tree check, which differs from the default of
+   *         {@link #_getHtmlVersion(SerializationParams, boolean)}).
+   */
+  private static boolean _isBelowHtml5 (@NonNull final SerializationParams aParams)
+  {
+    BigDecimal aVersion = aParams.getHtmlVersion ();
+    if (aVersion == null && aParams.getVersion () != null)
+      try
+      {
+        aVersion = new BigDecimal (aParams.getVersion ().trim ());
+      }
+      catch (final NumberFormatException ex)
+      {
+        return true;
+      }
+    return aVersion != null && aVersion.compareTo (BigDecimal.valueOf (5)) < 0;
+  }
+
+  /**
+   * Raise SERE0014 for a text or attribute value of the html method below HTML5 with a character
+   * in #x7F-#x9F (Serialization 3.1 section 7.3).
+   *
+   * @throws XPathException
+   *         SERE0014
+   */
+  private void _checkHtmlC1 (@NonNull final String s)
+  {
+    if (m_bCheckHtmlC1)
+      for (int i = 0; i < s.length (); ++i)
+      {
+        final char c = s.charAt (i);
+        if (c >= 0x7F && c <= 0x9F)
+          throw new XPathException ("SERE0014", "The html output method cannot write a character in #x7F-#x9F");
+      }
+  }
+
   @NonNull
   private static BigDecimal _getHtmlVersion (@NonNull final SerializationParams aParams, final boolean bHtmlMethod)
   {
@@ -1018,7 +1061,7 @@ final class MarkupWriter
    *         case-insensitively) in the XHTML namespace, or with the html method also in no
    *         namespace.
    */
-  private boolean _isHead (@Nullable final IXdmNode aNode)
+  boolean isHead (@Nullable final IXdmNode aNode)
   {
     return aNode != null &&
            aNode.getKind () == ENodeKind.ELEMENT &&
@@ -1125,7 +1168,7 @@ final class MarkupWriter
     final boolean bHtmlElement = _isHtmlElement (aElement);
     final boolean bFixContentType = (m_bHtml || m_bXhtml) &&
                                     m_aParams.isIncludeContentType () &&
-                                    _isHead (aElement.getParent ()) &&
+                                    isHead (aElement.getParent ()) &&
                                     _isContentTypeMeta (aElement);
     final StringBuilder aAttrs = m_aStartTagAttrs;
     aAttrs.setLength (0);
@@ -1145,6 +1188,7 @@ final class MarkupWriter
         sAttrQName = _getPrefix (aAttrName, true, aDecls) + ":" + aAttrName.localName ();
       _checkName (sAttrQName);
       final String sValue = aAttr.getValue ();
+      _checkHtmlC1 (sValue);
       final String sAttrLC = bHtmlRules ? aAttrName.localName ().toLowerCase (Locale.ROOT) : null;
       if (m_bHtml &&
           bHtmlElement &&
@@ -1304,7 +1348,7 @@ final class MarkupWriter
    */
   private boolean _headNeedsMeta (@NonNull final IXdmNode aElement)
   {
-    if ((m_bHtml || m_bXhtml) && m_aParams.isIncludeContentType () && _isHead (aElement))
+    if ((m_bHtml || m_bXhtml) && m_aParams.isIncludeContentType () && isHead (aElement))
     {
       for (final IXdmNode aChild : aElement.getAllChildren ())
         if (_isContentTypeMeta (aChild))
@@ -1385,6 +1429,7 @@ final class MarkupWriter
   {
     if (sText.isEmpty ())
       return;
+    _checkHtmlC1 (sText);
     // Fast path: without cdata-section-elements no name is looked up (and no unprefixed copy made)
     // With the html method only in XML islands (Serialization 3.1 section 7.4.4)
     if (aParent != null &&
@@ -1463,7 +1508,10 @@ final class MarkupWriter
     {
       case TEXT:
         if (aNode.isDisableOutputEscaping ())
+        {
+          _checkHtmlC1 (aNode.getValue ());
           _writeUnescaped (m_aSB, aNode.getValue ());
+        }
         else
           _writeText (aNode.getValue (), aParent);
         break;
@@ -1473,6 +1521,9 @@ final class MarkupWriter
         m_aSB.append ("-->");
         break;
       case PROCESSING_INSTRUCTION:
+        // Serialization 3.1 section 7.3: the html method ends a processing instruction with '>'
+        if (m_bHtml && aNode.getValue ().indexOf ('>') >= 0)
+          throw new XPathException ("SERE0015", "The html output method cannot write '>' in a processing instruction");
         m_aSB.append ("<?");
         _appendUnreferenced (aNode.getName ().localName (), "a processing instruction");
         if (!aNode.getValue ().isEmpty ())

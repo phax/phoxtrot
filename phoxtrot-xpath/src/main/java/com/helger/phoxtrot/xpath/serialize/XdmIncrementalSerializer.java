@@ -88,10 +88,12 @@ public final class XdmIncrementalSerializer
    * everything that needs the complete result before the first character can
    * be written: indentation and an item separator (they depend on what comes
    * next), a doctype-system or standalone declaration with the xml and xhtml
-   * methods (SEPM0004 counts the top-level elements), the Content-Type
-   * <code>meta</code> element of the html and xhtml methods (it depends on
-   * the children of <code>head</code>), and, for the text method, a character
-   * map or Unicode normalisation (applied to the result as a whole there).
+   * methods (SEPM0004 counts the top-level elements), and, for the text
+   * method, a character map or Unicode normalisation (applied to the result as
+   * a whole there). The Content-Type <code>meta</code> element of the html and
+   * xhtml methods depends on the children of <code>head</code>: such a
+   * <code>head</code> element must be written as a whole
+   * ({@link #isWrittenWhole(IXdmNode)}).
    * The json and adaptive methods serialize values, not a tree.
    *
    * @param aParams
@@ -108,11 +110,9 @@ public final class XdmIncrementalSerializer
       case SerializationParams.METHOD_XML:
         return SerializationParams.STANDALONE_OMIT.equals (aParams.getStandalone ()) && aParams.getDoctypeSystem () == null;
       case SerializationParams.METHOD_XHTML:
-        return SerializationParams.STANDALONE_OMIT.equals (aParams.getStandalone ()) &&
-               aParams.getDoctypeSystem () == null &&
-               !aParams.isIncludeContentType ();
+        return SerializationParams.STANDALONE_OMIT.equals (aParams.getStandalone ()) && aParams.getDoctypeSystem () == null;
       case SerializationParams.METHOD_HTML:
-        return !aParams.isIncludeContentType ();
+        return true;
       case SerializationParams.METHOD_TEXT:
         return !aParams.hasCharacterMap () && "none".equals (aParams.getNormalizationForm ());
       default:
@@ -202,11 +202,29 @@ public final class XdmIncrementalSerializer
   public void startElement (@NonNull final IXdmNode aElement)
   {
     ValueEnforcer.isTrue (aElement.getKind () == ENodeKind.ELEMENT, "Not an element");
+    ValueEnforcer.isFalse (isWrittenWhole (aElement), "The element must be written as a whole");
     _begin ();
     if (m_aMarkup != null)
       m_aMarkup.openElement (aElement);
     m_nOpen++;
     _flushIfFull ();
+  }
+
+  /**
+   * Check whether an element must be written as a whole with
+   * {@link #writeNode(IXdmNode)}, never with {@link #startElement(IXdmNode)}:
+   * a <code>head</code> element (html method: in no namespace or the XHTML
+   * namespace, xhtml method: in the XHTML namespace; local name in any case)
+   * when include-content-type is set, because whether it gets a generated
+   * Content-Type <code>meta</code> element depends on its children.
+   *
+   * @param aElement
+   *        The element; only its name is read.
+   * @return <code>true</code> if the element must be written as a whole.
+   */
+  public boolean isWrittenWhole (@NonNull final IXdmNode aElement)
+  {
+    return m_aMarkup != null && m_aParams.isIncludeContentType () && m_aMarkup.isHead (aElement);
   }
 
   /** Write the end tag of the innermost element opened by startElement. */

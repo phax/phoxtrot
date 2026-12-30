@@ -16,6 +16,8 @@
  */
 package com.helger.phoxtrot.xpath.bench;
 
+import java.io.StringWriter;
+
 import org.jspecify.annotations.NonNull;
 
 import com.helger.annotation.concurrent.Immutable;
@@ -27,7 +29,9 @@ import com.helger.phoxtrot.xslt.XsltTransformRequest;
 
 /**
  * The comparison through the API of phoxtrot: the document is parsed once, every run transforms
- * it and serialises the principal result into a string (as {@link XsltWorkload}).
+ * it and writes the principal result to a {@link StringWriter}, as the adapters of the other
+ * processors do: where the output definition allows it, the result is serialised while it is built
+ * (unlike {@link XsltWorkload}, which builds the result tree first).
  *
  * @author Philip Helger
  */
@@ -47,7 +51,9 @@ public final class PhoxtrotCompareAdapter implements ICompareAdapter
       // No instruction limit: the default limit would stop large sizes
       final XsltTransformRequest aRequest = new XsltTransformRequest ().setGlobalContextItem (aDoc)
                                                                        .setMaxSteps (Long.MAX_VALUE);
-      return aExecutable.transform (aRequest).principalSerialized ();
+      final StringWriter aSW = new StringWriter ();
+      aExecutable.transform (aRequest, aSW);
+      return aSW.toString ();
     };
   }
 }

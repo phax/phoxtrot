@@ -348,6 +348,11 @@ v0.6.2 - work in progress
   prefixed string per node and lookup, `use="@a"` and `use="c"` read untyped nodes directly, a value with one node
   needs no list, the entries are no longer sorted (they are built in document order), and `key()` with one untyped
   node takes its string value without atomising
+* The html and xhtml methods with `include-content-type` (the default) write the result while it is built too, when it
+  goes to a stream or writer and is not indented: only the `head` element is held back until it is complete
+  (suggestion S85)
+* The html content errors SERE0014 and SERE0015 are raised by the serializer while it writes, so `fn:serialize`
+  raises them too, and an XSLT result is no longer walked for them before serialisation (suggestion S85)
 * Faster template rules (suggestions S87 and S90): the calls of one `xsl:apply-templates` share one state per rule,
   `[@a]`/`[a]` on the last step of a pattern are tested on the node without a context, the other last-step
   predicates share one context per node across the rules of a mode, and rules whose patterns need element names the

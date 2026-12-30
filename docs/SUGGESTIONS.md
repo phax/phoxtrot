@@ -3531,7 +3531,8 @@ Ordered by expected gain per effort; nothing is measured yet.
 
 ### S85 - Measure the native API with a writer, and drain the html method
 
-Status: proposal.
+Status: implemented in part (2026-12-30): `PhoxtrotCompareAdapter` writes to a `StringWriter`, the html and xhtml methods drain with include-content-type (the `head` element is written as a whole), and the serializer raises SERE0014/SERE0015 itself (no tree walk, `fn:serialize` has them too).
+Not done: `principalSerialized ()` still builds the tree (it also returns the tree and the raw sequence); an indented result is still not drained. Not measured yet.
 
 `PhoxtrotCompareAdapter` and `XsltWorkload` call `transform (request).principalSerialized ()`, which builds the whole result tree, numbers it with the namespace fixup (`NamespaceFixup.finish`: 6.6 % of `identity`, 12 % of `serialize-html`) and serialises it afterwards.
 The Saxon and Dagný adapters write to a serializer over a `StringWriter`, which phoxtrot can do too: `XsltExecutable.transform (request, Writer)` drains the result while it is built (`ResultDrain`).

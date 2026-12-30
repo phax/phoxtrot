@@ -55,6 +55,9 @@ public final class ResultDrainPropertyTest
                                                                     "<xsl:output method='xml' indent='yes'/>",
                                                                     "<xsl:output method='xml' omit-xml-declaration='yes' cdata-section-elements='e'/>",
                                                                     "<xsl:output method='html'/>",
+                                                                    "<xsl:output method='html' indent='no'/>",
+                                                                    "<xsl:output method='html' indent='no' version='4.01'/>",
+                                                                    "<xsl:output method='xhtml' indent='no'/>",
                                                                     "<xsl:output method='xhtml' indent='yes'/>",
                                                                     "<xsl:output method='text'/>");
 
@@ -82,7 +85,7 @@ public final class ResultDrainPropertyTest
   @NonNull
   private static String _instructionRecursive (@NonNull final ChoiceSequence aChoices, final int nDepth)
   {
-    final int nKind = nDepth <= 0 ? 0 : (int) aChoices.draw (8);
+    final int nKind = nDepth <= 0 ? 0 : (int) aChoices.draw (11);
     if (nKind <= 2)
       return LEAVES.generate (aChoices);
     final StringBuilder aContent = new StringBuilder ();
@@ -96,6 +99,10 @@ public final class ResultDrainPropertyTest
       case 5 -> "<xsl:element name='y' inherit-namespaces='no'>" + aContent + "</xsl:element>";
       case 6 -> "<xsl:for-each select='1 to 2'>" + aContent + "</xsl:for-each>";
       case 7 -> "<xsl:for-each select='/r/a'><xsl:copy>" + aContent + "</xsl:copy></xsl:for-each>";
+      // A head gets a Content-Type meta element with include-content-type: the drain holds it back
+      case 8 -> "<head><meta http-equiv='Content-Type' content='x'/>" + aContent + "</head>";
+      case 9 -> "<HEAD>" + aContent + "</HEAD>";
+      case 10 -> "<head xmlns='http://www.w3.org/1999/xhtml'>" + aContent + "</head>";
       default -> "<xsl:if test='true()'>" + aContent + "</xsl:if>";
     };
   }

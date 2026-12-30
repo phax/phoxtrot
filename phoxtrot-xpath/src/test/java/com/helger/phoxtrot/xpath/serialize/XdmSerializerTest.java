@@ -19,6 +19,11 @@ package com.helger.phoxtrot.xpath.serialize;
 import static com.helger.phoxtrot.xpath.serialize.XPathTestEval.assertError;
 import static com.helger.phoxtrot.xpath.serialize.XPathTestEval.evalString;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+
+import java.io.StringWriter;
 
 import org.junit.Test;
 
@@ -214,6 +219,61 @@ public final class XdmSerializerTest
     assertError ("SERE0008", "serialize(parse-xml('<r \u00e9=\"1\"/>'), map{'encoding':'us-ascii'})");
     assertError ("SERE0008", "serialize(parse-xml('<\u00e9:r xmlns:\u00e9=\"u\"/>'), map{'encoding':'us-ascii'})");
     assertEquals ("<r/>", evalString ("serialize(parse-xml('<r/>'), map{'doctype-public':'-//X//EN'})"));
+  }
+
+  /**
+   * The content checks of the html method (Serialization 3.1 section 7.3): SERE0015 for a
+   * processing instruction with <code>&gt;</code>, SERE0014 below HTML5 for a character in
+   * #x7F-#x9F in text and attribute values (not in comments and processing instructions).
+   */
+  @Test
+  public void testHtmlContentErrors ()
+  {
+    assertError ("SERE0015", "serialize(parse-xml('<p><?q a>b?></p>'), map{'method':'html'})");
+    assertError ("SERE0015", "serialize(parse-xml('<?q a>b?><p/>'), map{'method':'html'})");
+    assertEquals ("<p><?q a>b?></p>", evalString ("serialize(parse-xml('<p><?q a>b?></p>'), map{'method':'xml', 'omit-xml-declaration':true()})"));
+    assertError ("SERE0014", "serialize(parse-xml('<p>&#x85;</p>'), map{'method':'html', 'html-version':4})");
+    assertError ("SERE0014", "serialize(parse-xml('<p a=\"&#x7F;\"/>'), map{'method':'html', 'version':'4.01'})");
+    assertError ("SERE0014", "serialize(codepoints-to-string(159), map{'method':'html', 'version':'4.0'})");
+    assertEquals ("<p><!--\u0085--></p>", evalString ("serialize(parse-xml('<p><!--' || codepoints-to-string(133) || '--></p>'), map{'method':'html', 'html-version':4})"));
+    assertEquals ("<p>&#133;</p>", evalString ("serialize(parse-xml('<p>&#x85;</p>'), map{'method':'html', 'html-version':5})"));
+  }
+
+  /**
+   * With include-content-type a head element is written as a whole by the incremental serializer:
+   * its start tag depends on its children.
+   */
+  @Test
+  public void testIncrementalHead () throws XdmParseException
+  {
+    final SerializationParams aParams = new SerializationParams ();
+    aParams.setMethod (SerializationParams.METHOD_HTML);
+    aParams.setIndent (false);
+    assertTrue (XdmIncrementalSerializer.isSupported (aParams));
+    final IXdmNode aDoc = new XdmParser ().parse ("<html><head><title>t</title></head><body/></html>");
+    final IXdmNode aHtml = aDoc.getChildAtIndex (0);
+    final StringWriter aSW = new StringWriter ();
+    final XdmIncrementalSerializer aSer = new XdmIncrementalSerializer (aParams, aSW);
+    assertFalse (aSer.isWrittenWhole (aHtml));
+    assertTrue (aSer.isWrittenWhole (aHtml.getChildAtIndex (0)));
+    aSer.startElement (aHtml);
+    try
+    {
+      aSer.startElement (aHtml.getChildAtIndex (0));
+      fail ();
+    }
+    catch (final IllegalArgumentException ex)
+    {
+      // expected
+    }
+    aSer.writeNode (aHtml.getChildAtIndex (0));
+    aSer.writeNode (aHtml.getChildAtIndex (1));
+    aSer.endElement ();
+    aSer.finish ();
+    assertEquals (XdmSerializer.serialize (XdmSequence.of (aDoc), aParams), aSW.toString ());
+
+    aParams.setIncludeContentType (false);
+    assertFalse (new XdmIncrementalSerializer (aParams, new StringWriter ()).isWrittenWhole (aHtml.getChildAtIndex (0)));
   }
 
   /**

@@ -47,6 +47,22 @@ interface IResultDrainSink
    */
   void startElement (@NonNull IXdmNode aElement);
 
+  /**
+   * Check whether an element must be written as a whole, with
+   * {@link #writeNode(IXdmNode)} once it is complete, because its start tag
+   * depends on its children (the <code>head</code> element that gets a
+   * Content-Type <code>meta</code> element).
+   *
+   * @param aElement
+   *        The element, whose name is final.
+   * @return <code>true</code> if {@link #startElement(IXdmNode)} must not be
+   *         called for it.
+   */
+  default boolean isWrittenWhole (@NonNull final IXdmNode aElement)
+  {
+    return false;
+  }
+
   /** Write the end tag of the innermost started element. */
   void endElement ();
 

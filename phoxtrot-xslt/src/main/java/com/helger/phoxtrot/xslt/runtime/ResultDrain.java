@@ -79,11 +79,15 @@ public final class ResultDrain
   private static final class Level
   {
     private final ContentOutput m_aContent;
+    // The sink writes the element only as a whole (an HTML head with a generated meta element): it is
+    // never committed, its content stays in the tree until it is written with its parent's children
+    private final boolean m_bWrittenWhole;
     private boolean m_bCommitted;
 
-    Level (@NonNull final ContentOutput aContent)
+    Level (@NonNull final ContentOutput aContent, final boolean bWrittenWhole)
     {
       m_aContent = aContent;
+      m_bWrittenWhole = bWrittenWhole;
     }
   }
 
@@ -122,12 +126,15 @@ public final class ResultDrain
     {
       m_aSerializer.flush ();
     }
+
+    public boolean isWrittenWhole (@NonNull final IXdmNode aElement)
+    {
+      return m_aSerializer.isWrittenWhole (aElement);
+    }
   }
 
-  private final SerializationParams m_aParams;
   private final IResultDrainSink m_aSink;
   private final boolean m_bText;
-  private final boolean m_bHtml;
   private final ContentOutput m_aDocument;
   private final ICommonsList <Level> m_aLevels = new CommonsArrayList <> ();
   // The level whose element is being appended to its parent
@@ -138,15 +145,13 @@ public final class ResultDrain
                        @NonNull final IResultDrainSink aSink,
                        @Nullable final String sBaseUri)
   {
-    m_aParams = aParams;
     m_aSink = aSink;
     m_bText = aParams != null && SerializationParams.METHOD_TEXT.equals (aParams.getMethod ());
-    m_bHtml = aParams != null && SerializationParams.METHOD_HTML.equals (aParams.getMethod ());
     final IXdmNode aDocument = IXdmNode.createDocument ();
     if (sBaseUri != null)
       aDocument.setBaseUri (sBaseUri);
     m_aDocument = new ContentOutput (aDocument, this);
-    final Level aDocLevel = new Level (m_aDocument);
+    final Level aDocLevel = new Level (m_aDocument, false);
     aDocLevel.m_bCommitted = true;
     m_aLevels.add (aDocLevel);
     DRAINED_RUNS.incrementAndGet ();
@@ -278,8 +283,6 @@ public final class ResultDrain
     {
       if (!m_bText)
         NamespaceFixup.fixNamespaces (aNode);
-      if (m_bHtml)
-        SerializationChecks.checkHtmlContent (m_aParams, aNode, true);
       m_aSink.writeNode (aNode);
     }
     catch (final XPathException ex)
@@ -310,8 +313,6 @@ public final class ResultDrain
     {
       if (!m_bText)
         NamespaceFixup.fixElement (aElement);
-      if (m_bHtml)
-        SerializationChecks.checkHtmlContent (m_aParams, aElement, false);
       m_aSink.startElement (aElement);
     }
     catch (final XPathException ex)
@@ -370,13 +371,14 @@ public final class ResultDrain
   ContentOutput openElement (@NonNull final ContentOutput aParent, @NonNull final IXdmNode aElement)
   {
     final Level aInnermost = _getInnermost ();
-    if (aInnermost.m_aContent != aParent || m_aClosing != null)
+    // A level written as a whole keeps its content as a plain tree
+    if (aInnermost.m_aContent != aParent || m_aClosing != null || aInnermost.m_bWrittenWhole)
       return null;
     // Nothing else is appended to the parent before the element
     _commit (aInnermost);
     _writeChildren (aInnermost, true);
     final ContentOutput ret = new ContentOutput (aElement, this);
-    m_aLevels.add (new Level (ret));
+    m_aLevels.add (new Level (ret, m_aSink.isWrittenWhole (aElement)));
     return ret;
   }
 
@@ -443,7 +445,7 @@ public final class ResultDrain
         return;
       }
     }
-    if (aParent.getChildCount () > 0)
+    if (aParent.getChildCount () > 0 && !aInnermost.m_bWrittenWhole)
     {
       _commit (aInnermost);
       _writeChildren (aInnermost, false);

@@ -459,7 +459,7 @@ public final class ResultDocumentExtension implements IXsltExtension
       final SerializationParams aParams = aDef.createSerializationParams (sMethod);
       for (final IOutputCustomizer aCustomizer : XsltExtensionRegistry.getInstance ().getAllOutputCustomizers ())
         aCustomizer.customize (aSheet, aDef, aParams);
-      SerializationChecks.check (aParams, aTree);
+      SerializationChecks.check (aParams);
       final String sSeparator = aDef.getValue ("item-separator");
       final boolean bSerializeRaw = aTree == null || (sSeparator != null && !"#absent".equals (sSeparator));
       return XdmSerializer.serialize (bSerializeRaw ? aRaw : XdmSequence.of (aTree), aParams);

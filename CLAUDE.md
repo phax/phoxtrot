@@ -479,7 +479,10 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   (`XsltTransformer._createDrain`: not schema-aware, explicit method, no xsl:result-document anywhere, a tree,
   `XdmIncrementalSerializer.isSupported`) the result is written while it is built: `com.helger.phoxtrot.xslt.runtime.ResultDrain`
   tracks the elements under construction (each with its own `ContentOutput`) and writes and detaches what can no longer
-  change. Element constructors must create their content output with `ContentOutput.createFor` (pass `false` when the
+  change. An element whose start tag depends on its children (a `head` that gets the Content-Type `meta` element of
+  include-content-type, `XdmIncrementalSerializer.isWrittenWhole`, `IResultDrainSink.isWrittenWhole`) is never
+  committed: its content stays a plain tree and it is written as a whole with the children of its parent.
+  Element constructors must create their content output with `ContentOutput.createFor` (pass `false` when the
   instruction changes the content after adding it, as inherit-namespaces="no" and validation do); a temporary output
   (`BufferedOutput`, variables) is never drained. `ResultDrain.getDrainedRunCount ()` tells tests which path ran;
   `-Dxslt30.writeTo=true` reruns every XSLT30 case through the writer and through SAX and fails it with "harness" on
@@ -502,8 +505,9 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   every RestrictedChar is SERE0006 there). SERE0008 for a name outside the encoding is `MarkupWriter._checkName`
   (both paths). The checks of the parameters and of the normalised sequence (doctype-public PubidChar SEPM0016,
   SEPM0004 for text or more than one element with standalone or doctype-system) are in `XdmSerializer`
-  (`checkParams`, `_checkDocumentEntity`), shared by `fn:serialize` and XSLT; `SerializationChecks` (`phoxtrot-xslt`)
-  keeps only the XSLT ones. `JsonWriter` writes strings in runs
+  (`checkParams`, `_checkDocumentEntity`), shared by `fn:serialize` and XSLT; so are the html content checks
+  (SERE0015 in `_writeLeaf`, SERE0014 below HTML5 in `_writeText` and attribute values, `_checkHtmlC1`), raised while
+  writing on every path, without a walk over the tree; `SerializationChecks` (`phoxtrot-xslt`) keeps only SESU0013. `JsonWriter` writes strings in runs
   (`AS_IS` table, `OutputCharset.canEncodeAll`) and checks duplicate names linearly up to
   `MAX_LINEAR_DUPLICATE_CHECK` members (`JsonWriterPropertyTest` against the per-code-point form).
 - Early exit (XPath 3.1 section 2.3.4): where only existence or the effective boolean value matters (`fn:exists`,

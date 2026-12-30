@@ -665,7 +665,7 @@ public final class XsltTransformer
       return null;
     try
     {
-      SerializationChecks.check (aParams, null);
+      SerializationChecks.check (aParams);
       XdmIncrementalSerializer.checkParams (aParams);
     }
     catch (final XPathException ex)
@@ -985,7 +985,7 @@ public final class XsltTransformer
                                       sMethod,
                                       false);
     final SerializationParams aParams = _createSerializationParams (aOutputDef, sMethod);
-    SerializationChecks.check (aParams, aTree);
+    SerializationChecks.check (aParams);
     // With an item separator the raw sequence is serialized, so that the
     // separator comes between its items
     final boolean bSerializeRaw = aTree == null || _hasItemSeparator (aOutputDef);
