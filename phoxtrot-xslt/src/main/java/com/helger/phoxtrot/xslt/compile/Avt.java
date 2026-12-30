@@ -128,6 +128,13 @@ public final class Avt
   {
     if (m_aParts.length == 1)
       return m_aParts[0] instanceof final XPathExpr aExpr ? _evaluatePart (aExpr, aCtx) : (String) m_aParts[0];
+    if (m_aParts.length == 2)
+    {
+      // Optimisation: two parts (class="cat-{@cat}") are joined without a builder
+      final String s0 = m_aParts[0] instanceof final XPathExpr aExpr ? _evaluatePart (aExpr, aCtx) : (String) m_aParts[0];
+      final String s1 = m_aParts[1] instanceof final XPathExpr aExpr ? _evaluatePart (aExpr, aCtx) : (String) m_aParts[1];
+      return s0.concat (s1);
+    }
 
     final StringBuilder aSB = new StringBuilder ();
     for (final Object aPart : m_aParts)

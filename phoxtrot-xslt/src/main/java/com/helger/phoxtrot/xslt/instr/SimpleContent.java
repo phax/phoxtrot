@@ -59,6 +59,14 @@ public final class SimpleContent
     // xsl:value-of selects) is its own string value
     if (aSeq.size () == 1 && aSeq.get (0) instanceof final XdmAtomic aAtomic)
       return Atomizer.getStringValue (aAtomic);
+    // Fast path: a single untyped node (xsl:value-of select="@id") atomizes to one value, its
+    // string value (xs:untypedAtomic, or xs:string for comments, processing instructions and
+    // namespace nodes), without an atomized sequence and a builder
+    if (aSeq.size () == 1 &&
+        aSeq.get (0) instanceof final IXdmNode aNode &&
+        aNode.getSchemaType () == null &&
+        aNode.getTypeAnnotation () == null)
+      return aNode.getStringValue ();
     final StringBuilder aSB = new StringBuilder ();
     boolean bFirst = true;
     boolean bLastText = false;

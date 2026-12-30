@@ -300,6 +300,9 @@ final class MarkupWriter
   // Output namespace scope with an undo log
   private final ICommonsMap <String, String> m_aScope = new CommonsLinkedHashMap <> ();
   private final ICommonsList <String []> m_aUndo = new CommonsArrayList <> ();
+  // The namespace declarations and the attributes of the start tag being written (_writeStartTag)
+  private final StringBuilder m_aStartTagDecls = new StringBuilder ();
+  private final StringBuilder m_aStartTagAttrs = new StringBuilder ();
   private boolean m_bSuppress = false;
   private boolean m_bDoctypeDone = false;
   // A top-level text with more than white space came before the first element
@@ -1062,7 +1065,10 @@ final class MarkupWriter
   {
     final XdmQName aName = aElement.getName ();
     final boolean bNormalisePrefixes = m_bHtml5 && (m_bHtml || m_bXhtml);
-    final StringBuilder aDecls = new StringBuilder ();
+    // Optimisation: the buffers of the declarations and attributes are kept by the writer and
+    // emptied per start tag instead of two new ones per element (nothing below writes a start tag)
+    final StringBuilder aDecls = m_aStartTagDecls;
+    aDecls.setLength (0);
     boolean bUndeclaresDefault = false;
 
     // Below the top only the own declarations, as a view without copying
@@ -1121,12 +1127,16 @@ final class MarkupWriter
                                     m_aParams.isIncludeContentType () &&
                                     _isHead (aElement.getParent ()) &&
                                     _isContentTypeMeta (aElement);
-    final StringBuilder aAttrs = new StringBuilder ();
+    final StringBuilder aAttrs = m_aStartTagAttrs;
+    aAttrs.setLength (0);
     // The lower-case names are only needed by the HTML and XHTML methods
     final boolean bHtmlRules = m_bHtml || m_bXhtml;
     final String sLocalLC = bHtmlRules ? aName.localName ().toLowerCase (Locale.ROOT) : null;
-    for (final IXdmNode aAttr : aElement.getAllAttributes ())
+    // By index: no copy of the attribute list
+    final int nAttrCount = aElement.getAttributeCount ();
+    for (int nAttr = 0; nAttr < nAttrCount; ++nAttr)
     {
+      final IXdmNode aAttr = aElement.getAttributeAtIndex (nAttr);
       final XdmQName aAttrName = aAttr.getName ();
       if (bFixContentType && !aAttrName.hasNamespace () && "content".equalsIgnoreCase (aAttrName.localName ()))
         continue;

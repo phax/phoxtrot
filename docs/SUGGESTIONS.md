@@ -3545,7 +3545,7 @@ The Saxon and Dagný adapters write to a serializer over a `StringWriter`, which
 
 ### S86 - Built-in shallow copy without double copies and base URI walks (`identity`)
 
-Status: proposal.
+Status: implemented in part (2026-12-30): text copied as text, base URI only for an output that can leave the copy parentless, built-in rules recurse without a sequence and with the context of the calling built-in rule; not done: the replay of the buffered principal result into the result document still copies the tree (moving it would empty the document of `principalRaw ()`; the writer of S85 avoids the buffer), the escaping (the growth is that of the whole result string). Not measured yet.
 
 `identity` (`on-no-match="shallow-copy"`, no rules) allocates 102 MB per run of 10,000 lines (Dagný 41 MB, Saxon 72 MB).
 
@@ -3589,7 +3589,7 @@ Status: implemented (2026-12-30): string keys without prefix, direct `use="@a"`/
 
 ### S89 - Serializer allocation for start tags (`serialize-html`)
 
-Status: proposal.
+Status: implemented in part (2026-12-30): start tag buffers reused, attributes read by index, `xsl:value-of` of one untyped node and AVTs of two parts without a builder; the lower-case names are left (`toLowerCase` returns the string itself when it is lower case already). Not measured yet.
 
 * `MarkupWriter._writeStartTag` allocates two `StringBuilder`s per element (`aDecls`, `aAttrs`; 15 % of the allocation of `serialize-html`), and `_openElement`/`_closeElement` grow the output builder.
   Both can be fields of the writer, reset per element.

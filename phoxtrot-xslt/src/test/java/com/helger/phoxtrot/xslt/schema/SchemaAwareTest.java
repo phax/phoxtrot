@@ -364,4 +364,22 @@ public final class SchemaAwareTest
                          "</xsl:template>";
     assertEquals ("1 0 1 0 1 1", _run (sSchema + sMain, true));
   }
+
+  /**
+   * <code>xsl:value-of</code> and attribute value templates of one node write the typed value of a
+   * typed node (canonical form), the string value of an untyped one.
+   */
+  @Test
+  public void testValueOfTypedAndUntypedNode ()
+  {
+    final String sSchema = "<xsl:import-schema><xs:schema targetNamespace='urn:t' xmlns:t='urn:t'>" +
+                           "<xs:element name='e'><xs:complexType><xs:attribute name='d' type='xs:decimal'/></xs:complexType></xs:element>" +
+                           "</xs:schema></xsl:import-schema>";
+    final String sMain = "<xsl:template name='xsl:initial-template' xmlns:t='urn:t'><xsl:variable name='d'>" +
+                         "<t:e d='01.50' xsl:validation='strict'/></xsl:variable><xsl:variable name='u'><e d='01.50'/></xsl:variable>" +
+                         "<xsl:value-of select='$d/t:e/@d'/>;<xsl:value-of select='$u/e/@d'/>;" +
+                         "<xsl:variable name='x'><x a='{$d/t:e/@d}' b='v{$d/t:e/@d}' c='{$u/e/@d}' f='v{$u/e/@d}'/></xsl:variable>" +
+                         "<xsl:value-of select='$x/x/@*' separator=','/></xsl:template>";
+    assertEquals ("1.5;01.50;1.5,v1.5,01.50,v01.50", _run (sSchema + sMain, true));
+  }
 }

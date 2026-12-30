@@ -348,6 +348,11 @@ v0.6.2 - work in progress
   prefixed string per node and lookup, `use="@a"` and `use="c"` read untyped nodes directly, a value with one node
   needs no list, the entries are no longer sorted (they are built in document order), and `key()` with one untyped
   node takes its string value without atomising
+* Faster built-in shallow copy (suggestion S86): no sequence and no new context per child, no base URI walk to the
+  root for every copied element, text copied without an intermediate node
+* Fewer temporary objects in serialisation and simple content (suggestion S89): the start tag buffers are reused,
+  `xsl:value-of` of one untyped node writes its string value directly, an attribute value template of two parts
+  needs no builder
 * Benchmark: the XSLT and Schematron workloads can also run on Saxon-HE 12 and 13 and on Dagny, through JAXP and
   through each processor's own API (`compare-processors.sh`, Java 25)
 * Benchmark cases `schematron`/`scope-rules`, `scope-paths` and `scope-names`: one scope check written as rules and as

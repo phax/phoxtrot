@@ -497,6 +497,18 @@ public final class ContentOutput implements IXsltOutput
   }
 
   /**
+   * {@inheritDoc}
+   * <p>
+   * Always <code>true</code>: an appended element gets its base URI from its position (see
+   * {@link #_appendNode(IXdmNode, boolean)}).
+   */
+  @Override
+  public boolean isNodeContent ()
+  {
+    return true;
+  }
+
+  /**
    * The content of a document node written to the enclosing content instead:
    * attributes and namespaces in it are errors, and it separates adjacent
    * atomic values.
@@ -547,6 +559,12 @@ public final class ContentOutput implements IXsltOutput
     {
       m_bAtomic = false;
       ContentOutput.this.appendText (sText);
+    }
+
+    @Override
+    public boolean isNodeContent ()
+    {
+      return true;
     }
   }
 

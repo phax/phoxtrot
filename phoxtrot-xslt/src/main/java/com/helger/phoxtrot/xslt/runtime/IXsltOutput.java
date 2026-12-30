@@ -66,6 +66,19 @@ public interface IXsltOutput
   }
 
   /**
+   * Tell whether this output makes every node appended with {@link #appendNew(IXdmNode)} content of
+   * a node under construction, where an element takes its base URI from its new position, so that a
+   * base URI set on it before is dropped.
+   *
+   * @return <code>true</code> for the content of a node, <code>false</code> (the default) if an
+   *         appended node may stay parentless (a sequence, a buffer).
+   */
+  default boolean isNodeContent ()
+  {
+    return false;
+  }
+
+  /**
    * Append all items of a sequence via {@link #append(IXdmItem)}.
    *
    * @param aSeq

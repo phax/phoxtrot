@@ -1666,14 +1666,67 @@ public final class Engine
   {
     final int nAttributes = bAttributes ? aNode.getAttributeCount () : 0;
     final int nChildren = aNode.getChildCount ();
-    // Optimisation: sized exactly, so the buffer neither grows nor is copied when the sequence is
-    // built (the walk of the built-in rules runs this for every element)
-    final XdmSequence.Builder aItems = new XdmSequence.Builder (nAttributes + nChildren);
+    final int nSize = nAttributes + nChildren;
+    // Optimisation: the items are taken from the node one by one, without a sequence of them (the
+    // walk of the built-in rules runs this for every element)
     for (int i = 0; i < nAttributes; ++i)
-      aItems.add (aNode.getAttributeAtIndex (i));
+      _applyTemplatesFromBuiltIn (aCtx, aNode.getAttributeAtIndex (i), i + 1, nSize, aMode, aParams, aOut);
     for (int i = 0; i < nChildren; ++i)
-      aItems.add (aNode.getChildAtIndex (i));
-    applyTemplates (aCtx, aItems.build (), aMode, aParams, aOut);
+      _applyTemplatesFromBuiltIn (aCtx, aNode.getChildAtIndex (i), nAttributes + i + 1, nSize, aMode, aParams, aOut);
+  }
+
+  /**
+   * Apply templates to one item for the implicit xsl:apply-templates of a built-in rule, as
+   * {@link #applyTemplates(XsltContext, IXdmItem, int, int, Mode, List, IXsltOutput)} does, except
+   * that the built-in rule of an item no rule matches runs with the context of the calling built-in
+   * rule instead of a new one: that context has the same state (no current rule, this mode), no
+   * local variables and differs only in its focus, which the built-in rules never read (they work
+   * on the item they are given), and a rule found for a child gets a context of its own anyway.
+   *
+   * @param aBuiltInCtx
+   *        Context of the calling built-in rule.
+   * @param aItem
+   *        The item.
+   * @param nPosition
+   *        Its position.
+   * @param nSize
+   *        The number of items.
+   * @param aMode
+   *        Mode.
+   * @param aParams
+   *        Parameters passed on.
+   * @param aOut
+   *        Output.
+   */
+  private void _applyTemplatesFromBuiltIn (@NonNull final XsltContext aBuiltInCtx,
+                                           @NonNull final IXdmItem aItem,
+                                           final int nPosition,
+                                           final int nSize,
+                                           @NonNull final Mode aMode,
+                                           @NonNull final List <ParamValue> aParams,
+                                           @NonNull final IXsltOutput aOut)
+  {
+    _checkTypedMode (aMode, aItem);
+    final TemplateRule aRule = findRule (aMode, aItem, aBuiltInCtx);
+    if (aRule != null)
+    {
+      _invokeRule (aRule, aMode, aBuiltInCtx, aItem, nPosition, nSize, aParams, aOut);
+      return;
+    }
+    if (aMode.isWarningOnNoMatch ())
+      addWarning (aMode.getDeclaration (),
+                  "No template rule matches the item in mode " +
+                                           aMode.getName ().getEQName () +
+                                           "; the built-in rule (on-no-match) is used");
+    enterDepth ();
+    try
+    {
+      applyBuiltIn (aMode, aItem, aBuiltInCtx, aParams, aOut);
+    }
+    finally
+    {
+      leaveDepth ();
+    }
   }
 
   /**
@@ -1810,10 +1863,15 @@ public final class Engine
         if (eKind == ENodeKind.ELEMENT)
         {
           final IXdmNode aCopy = NodeCopier.copyShallow (aNode);
-          // Like xsl:copy, the copy keeps the base URI (base-uri-053)
-          final String sBase = FnAccessor.getBaseUri (aNode);
-          if (sBase != null)
-            aCopy.setBaseUri (sBase);
+          // Like xsl:copy, the copy keeps the base URI (base-uri-053). Optimisation: the content of
+          // a node takes its base URI from its position and drops a set one, so the walk to the
+          // root is only made for a copy that can stay parentless
+          if (!aOut.isNodeContent ())
+          {
+            final String sBase = FnAccessor.getBaseUri (aNode);
+            if (sBase != null)
+              aCopy.setBaseUri (sBase);
+          }
           copyInScopeNamespaces (aNode, aCopy);
           final ContentOutput aContent = ContentOutput.createFor (aCopy, aOut, true);
           _applyToChildren (aNode, true, aMode, aCtx, aParams, aContent);
@@ -1836,7 +1894,14 @@ public final class Engine
             }
           }
           else
-            aOut.appendNew (NodeCopier.copyShallow (aNode));
+            if (eKind == ENodeKind.TEXT)
+            {
+              // Optimisation: the text without a text node of its own (a copied text node has the
+              // value and no other property, which is what appendText appends)
+              aOut.appendText (aNode.getValue ());
+            }
+            else
+              aOut.appendNew (NodeCopier.copyShallow (aNode));
         break;
       default:
         // text-only-copy
