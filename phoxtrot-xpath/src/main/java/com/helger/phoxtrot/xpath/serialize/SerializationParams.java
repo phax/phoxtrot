@@ -242,7 +242,7 @@ public final class SerializationParams
    * Remove all element names of the cdata-section-elements (back to the default).
    *
    * @return this for chaining
-   * @since 0.6.2
+   * @since 0.7.0
    */
   @NonNull
   public SerializationParams removeAllCdataSectionElements ()
@@ -619,7 +619,7 @@ public final class SerializationParams
    * Remove all element names of the suppress-indentation elements (back to the default).
    *
    * @return this for chaining
-   * @since 0.6.2
+   * @since 0.7.0
    */
   @NonNull
   public SerializationParams removeAllSuppressIndentation ()

@@ -127,7 +127,7 @@ public interface IXPathFunction
    *
    * @return <code>true</code> if static calls in XPath 1.0 compatibility mode convert the
    *         arguments with its rules.
-   * @since 0.6.2
+   * @since 0.7.0
    */
   default boolean isXPath10ArgumentConversion ()
   {

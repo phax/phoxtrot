@@ -1222,7 +1222,7 @@ public final class SequenceTypeMatcher
    *        <code>true</code> to apply the XPath 1.0 compatibility conversions first,
    *        <code>false</code> for the plain rules, whatever the static context says.
    * @return The converted value.
-   * @since 0.6.2
+   * @since 0.7.0
    */
   @NonNull
   public static XdmSequence convert (@NonNull final XdmSequence aSeq,

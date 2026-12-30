@@ -340,7 +340,7 @@ basis of this project. See [NOTICE](NOTICE).
 
 # News and noteworthy
 
-v0.6.2 - work in progress
+v0.7.0 - work in progress
 * Requires at least ph-commons 12.9.2
 * `PhoxtrotVersion` now reads the version via `BuildVersionInfo` from ph-commons 12.9.2
 * Renamed `PhoxtrotVersion` to `CPhoxtrotVersion` (incompatible change, no deprecated alias)

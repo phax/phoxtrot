@@ -598,7 +598,7 @@ public sealed interface IXdmNode extends IXdmItem permits AbstractXdmNode
    *         if a node is no attribute node or already has a parent
    * @throws IllegalStateException
    *         if this node is no element
-   * @since 0.6.2
+   * @since 0.7.0
    */
   default void addAttributes (@NonNull final IXdmNode [] aAttributes)
   {
@@ -760,7 +760,7 @@ public sealed interface IXdmNode extends IXdmItem permits AbstractXdmNode
    *
    * @return The shared map, or <code>null</code> if the element declares nothing or keeps a map of
    *         its own. The caller must never change it.
-   * @since 0.6.2
+   * @since 0.7.0
    */
   @Nullable
   default ICommonsOrderedMap <String, String> getSharedDeclaredNamespaces ()

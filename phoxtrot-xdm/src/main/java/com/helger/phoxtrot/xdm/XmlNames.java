@@ -154,7 +154,7 @@ public final class XmlNames
    * @param s
    *        String to check. May be <code>null</code>.
    * @return <code>true</code> if it matches the <code>QName</code> production.
-   * @since 0.6.2
+   * @since 0.7.0
    */
   public static boolean isQName (@Nullable final String s)
   {
