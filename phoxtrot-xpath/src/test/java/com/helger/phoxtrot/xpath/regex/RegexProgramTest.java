@@ -93,6 +93,12 @@ public final class RegexProgramTest
    * 3.1 section 5.6.2 says the second is the same as or a case variant of the
    * first, on the routed matcher and on the program alone.
    */
+  /** @return <code>true</code> for a code point that is assigned in Unicode 15.0. */
+  private static boolean _isAssignedInUnicode15 (final int c)
+  {
+    return !"Cn".equals (UnicodeCategories.getCategory (c));
+  }
+
   @Test
   public void testBackReferenceByDefinition ()
   {
@@ -145,7 +151,14 @@ public final class RegexProgramTest
         final DynamicContext aCtx = aDefinition.createDynamicContext ()
                                                .withVariable (aA, XdmSequence.of (XdmAtomic.string (s1)))
                                                .withVariable (aB, XdmSequence.of (XdmAtomic.string (s2)));
-        final boolean bExpected = ((XdmAtomic) aDefinition.evaluate (aCtx).get (0)).getBoolean ();
+        // The case variants are pinned to Unicode 15.0 (CaseVariants): a character that is not
+        // assigned there has none, also where a newer JDK maps an assigned one to it (U+019B and
+        // U+A7DC on JDK 25), while fn:upper-case and fn:lower-case follow the JDK
+        final boolean bExpected;
+        if (_isAssignedInUnicode15 (c) && _isAssignedInUnicode15 (aPartner.intValue ()))
+          bExpected = ((XdmAtomic) aDefinition.evaluate (aCtx).get (0)).getBoolean ();
+        else
+          bExpected = c == aPartner.intValue ();
         final String sMsg = Integer.toHexString (c).toUpperCase (Locale.ROOT) +
                             " " +
                             Integer.toHexString (aPartner.intValue ()).toUpperCase (Locale.ROOT);
