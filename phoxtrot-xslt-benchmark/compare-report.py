@@ -36,7 +36,9 @@ def load(out_dir):
         with open(path, encoding="utf-8") as f:
             for entry in json.load(f):
                 params = entry["params"]
-                alloc = entry.get("secondaryMetrics", {}).get("·gc.alloc.rate.norm", {}).get("score")
+                # JMH 1.37 names it "gc.alloc.rate.norm", older versions with a leading middle dot
+                secondary = entry.get("secondaryMetrics", {})
+                alloc = (secondary.get("gc.alloc.rate.norm") or secondary.get("·gc.alloc.rate.norm") or {}).get("score")
                 rows.append({"group": entry["benchmark"].split(".")[-2],
                              "processor": params["m_sProcessor"],
                              "api": params["m_sApi"],

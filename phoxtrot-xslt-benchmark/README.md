@@ -185,3 +185,4 @@ Absolute times depend on the machine and vary between runs; compare ratios measu
 | [2026-11-08-batch-1.md](../docs/benchmarks/2026-11-08-batch-1.md) | Batch 1: XSD 1.1 assertions, linear xsl:number, collation, shared function library, pattern last step, durations, type derivation |
 | [2026-11-08-batch-2.md](../docs/benchmarks/2026-11-08-batch-2.md) | Batch 2: focus-independent predicates, long integer arithmetic, argument conversion, XSD identity paths and assertion trees |
 | [2026-11-08-batch-3.md](../docs/benchmarks/2026-11-08-batch-3.md) | Batch 3: single-item sequences, converted literals, child array, tree builder, declared namespaces without copy |
+| [2026-12-30-processor-comparison.md](../docs/benchmarks/2026-12-30-processor-comparison.md) | phoxtrot against Saxon-HE 12.10, Saxon-HE 13.1 and Dagný 1.0.0 through JAXP and their own APIs, Java 25 |
