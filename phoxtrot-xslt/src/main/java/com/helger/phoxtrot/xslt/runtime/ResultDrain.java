@@ -32,6 +32,7 @@ import com.helger.collection.commons.ICommonsList;
 import com.helger.phoxtrot.xdm.ENodeKind;
 import com.helger.phoxtrot.xdm.IXdmItem;
 import com.helger.phoxtrot.xdm.IXdmNode;
+import com.helger.phoxtrot.xdm.XdmQName;
 import com.helger.phoxtrot.xpath.XPathException;
 import com.helger.phoxtrot.xpath.serialize.SerializationParams;
 import com.helger.phoxtrot.xpath.serialize.XdmIncrementalSerializer;
@@ -301,6 +302,33 @@ public final class ResultDrain
    * @param aLevel
    *        The level to commit.
    */
+  /**
+   * The default namespace an element of a level inherits from the elements of the open levels
+   * below it, which are not attached to each other while they are built: the declaration of the
+   * nearest one that declares the default namespace or whose name is in it.
+   *
+   * @param aLevel
+   *        The level whose element is about to be committed.
+   * @return The namespace URI, empty if none is inherited.
+   */
+  @NonNull
+  private String _getInheritedDefaultNamespace (@NonNull final Level aLevel)
+  {
+    int nIndex = m_aLevels.size () - 1;
+    while (nIndex > 0 && m_aLevels.get (nIndex) != aLevel)
+      nIndex--;
+    for (int i = nIndex - 1; i > 0; --i)
+    {
+      final IXdmNode aElement = m_aLevels.get (i).m_aContent.getParent ();
+      final String sDeclared = aElement.getDeclaredNamespaceUri ("");
+      if (sDeclared != null)
+        return sDeclared;
+      if (aElement.getName ().prefix ().isEmpty ())
+        return aElement.getName ().namespaceUri ();
+    }
+    return "";
+  }
+
   private void _commit (@NonNull final Level aLevel)
   {
     if (aLevel.m_bCommitted)
@@ -312,7 +340,17 @@ public final class ResultDrain
     try
     {
       if (!m_bText)
+      {
+        // The element is not attached to its parent yet: an element in no namespace undeclares an
+        // inherited default namespace first, as the fixup of the complete tree does
+        final XdmQName aName = aElement.getName ();
+        if (aName.prefix ().isEmpty () &&
+            !aName.hasNamespace () &&
+            aElement.getDeclaredNamespaceUri ("") == null &&
+            !_getInheritedDefaultNamespace (aLevel).isEmpty ())
+          aElement.declareNamespace ("", "");
         NamespaceFixup.fixElement (aElement);
+      }
       m_aSink.startElement (aElement);
     }
     catch (final XPathException ex)
