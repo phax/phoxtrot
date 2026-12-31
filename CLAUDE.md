@@ -143,7 +143,7 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   `LargeStackRunner`, `ExplainNode`, `XPathStreamabilityAnalyzer` (with `XPathStreamabilityResult`, `XPathStreamabilityReason`,
   `XPathStreamabilityBinding`, `EStreamabilityVerdict`, `EStreamabilityConstruct`, `EStreamContextMode`),
   `XPathLanguageWarning`, `IXPathLanguageWarningListener`,
-  `StaticContext`, `DynamicContext`, `IResourceResolver`, `ResourceUri`, `VariableFrame`, `VariableFrameLayout`,
+  `StaticContext`, `DynamicContext`, `IResourceResolver`, `ResourceUri`, `CachingResourceResolver`, `VariableFrame`, `VariableFrameLayout`,
   `VariableSlot`, `FunctionLibrary`, `IXPathFunction`,
   `SeqType`, `ItemType`, `EOccurrence`, `EPosture`, `ESweep`, `PostureSweep`, `EStreamFunctionCategory`, the `value`
   types and `XPathOperators`. A change to one of them goes into the release notes; keep both lists in sync when the set

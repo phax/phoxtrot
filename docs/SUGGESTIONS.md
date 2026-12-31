@@ -3669,7 +3669,10 @@ Worth deciding only if users ask for output identical to Saxon's; a change of th
 
 ### S93 - Keep documents that a stylesheet reads from its own files across runs (HL7 CDA, DocBook)
 
-Status: open.
+Status: done (0.7.0) as `CachingResourceResolver` (`phoxtrot-xpath`, package `context`): a wrapper around any `IResourceResolver` that keeps documents (numbered, with their name indexes) and texts by absolute URI across runs, up to a maximum (64 each by default, the entry kept longest is dropped first), shared by concurrent runs (`CachingResourceResolverTest`, `CachingResourceResolverRunsTest`).
+Stylesheet modules, streamed documents and collections are not kept.
+Not done: the key indexes stay per run (`Engine.m_aKeyIndexes`); keeping them per document and key definition in the executable would save the remaining 5 % of the CDA profile, but needs a shared, synchronised index store in the compiled stylesheet and is left until a measurement shows it is worth it.
+The documents a run strips with xsl:strip-space are still copied per run (`WhitespaceStripper.strip`); the HL7 CDA stylesheet and DocBook XSL strip nothing, xslTNG strips the elements of DocBook, so its locale files are parsed once but still copied per run.
 In the benchmark workload `hl7/cda/documents` (seven C-CDA documents of 111 KB on average, HL7 CDA stylesheet 4.1.0-beta.2) phoxtrot needs 5.5 ms per document, go-xslt 4.4 ms and Dagný 4.8 ms (warm, 2026-12-31).
 JFR on the benchmark driver (phoxtrot 0.6.1, Temurin 25, 1,368 samples): 58 % of the time is XML parsing, 5 % building the name index and 5 % the key index of a document, 30 % the transformation and 3 % serialisation.
 Most of the parsing is not the input: the stylesheet reads its 572 KB localisation file with `document($vocFile)` into a global variable, and every run parses it again, builds its name index and the index of `xsl:key name="util-i18nkey"` over it.

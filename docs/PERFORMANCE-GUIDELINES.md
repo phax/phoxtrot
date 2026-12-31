@@ -87,6 +87,13 @@ Measured with JDK 21 on macOS (0.6.1, file in the page cache, mean time per pars
 - **Reuse a parsed tree**: a tree from `XdmParser` is numbered and may be read by several threads at the same time
   once it was handed over safely (see `IXdmNode`); its name indexes are built on first use and then serve every later
   run against the same tree.
+- **Keep the documents the stylesheet reads itself**: a stylesheet that reads a fixed file with `document()` or
+  `doc()` in every run (a localisation file, a code list) parses it again per run, which may cost more than the input.
+  Wrap the resolver of the request in a `CachingResourceResolver` (`phoxtrot-xpath`, package `context`) and give the
+  same instance to every run: it keeps the documents and texts by absolute URI (up to a maximum, 64 each by default),
+  numbered and with their name indexes, and shares them between concurrent runs. Only for files that do not change
+  while it is in use (`clear ()` drops them); stylesheet modules, streamed documents and collections are not kept.
+  Suggestion S93 has the effect on the HL7 CDA stylesheet (a 572 KB localisation file per run).
 
 ## Template rules and match patterns
 

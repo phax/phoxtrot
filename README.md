@@ -110,7 +110,7 @@ Boolean aValid = LargeStackRunner.run (() -> Boolean.valueOf (aXPath.evaluateEff
   `XPathCompiler`, `CompiledXPath`, `XPathException`, `EThreading`, `LargeStackRunner`, `ExplainNode`,
   `XPathStreamabilityAnalyzer`, `XPathStreamabilityResult`, `XPathStreamabilityReason`, `XPathStreamabilityBinding`,
   `EStreamabilityVerdict`, `EStreamabilityConstruct`, `EStreamContextMode`, `XPathLanguageWarning` and
-  `IXPathLanguageWarningListener`; `StaticContext`, `DynamicContext`, `IResourceResolver`, `ResourceUri`, `VariableFrame`, `VariableFrameLayout` and `VariableSlot` (`context`);
+  `IXPathLanguageWarningListener`; `StaticContext`, `DynamicContext`, `IResourceResolver`, `ResourceUri`, `CachingResourceResolver`, `VariableFrame`, `VariableFrameLayout` and `VariableSlot` (`context`);
   `FunctionLibrary` and `IXPathFunction` (`fn`); `SeqType`, `ItemType` and `EOccurrence` (`ast`); `EPosture`, `ESweep`,
   `PostureSweep` and `EStreamFunctionCategory` (`stream`); the value types of `value`, `XPathOperators` (`eval`) and the node model
   of `phoxtrot-xdm`. Everything else in `ast` (expression nodes), `eval`, `parser`, `ops`, `pattern` and `stream` is
@@ -342,6 +342,10 @@ basis of this project. See [NOTICE](NOTICE).
 
 v0.7.0 - work in progress
 * Requires at least ph-commons 12.9.2
+* New `CachingResourceResolver` (`com.helger.phoxtrot.xpath.context`, public API): wraps any `IResourceResolver`
+  and keeps the documents and texts it returns across runs, numbered and indexed and shared by concurrent runs, for
+  files a stylesheet reads in every run (localisation files of the HL7 CDA stylesheet and DocBook; suggestion S93).
+  Opt-in: XSLT only requires documents to be stable within one run
 * Fixed growth that was faster than linear, found with the new scaling probe of the benchmark module (`MainScaling`):
   steps with a literal position (`following-sibling::x[1]`, `ancestor::x[1]`, `preceding::x[1]`) and existence
   checks of sibling, ancestor, preceding and following steps stop at the node they need; `$nodes/preceding::x` walks

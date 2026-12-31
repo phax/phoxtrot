@@ -29,7 +29,8 @@
  * <code>EStreamabilityVerdict</code>, <code>EStreamabilityConstruct</code>, <code>EStreamContextMode</code>,
  * <code>XPathLanguageWarning</code>, <code>IXPathLanguageWarningListener</code></li>
  * <li><code>context</code>: <code>StaticContext</code>, <code>DynamicContext</code>,
- * <code>IResourceResolver</code>, <code>ResourceUri</code>, <code>VariableFrame</code>,
+ * <code>IResourceResolver</code>, <code>ResourceUri</code>, <code>CachingResourceResolver</code>,
+ * <code>VariableFrame</code>,
  * <code>VariableFrameLayout</code>, <code>VariableSlot</code></li>
  * <li><code>fn</code>: <code>FunctionLibrary</code>, <code>IXPathFunction</code></li>
  * <li><code>ast</code>: <code>SeqType</code>, <code>ItemType</code>, <code>EOccurrence</code></li>
