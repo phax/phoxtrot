@@ -3666,3 +3666,17 @@ For `method="html"` without `version` and `html-version`, phoxtrot serialises HT
 XSLT 3.0 section 26 leaves the default to the implementation ("The set of permitted values, and the default value, are implementation-defined"), so both are conformant.
 The DocBook XSL 1.79.2 stylesheets and many XSLT 1.0 stylesheets rely on this default; the benchmark pins `version="4.01"` in a wrapper to compare the processors.
 Worth deciding only if users ask for output identical to Saxon's; a change of the default would be a change of behaviour for the next major version.
+
+### S93 - Keep documents that a stylesheet reads from its own files across runs (HL7 CDA, DocBook)
+
+Status: open.
+In the benchmark workload `hl7/cda/documents` (seven C-CDA documents of 111 KB on average, HL7 CDA stylesheet 4.1.0-beta.2) phoxtrot needs 5.5 ms per document, go-xslt 4.4 ms and Dagný 4.8 ms (warm, 2026-12-31).
+JFR on the benchmark driver (phoxtrot 0.6.1, Temurin 25, 1,368 samples): 58 % of the time is XML parsing, 5 % building the name index and 5 % the key index of a document, 30 % the transformation and 3 % serialisation.
+Most of the parsing is not the input: the stylesheet reads its 572 KB localisation file with `document($vocFile)` into a global variable, and every run parses it again, builds its name index and the index of `xsl:key name="util-i18nkey"` over it.
+Per document that is five times the size of the input.
+DocBook does the same with its locale files (`../common/en.xml` in DocBook XSL, `doc('../locale/en.xml')` in xslTNG).
+
+Proposal: an opt-in cache of documents across runs of one `XsltExecutable`, for example a `CachingResourceResolver` around any `IResourceResolver` (keyed by absolute URI, documents kept with their numbering and name index, a size bound), or a compile option that keeps the documents read from URIs below the stylesheet's own location.
+XSLT 3.0 only requires stable documents within one transformation, so keeping them across runs is the host's choice and must stay off by default (a file may change between runs).
+A cached document is shared by concurrent runs: it must be numbered and indexed before it is handed out (see the concurrency rules for trees shared between threads).
+With the key index kept per document and key definition in the executable as well, the CDA workload would lose more than half of its time (the localisation file is about 84 % of the parsed bytes, plus both indexes).
