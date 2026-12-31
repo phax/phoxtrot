@@ -17,12 +17,19 @@
 package com.helger.phoxtrot.xslt.runtime;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
+
+import javax.xml.XMLConstants;
 
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
 import com.helger.annotation.concurrent.Immutable;
+import com.helger.annotation.concurrent.NotThreadSafe;
 import com.helger.annotation.style.PresentForCodeCoverage;
 import com.helger.phoxtrot.xdm.IXdmNode;
 import com.helger.phoxtrot.xdm.XdmConstants;
@@ -47,14 +54,63 @@ public final class NamespaceFixup
   {}
 
   /**
+   * The namespace bindings of the ancestors of the elements one fixup visits, by prefix: the
+   * same answer as {@link IXdmNode#lookupNamespaceUri(String)}, but each ancestor is looked at
+   * once per prefix, so that a tree nested n levels deep without declarations on the way is fixed in
+   * linear instead of quadratic time. It relies on the walk visiting an element after its
+   * ancestors, which no longer change once visited.
+   */
+  @NotThreadSafe
+  private static final class ScopeLookup
+  {
+    // The marker of a prefix that is not bound (or undeclared) on a node
+    private static final String UNBOUND = new String ("unbound");
+    private final Map <String, IdentityHashMap <IXdmNode, String>> m_aCache = new HashMap <> ();
+    private final List <IXdmNode> m_aVisited = new ArrayList <> ();
+
+    @Nullable
+    String lookup (@NonNull final IXdmNode aElement, @NonNull final String sPrefix)
+    {
+      if (XMLConstants.XML_NS_PREFIX.equals (sPrefix))
+        return XdmConstants.NS_XML;
+      final IdentityHashMap <IXdmNode, String> aCache = m_aCache.computeIfAbsent (sPrefix, k -> new IdentityHashMap <> ());
+      String sFound = UNBOUND;
+      m_aVisited.clear ();
+      for (IXdmNode aCur = aElement; aCur != null; aCur = aCur.getParent ())
+      {
+        final String sOwn = aCur.getDeclaredNamespaceUri (sPrefix);
+        if (sOwn != null)
+        {
+          if (!sOwn.isEmpty ())
+            sFound = sOwn;
+          break;
+        }
+        final String sCached = aCache.get (aCur);
+        if (sCached != null)
+        {
+          sFound = sCached;
+          break;
+        }
+        // The element itself may still get a declaration: only its ancestors are kept
+        if (aCur != aElement)
+          m_aVisited.add (aCur);
+      }
+      for (final IXdmNode aVisited : m_aVisited)
+        aCache.put (aVisited, sFound);
+      return sFound == UNBOUND ? null : sFound;
+    }
+  }
+
+  /**
    * @return <code>true</code> if the prefix is in scope on the element with
    *         this URI; an unbound prefix counts as bound to the empty URI.
    */
   private static boolean _isBound (@NonNull final IXdmNode aElement,
                                    @NonNull final String sPrefix,
-                                   @NonNull final String sUri)
+                                   @NonNull final String sUri,
+                                   @Nullable final ScopeLookup aLookup)
   {
-    final String sCur = aElement.lookupNamespaceUri (sPrefix);
+    final String sCur = aLookup != null ? aLookup.lookup (aElement, sPrefix) : aElement.lookupNamespaceUri (sPrefix);
     return sCur == null ? sUri.isEmpty () : sCur.equals (sUri);
   }
 
@@ -68,12 +124,12 @@ public final class NamespaceFixup
    * namespace whose default namespace is inherited gets
    * <code>xmlns=""</code>.
    */
-  private static void _fixElement (@NonNull final IXdmNode aElement)
+  private static void _fixElement (@NonNull final IXdmNode aElement, @Nullable final ScopeLookup aLookup)
   {
     final XdmQName aName = aElement.getName ();
     final String sPrefix = aName.prefix ();
     final String sUri = aName.namespaceUri ();
-    if (!"xml".equals (sPrefix) && !_isBound (aElement, sPrefix, sUri))
+    if (!"xml".equals (sPrefix) && !_isBound (aElement, sPrefix, sUri, aLookup))
     {
       // Only declare if the element does not declare this prefix itself with
       // another URI (that conflict was rejected when the namespace was added)
@@ -88,7 +144,7 @@ public final class NamespaceFixup
       if (aAttrName.hasNamespace () &&
           aAttrName.hasPrefix () &&
           !"xml".equals (aAttrName.prefix ()) &&
-          !_isBound (aElement, aAttrName.prefix (), aAttrName.namespaceUri ()) &&
+          !_isBound (aElement, aAttrName.prefix (), aAttrName.namespaceUri (), aLookup) &&
           (aElement.getDeclaredNamespaceUri (aAttrName.prefix ()) == null ||
            aElement.getDeclaredNamespaceUri (aAttrName.prefix ()).isEmpty ()))
         aElement.declareNamespace (aAttrName.prefix (), aAttrName.namespaceUri ());
@@ -213,7 +269,7 @@ public final class NamespaceFixup
    */
   static void fixElement (@NonNull final IXdmNode aElement)
   {
-    _fixElement (aElement);
+    _fixElement (aElement, null);
   }
 
   /**
@@ -226,8 +282,9 @@ public final class NamespaceFixup
   {
     if (aRoot.isElement () || aRoot.isDocument ())
     {
+      final ScopeLookup aLookup = new ScopeLookup ();
       if (aRoot.isElement ())
-        _fixElement (aRoot);
+        _fixElement (aRoot, aLookup);
       final int nRootChildren = aRoot.getChildCount ();
       int nFirstElement = -1;
       for (int i = 0; i < nRootChildren; ++i)
@@ -251,7 +308,7 @@ public final class NamespaceFixup
       {
         final IXdmNode aCur = aStack.pop ();
         if (aCur.isElement ())
-          _fixElement (aCur);
+          _fixElement (aCur, aLookup);
         final int nChildren = aCur.getChildCount ();
         for (int i = nChildren - 1; i >= 0; --i)
         {
@@ -282,6 +339,7 @@ public final class NamespaceFixup
     }
     // Optimisation: the fixup in the numbering walk, in the same pre-order as fixNamespaces, so
     // that the tree is walked once (the second walk over a large result missed the cache)
-    aRoot.assignDocumentOrder (NamespaceFixup::_fixElement);
+    final ScopeLookup aLookup = new ScopeLookup ();
+    aRoot.assignDocumentOrder (x -> _fixElement (x, aLookup));
   }
 }

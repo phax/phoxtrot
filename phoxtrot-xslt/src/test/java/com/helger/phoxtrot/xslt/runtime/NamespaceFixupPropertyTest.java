@@ -45,7 +45,7 @@ public final class NamespaceFixupPropertyTest
   private static final String [] LOCAL_NAMES = { "a", "b" };
   private static final String [] URIS = { "", "urn:a", "urn:b" };
   private static final String [] PREFIXES = { "", "p", "q" };
-  private static final int MAX_DEPTH = 5;
+  private static final int MAX_DEPTH = 7;
 
   private static int _draw (@NonNull final ChoiceSequence aChoices, final int nMaxInclusive)
   {
@@ -200,6 +200,33 @@ public final class NamespaceFixupPropertyTest
     new PropertyChecker ().setTries (2000).forAll (NamespaceFixupPropertyTest::_drawTree, aRoot -> {
       final IXdmNode aExpected = _copy (aRoot);
       NamespaceFixup.fixNamespaces (aExpected);
+      aExpected.assignDocumentOrder ();
+      NamespaceFixup.finish (aRoot);
+      assertEquals (_describe (aExpected), _describe (aRoot));
+    });
+  }
+
+  /**
+   * The fixup of a tree, which looks up the bindings of the ancestors through a cache per walk,
+   * gives the same declarations as fixing each element on its own in the same pre-order
+   * ({@link NamespaceFixup#fixElement(IXdmNode)}, which asks
+   * {@link IXdmNode#lookupNamespaceUri(String)}).
+   */
+  @Test
+  public void testScopeLookupMatchesNamespaceLookup ()
+  {
+    new PropertyChecker ().setTries (2000).forAll (NamespaceFixupPropertyTest::_drawTree, aRoot -> {
+      final IXdmNode aExpected = _copy (aRoot);
+      final ArrayDeque <IXdmNode> aStack = new ArrayDeque <> ();
+      aStack.push (aExpected);
+      while (!aStack.isEmpty ())
+      {
+        final IXdmNode aNode = aStack.pop ();
+        if (aNode.isElement ())
+          NamespaceFixup.fixElement (aNode);
+        for (int i = aNode.getChildCount () - 1; i >= 0; --i)
+          aStack.push (aNode.getChildAtIndex (i));
+      }
       aExpected.assignDocumentOrder ();
       NamespaceFixup.finish (aRoot);
       assertEquals (_describe (aExpected), _describe (aRoot));

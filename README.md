@@ -349,6 +349,11 @@ v0.7.0 - work in progress
   `combine` take linear time; general `=` of two long sequences and candidate predicates with many values use hash
   sets; calls and filters over absolute paths in predicates (`(//item)[last()]`) are kept per document; deeply nested
   calls, arrow chains and `let`/`for` expressions compile in linear time
+* Fixed XSLT growth that was faster than linear, found with the XSLT cases of the scaling probe: the namespace fixup of
+  deep result trees and the namespaces of shallow copies of deep trees no longer walk up to the root per element;
+  positional patterns (`item[last()]`, `item[position() mod 2 = 0]`) and key patterns (`key('k', 'A')`) no longer
+  collect their candidates per node; modes with thousands of rules told apart by a value (`item[@n = '1']`) keep
+  their value index
 * `PhoxtrotVersion` now reads the version via `BuildVersionInfo` from ph-commons 12.9.2
 * Renamed `PhoxtrotVersion` to `CPhoxtrotVersion` (incompatible change, no deprecated alias)
 * Faster keys (suggestion S88, from the comparison with Saxon-HE and Dagný): string values are kept without a new

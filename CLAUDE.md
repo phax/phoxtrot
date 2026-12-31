@@ -27,9 +27,10 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   `json` (`JsonWorkload`: `parse`, `lookup`, `json-to-xml`, `xml-to-json`) runs the JSON functions on a JSON array of the
   `BenchData` lines; the `xml-to-json` case must give back the generated text, so the generator writes JSON in the form
   `fn:xml-to-json` writes.
-- Scaling probe (`MainScaling`, `ScalingCatalogue`, `EScalingInput` in the benchmark module, README "Scaling probe"):
-  on demand only, runs every XPath case at doubling sizes in a JVM of its own and reports the growth exponent; every
-  case states its XPath/F&O section, an expected exponent and an expected result as a function of the size.
+- Scaling probe (`MainScaling`, `ScalingCatalogue`, `XsltScalingCatalogue`, `EScalingInput`, `EScalingLanguage` in the
+  benchmark module, README "Scaling probe"): on demand only, runs every XPath and XSLT case at doubling sizes in a JVM
+  of its own and reports the growth exponent; every case states its XPath/F&O/XSLT section, an expected exponent and an
+  expected result as a function of the size (XSLT: the text output).
 - Processor comparison (`CompareXsltBenchmark`, `CompareSchematronBenchmark`, `compare-processors.sh`): phoxtrot,
   Saxon-HE 12/13 and Dagny through JAXP and their own APIs, one Maven profile per processor (`saxon12`, `saxon13`,
   `dagny`; adapters in `src/saxon/java`, `src/dagny/java`), Java 25. The cases share their stylesheet, document and
@@ -100,7 +101,10 @@ for the architecture). Roadmap: `docs/PLAN.md`.
 - `NamespaceFixup.finish` fixes the namespaces of a tree root in the numbering walk
   (`IXdmNode.assignDocumentOrder (Consumer)`, pre-order, an element after its ancestors); only a subtree with a parent
   still takes the separate `fixNamespaces` walk. A visitor of that walk may declare namespaces, never change the
-  structure. `NamespaceFixupPropertyTest` (`phoxtrot-xslt`) compares it with the two-walk form.
+  structure. Both walks look up the bindings of the ancestors through `NamespaceFixup.ScopeLookup` (per walk and
+  prefix, by node; an element's own declarations are read before the cache and the element itself is not kept, as its
+  fixup may still declare), which relies on the pre-order. `NamespaceFixupPropertyTest` (`phoxtrot-xslt`) compares it
+  with the two-walk form and with `fixElement` per element.
 - Use `hasDeclaredNamespaces ()`/`getDeclaredNamespaceUri (prefix)` where only a check or a lookup is needed:
   `getDeclaredNamespaces ()` returns a copy, also for an element without declarations. `declareSharedNamespaces`
   lets an element without declarations keep the given map (literal result elements share one per instruction, and
@@ -647,6 +651,11 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   from the node that starts last (whose subtree or attribute ends first, `_getCoveringContextNode`).
   `getRoot ()` is O(1) for a numbered tree (`TreeStamp` keeps the root; the stream reader's tree has none), and
   `AxisNavigator._getChildIndex` searches the children of a numbered parent with at least 16 of them by order.
+- Pattern matching keeps per run (`PatternMatcher.RunData` in the run memo): the candidates of a positional child step
+  (`a[last()]`, one predicate, parents with at least 16 children of a numbered unstreamed tree, position by binary
+  search on the order, `_getCachedChildCandidates`) and the start nodes of a rooted path (`key('k', 'x')`, by the
+  identity of the sequence the start expression returned). Test: `PositionalPatternPropertyTest` (against
+  `P[true()][q]` and `*[. intersect key(...)]`, on the source and a copy in one run).
 - Scaling probe findings (linear instead of quadratic, each with a differential test): `fn:fold-left`/`fold-right`
   with an inline function whose body is `($a, E)` or `(E, $a)` (E without `$a`, no declared type on `$a` or the
   result; `InlineFunctionItem.getAccumulation`, decided at compile time) call it with `()` for `$a` and concatenate
@@ -888,7 +897,11 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   united), only under the codepoint collation and outside XPath 1.0 compatibility mode. `Mode._createValueIndex`
   splits an element candidate list (per name, and the unnamed element rules) by the attribute or child that most of its
   rules compare (at least `Mode.MIN_VALUE_INDEXED_RULES`, first in rule order on a tie): per value the rules without a
-  condition on it plus those that accept the value, in rule order. `Mode.ValueIndex.select` (from
+  condition on it plus those that accept the value, in rule order. The index keeps only the accepting rules per value
+  and merges them with the rules without a condition on the first lookup of a value (`ValueIndex._getRulesFor`, a
+  concurrent map shared by the runs, not kept beyond `MAX_VALUE_INDEX_MERGED_ENTRIES`): merged up front, thousands of
+  values and rules made the index quadratic. The rule index is built with growing lists (`Mode.IntList`), never by
+  copying an array per rule. `Mode.ValueIndex.select` (from
   `getCandidateRuleIndexes`, so `Engine._findRule` is unchanged) reads the untyped attribute or the only untyped
   child of the name and takes the list of its string value (no such attribute or child, or a value no rule names: the
   rules without a condition); several children of the name or a typed one give the whole list. One mechanism for
@@ -901,8 +914,9 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   answers such a rule from `NodeTestMatcher.getKind` (also in the multiple-match scan), except with an expression
   trace listener (match attempts stay traced). Explain marks them (`match` attribute of the mode index).
 - S77 runtime memos and shortcuts: `Engine.copyInScopeNamespaces` (xsl:copy, shallow-copy) shares the in-scope map
-  of the nearest declaring ancestor-or-self, remembered for the last such element (relies on declarations not
-  changing within a run); `key()` takes the resolved name (`Engine.getRecentKeyName`) and the index and settings
+  of the nearest declaring ancestor-or-self, remembered for the last such element, and finds that ancestor for a
+  child or a sibling of the last source without walking up (`m_aLastScopeSource`/`m_aLastScopeParent`; relies on
+  declarations not changing within a run); `key()` takes the resolved name (`Engine.getRecentKeyName`) and the index and settings
   (`findKeyNodes`, two slots, `getKeyFullLookupCount` for tests) from the last two lookups, only successful
   resolutions are kept so XTDE1260/XTDE0640 stay; literal attributes
   go in at once (`ContentOutput.appendNewAttributes`) only without attribute sets, for at least 2 unprefixed

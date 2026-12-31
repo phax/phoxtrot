@@ -25,6 +25,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
 
 import org.jspecify.annotations.NonNull;
@@ -32,6 +33,7 @@ import org.jspecify.annotations.Nullable;
 
 import com.helger.annotation.concurrent.Immutable;
 import com.helger.annotation.concurrent.NotThreadSafe;
+import com.helger.annotation.concurrent.ThreadSafe;
 import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.CommonsHashMap;
 import com.helger.collection.commons.ICommonsList;
@@ -74,8 +76,9 @@ public final class Mode
    * rules for elements a document type does not use).
    */
   public static final int MIN_REQUIRED_NAME_RULES = 4;
-  // The maximum number of rule positions of all lists of one value index; a larger one is not built
-  private static final int MAX_VALUE_INDEX_ENTRIES = 1 << 20;
+  // The maximum number of rule positions of the merged lists a value index keeps; beyond it a list
+  // is merged per lookup
+  private static final int MAX_VALUE_INDEX_MERGED_ENTRIES = 1 << 20;
   private static final int [] NO_RULES = new int [0];
 
   /** An attribute or child element whose value tells rules apart. */
@@ -87,14 +90,21 @@ public final class Mode
    * A candidate list of the rule index split by the value of one attribute or child element of the
    * node (see {@link Mode#getCandidateRuleIndexes(IXdmItem)}): the rules that compare it with string
    * literals are only candidates for a node with one of their values. Every list is a subset of the
-   * candidate list in ascending order.
+   * candidate list in ascending order. Shared by concurrent runs: the lists merged on first use are
+   * complete when they are put into the concurrent map.
    */
-  @Immutable
+  @ThreadSafe
   private static final class ValueIndex
   {
     private final ValueKey m_aKey;
-    // Per value: the rules without a condition on the key and those that accept the value
+    // Per value: the rules that accept the value
     private final ICommonsMap <String, int []> m_aByValue;
+    // Per value: the rules without a condition on the key merged with those that accept the value,
+    // filled on first lookup of a value (merging them all up front is quadratic for many values and
+    // many rules without a condition); every array is complete when it is put
+    private final Map <String, int []> m_aMerged = new ConcurrentHashMap <> ();
+    // Whether the merged lists are kept (their total size stays below the limit)
+    private final boolean m_bKeepMerged;
     // The rules without a condition on the key: for a node without the attribute or child, or with
     // a value no rule asks for
     private final int [] m_aWithout;
@@ -110,6 +120,30 @@ public final class Mode
       m_aByValue = aByValue;
       m_aWithout = aWithout;
       m_aAll = aAll;
+      long nAccepting = 0;
+      for (final int [] aRules : aByValue.values ())
+        nAccepting += aRules.length;
+      m_bKeepMerged = nAccepting + (long) aByValue.size () * aWithout.length <= MAX_VALUE_INDEX_MERGED_ENTRIES;
+    }
+
+    /**
+     * @return The rules without a condition on the key merged with those that accept the value,
+     *         ascending; the rules without a condition for a value no rule asks for.
+     */
+    private int @NonNull [] _getRulesFor (@NonNull final String sValue)
+    {
+      final int [] aAccepting = m_aByValue.get (sValue);
+      if (aAccepting == null)
+        return m_aWithout;
+      if (!m_bKeepMerged)
+        return _mergeDisjoint (m_aWithout, aAccepting);
+      int [] ret = m_aMerged.get (sValue);
+      if (ret == null)
+      {
+        ret = _mergeDisjoint (m_aWithout, aAccepting);
+        m_aMerged.put (sValue, ret);
+      }
+      return ret;
     }
 
     /**
@@ -157,8 +191,7 @@ public final class Mode
         return m_aWithout;
       if (!_isUntyped (aValueNode))
         return m_aAll;
-      final int [] ret = m_aByValue.get (aValueNode.getStringValue ());
-      return ret != null ? ret : m_aWithout;
+      return _getRulesFor (aValueNode.getStringValue ());
     }
 
     /** @return The values under which the index keeps the rule as one that asks for them. */
@@ -432,15 +465,36 @@ public final class Mode
   }
 
   /**
-   * @return The array with the value appended (a new array).
+   * A growing list of rule positions: the rule index is built by appending in ascending order, and
+   * copying the array on every append made the build quadratic for many rules of one name.
    */
-  @NonNull
-  private static int [] _append (@Nullable final int [] aArray, final int nValue)
+  @NotThreadSafe
+  private static final class IntList
   {
-    if (aArray == null)
-      return new int [] { nValue };
-    final int [] ret = Arrays.copyOf (aArray, aArray.length + 1);
-    ret[aArray.length] = nValue;
+    private int [] m_aValues = new int [4];
+    private int m_nSize;
+
+    void add (final int nValue)
+    {
+      if (m_nSize == m_aValues.length)
+        m_aValues = Arrays.copyOf (m_aValues, m_nSize * 2);
+      m_aValues[m_nSize++] = nValue;
+    }
+
+    @NonNull
+    int [] toArray ()
+    {
+      return m_nSize == 0 ? NO_RULES : Arrays.copyOf (m_aValues, m_nSize);
+    }
+  }
+
+  /** @return The lists as arrays, by the same keys. */
+  @NonNull
+  private static ICommonsMap <XdmQName, int []> _toArrays (@NonNull final Map <XdmQName, IntList> aLists)
+  {
+    final ICommonsMap <XdmQName, int []> ret = new CommonsHashMap <> ();
+    for (final Map.Entry <XdmQName, IntList> aEntry : aLists.entrySet ())
+      ret.put (aEntry.getKey (), aEntry.getValue ().toArray ());
     return ret;
   }
 
@@ -507,37 +561,28 @@ public final class Mode
     if (aKey == null || nBest < MIN_VALUE_INDEXED_RULES)
       return null;
     // Per position in the list: the values of the condition of the rule on the key, null for none
-    final List <?> [] aValues = new List <?> [aList.length];
-    final Set <String> aAllValues = new LinkedHashSet <> ();
-    int [] aWithout = NO_RULES;
-    for (int i = 0; i < aList.length; ++i)
+    // Per value the rules that accept it, in list order and so ascending; a rule with a value
+    // listed twice in its condition is added once
+    final Map <String, IntList> aAccepting = new LinkedHashMap <> ();
+    final IntList aWithout = new IntList ();
+    for (final int nRule : aList)
     {
-      for (final PatternValueCondition aCondition : aConditions.get (aList[i]))
+      boolean bHasCondition = false;
+      for (final PatternValueCondition aCondition : aConditions.get (nRule))
         if (aCondition.child () == aKey.bChild () && aCondition.name ().equals (aKey.aName ()))
         {
-          aValues[i] = aCondition.values ();
-          aAllValues.addAll (aCondition.values ());
+          for (final String sValue : new LinkedHashSet <> (aCondition.values ()))
+            aAccepting.computeIfAbsent (sValue, k -> new IntList ()).add (nRule);
+          bHasCondition = true;
           break;
         }
-      if (aValues[i] == null)
-        aWithout = _append (aWithout, aList[i]);
+      if (!bHasCondition)
+        aWithout.add (nRule);
     }
-    if ((long) aAllValues.size () * aList.length > MAX_VALUE_INDEX_ENTRIES)
-      return null;
     final ICommonsMap <String, int []> aByValue = new CommonsHashMap <> ();
-    for (final String sValue : aAllValues)
-    {
-      // In list order, so ascending: the rules without a condition and those that accept the value
-      int [] aRules = new int [aList.length];
-      int n = 0;
-      for (int i = 0; i < aList.length; ++i)
-        if (aValues[i] == null || aValues[i].contains (sValue))
-          aRules[n++] = aList[i];
-      if (n < aRules.length)
-        aRules = Arrays.copyOf (aRules, n);
-      aByValue.put (sValue, aRules);
-    }
-    return new ValueIndex (aKey, aByValue, aWithout, aList);
+    for (final Map.Entry <String, IntList> aEntry : aAccepting.entrySet ())
+      aByValue.put (aEntry.getKey (), aEntry.getValue ().toArray ());
+    return new ValueIndex (aKey, aByValue, aWithout.toArray (), aList);
   }
 
   /**
@@ -579,19 +624,20 @@ public final class Mode
           aMatchedKindMasks[i] |= 1 << eKind.ordinal ();
     }
     m_aMatchedKindMasks = aMatchedKindMasks;
-    final ICommonsMap <XdmQName, int []> aParentRules = new CommonsHashMap <> ();
-    final ICommonsMap <XdmQName, int []> aElementRules = new CommonsHashMap <> ();
-    final ICommonsMap <XdmQName, int []> aAttributeRules = new CommonsHashMap <> ();
-    int [] aUnnamedRules = NO_RULES;
+    final Map <XdmQName, IntList> aParentRuleLists = new LinkedHashMap <> ();
+    final Map <XdmQName, IntList> aElementRuleLists = new LinkedHashMap <> ();
+    final Map <XdmQName, IntList> aAttributeRuleLists = new LinkedHashMap <> ();
+    final IntList aUnnamedRuleList = new IntList ();
     final ENodeKind [] aAllKinds = ENodeKind.values ();
-    final int [] [] aUnnamedRulesByKind = new int [aAllKinds.length] [];
-    Arrays.fill (aUnnamedRulesByKind, NO_RULES);
+    final IntList [] aUnnamedRuleListsByKind = new IntList [aAllKinds.length];
+    for (int i = 0; i < aAllKinds.length; ++i)
+      aUnnamedRuleListsByKind[i] = new IntList ();
     for (int i = 0; i < m_aRules.size (); ++i)
     {
       final PatternFinalNames aNames = m_aRules.get (i).getPattern ().pattern ().getFinalNames ();
       if (aNames == null)
       {
-        aUnnamedRules = _append (aUnnamedRules, i);
+        aUnnamedRuleList.add (i);
         // Optimisation: a rule whose pattern names the parent of the nodes it matches
         // ("/ubl:Invoice/cbc:Note/*", the unknown element checks of Schematron) is only tested for
         // nodes with such a parent
@@ -600,7 +646,7 @@ public final class Mode
         {
           // The name list is distinct, so a rule is added once per name
           for (final XdmQName aName : aParentNames)
-            aParentRules.put (aName, _append (aParentRules.get (aName), i));
+            aParentRuleLists.computeIfAbsent (aName, k -> new IntList ()).add (i);
           continue;
         }
         // Optimisation: a rule whose pattern cannot match a node of a kind (text(), "/") is not
@@ -608,17 +654,24 @@ public final class Mode
         final Set <ENodeKind> aKinds = m_aRules.get (i).getPattern ().pattern ().getNodeKinds ();
         for (final ENodeKind eKind : aAllKinds)
           if (aKinds == null || aKinds.contains (eKind))
-            aUnnamedRulesByKind[eKind.ordinal ()] = _append (aUnnamedRulesByKind[eKind.ordinal ()], i);
+            aUnnamedRuleListsByKind[eKind.ordinal ()].add (i);
       }
       else
       {
         // The name lists are distinct, so a rule is added once per name
         for (final XdmQName aName : aNames.elementNames ())
-          aElementRules.put (aName, _append (aElementRules.get (aName), i));
+          aElementRuleLists.computeIfAbsent (aName, k -> new IntList ()).add (i);
         for (final XdmQName aName : aNames.attributeNames ())
-          aAttributeRules.put (aName, _append (aAttributeRules.get (aName), i));
+          aAttributeRuleLists.computeIfAbsent (aName, k -> new IntList ()).add (i);
       }
     }
+    final ICommonsMap <XdmQName, int []> aElementRules = _toArrays (aElementRuleLists);
+    final ICommonsMap <XdmQName, int []> aAttributeRules = _toArrays (aAttributeRuleLists);
+    final int [] aUnnamedRules = aUnnamedRuleList.toArray ();
+    final int [] [] aUnnamedRulesByKind = new int [aAllKinds.length] [];
+    for (int i = 0; i < aAllKinds.length; ++i)
+      aUnnamedRulesByKind[i] = aUnnamedRuleListsByKind[i].toArray ();
+    final ICommonsMap <XdmQName, int []> aParentRules = _toArrays (aParentRuleLists);
     m_aElementRules = aElementRules;
     m_aAttributeRules = aAttributeRules;
     m_aUnnamedRules = aUnnamedRules;

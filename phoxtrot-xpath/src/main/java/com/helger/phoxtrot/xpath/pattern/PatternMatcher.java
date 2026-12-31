@@ -19,10 +19,13 @@ package com.helger.phoxtrot.xpath.pattern;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
@@ -37,6 +40,7 @@ import com.helger.phoxtrot.xdm.ENodeKind;
 import com.helger.phoxtrot.xdm.IXdmItem;
 import com.helger.phoxtrot.xdm.IXdmNode;
 import com.helger.phoxtrot.xdm.XdmConstants;
+import com.helger.phoxtrot.xdm.XdmDocumentNode;
 import com.helger.phoxtrot.xdm.XdmQName;
 import com.helger.phoxtrot.xpath.ast.EAxis;
 import com.helger.phoxtrot.xpath.ast.ENodeTestKind;
@@ -88,6 +92,11 @@ final class PatternMatcher
     /** A rooted path: the nodes the leading variable or function call returns. */
     ROOTED
   }
+
+  /** The fewest children of a parent whose candidates of a positional child step are kept per run. */
+  private static final int MIN_CACHED_CHILDREN = 16;
+  /** The fewest start nodes of a rooted path pattern whose set is kept per run. */
+  private static final int MIN_KEPT_START_NODES = 16;
 
   private final DynamicContext m_aCtx;
   private final IXdmNode m_aCandidate;
@@ -238,6 +247,111 @@ final class PatternMatcher
   }
 
   /**
+   * The nodes of the last sequence the start expression of a rooted path pattern returned in a
+   * run, kept in the run memo by the start expression.
+   *
+   * @param sequence
+   *        The sequence, compared by identity.
+   * @param nodes
+   *        Its nodes. Never changed.
+   */
+  @Immutable
+  private record StartNodes (XdmSequence sequence, ICommonsSet <IXdmNode> nodes)
+  {}
+
+  /**
+   * What the pattern matchers of one run keep: the children of parents that pass the node test of
+   * one child step, per parent (see {@link PatternMatcher#_getCachedRunData(StepExpr,
+   * IXdmNode)}), and the start nodes of rooted paths.
+   */
+  @NotThreadSafe
+  private static final class RunData
+  {
+    // The key of the one instance of a run in the run memo
+    private static final Object RUN_MEMO_KEY = new Object ();
+    private final Map <StepExpr, Map <IXdmNode, ParentCandidates>> m_aByStep = new IdentityHashMap <> ();
+    // The start nodes of rooted path patterns by their start expression
+    private final Map <IExpr, StartNodes> m_aStartNodes = new IdentityHashMap <> ();
+  }
+
+  @NonNull
+  private RunData _getRunData ()
+  {
+    return (RunData) m_aCtx.getRunMemo ().computeIfAbsent (RunData.RUN_MEMO_KEY, k -> new RunData ());
+  }
+
+  /**
+   * The candidates of one parent, with the child count they were collected for.
+   *
+   * @param childCount
+   *        The child count of the parent when collected.
+   * @param candidates
+   *        The children passing the node test, in document order.
+   */
+  @Immutable
+  private record ParentCandidates (int childCount, IXdmNode [] candidates)
+  {}
+
+  /**
+   * @param aStep
+   *        A child step of the pattern.
+   * @param aParent
+   *        The parent the step selects from.
+   * @return The children of the parent that pass the node test of the step, collected once per
+   *         run, or <code>null</code> if they are not kept: fewer than
+   *         {@link #MIN_CACHED_CHILDREN} children, a tree that is not numbered or a streamed one.
+   *         A numbered tree does not change its structure (a change drops the numbering), and the
+   *         child count is compared as {@code fn:path} does for its sibling positions.
+   */
+  @Nullable
+  private IXdmNode [] _getCachedRunData (@NonNull final StepExpr aStep, @NonNull final IXdmNode aParent)
+  {
+    final int nChildCount = aParent.getChildCount ();
+    if (nChildCount < MIN_CACHED_CHILDREN || !aParent.isDocumentOrderAssigned ())
+      return null;
+    if (aParent.getRoot () instanceof final XdmDocumentNode aDoc && aDoc.isStreamed ())
+      return null;
+    final Map <IXdmNode, ParentCandidates> aCache = _getRunData ().m_aByStep.computeIfAbsent (aStep, k -> new WeakHashMap <> ());
+    ParentCandidates aEntry = aCache.get (aParent);
+    if (aEntry == null || aEntry.childCount () != nChildCount)
+    {
+      final NodeTest aTest = aStep.test ();
+      final List <IXdmNode> aList = new ArrayList <> ();
+      AxisNavigator.collect (EAxis.CHILD,
+                             aParent,
+                             x -> NodeTestMatcher.matches (aTest, x, ENodeKind.ELEMENT),
+                             aList);
+      aEntry = new ParentCandidates (nChildCount, aList.toArray (new IXdmNode [0]));
+      aCache.put (aParent, aEntry);
+    }
+    return aEntry.candidates ();
+  }
+
+  /**
+   * @return The index of the node in the candidates (document order of a numbered tree), -1 if it
+   *         is not one of them.
+   */
+  private static int _findByOrder (@NonNull final IXdmNode [] aCands, @NonNull final IXdmNode aNode)
+  {
+    final int nOrder = aNode.getOrder ();
+    int nLow = 0;
+    int nHigh = aCands.length - 1;
+    while (nLow <= nHigh)
+    {
+      final int nMid = (nLow + nHigh) >>> 1;
+      final int nMidOrder = aCands[nMid].getOrder ();
+      if (nMidOrder < nOrder)
+        nLow = nMid + 1;
+      else
+        if (nMidOrder > nOrder)
+          nHigh = nMid - 1;
+        else
+          return aCands[nMid] == aNode ? nMid : -1;
+    }
+    return -1;
+  }
+
+  /**
    * Check the predicates of an axis step: would the step, evaluated from the
    * context node, keep the node?
    *
@@ -284,6 +398,20 @@ final class PatternMatcher
     if (!bNeedPositions)
       return true;
 
+    if (aPreds.size () == 1 && !bTop && eAxis == EAxis.CHILD)
+    {
+      // Optimisation: the candidates of a child step are the same for all children of one parent,
+      // so they are collected once per run and the position is found by binary search
+      final IXdmNode [] aChildCands = _getCachedRunData (aStep, aContext);
+      if (aChildCands != null)
+      {
+        final int nPos = _findByOrder (aChildCands, aNode) + 1;
+        if (nPos == 0)
+          return false;
+        final XdmSequence aValue = _evaluate (aPreds.get (0), m_aCtx.withFocus (aNode, nPos, aChildCands.length));
+        return _isKept (aValue, nPos);
+      }
+    }
     // The candidate list: the nodes of the axis passing the node test
     final ICommonsList <IXdmNode> aCands = new CommonsArrayList <> ();
     if (bTop)
@@ -944,10 +1072,27 @@ final class PatternMatcher
       ICommonsSet <IXdmNode> ret = m_aStartNodes;
       if (ret == null)
       {
+        final XdmSequence aStart = _evaluate (m_aPath.start (), m_aCtx.withFocus (m_aCandidate, 1, 1));
+        // Optimisation: key() and variables give the same sequence instance to the candidates of one
+        // document, so the set of its nodes is built once per run for that instance (sequences are
+        // immutable) instead of once per candidate
+        final boolean bKept = aStart.size () >= MIN_KEPT_START_NODES;
+        StartNodes aKept = null;
+        if (bKept)
+        {
+          aKept = _getRunData ().m_aStartNodes.get (m_aPath.start ());
+          if (aKept != null && aKept.sequence () == aStart)
+          {
+            m_aStartNodes = aKept.nodes ();
+            return aKept.nodes ();
+          }
+        }
         ret = new CommonsHashSet <> ();
-        for (final IXdmItem aItem : _evaluate (m_aPath.start (), m_aCtx.withFocus (m_aCandidate, 1, 1)))
+        for (final IXdmItem aItem : aStart)
           if (aItem instanceof final IXdmNode aNode)
             ret.add (aNode);
+        if (bKept)
+          _getRunData ().m_aStartNodes.put (m_aPath.start (), new StartNodes (aStart, ret));
         m_aStartNodes = ret;
       }
       return ret;

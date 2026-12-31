@@ -589,6 +589,13 @@ public final class Engine
   // The declarations the copies of m_aLastNamespaceSource and of the elements below it get, shared
   // by all of them
   private ICommonsOrderedMap <String, String> m_aLastCopiedNamespaces;
+  // The last source element of copyInScopeNamespaces and its nearest declaring ancestor-or-self,
+  // and the same for its parent (null: none), so that a child or a sibling of it finds its own
+  // without walking up
+  private IXdmNode m_aLastScopeSource;
+  private IXdmNode m_aLastScopeSourceDeclaring;
+  private IXdmNode m_aLastScopeParent;
+  private IXdmNode m_aLastScopeParentDeclaring;
   // The key names of the last two key() calls with another name, most recent first, null before
   private KeyName m_aRecentKeyName0;
   private KeyName m_aRecentKeyName1;
@@ -1829,11 +1836,27 @@ public final class Engine
    */
   public void copyInScopeNamespaces (@NonNull final IXdmNode aSource, @NonNull final IXdmNode aCopy)
   {
-    // Optimisation: the walk up to the nearest declaring element reads only the declarations and
-    // builds no map; an element of a document without namespace declarations stops at the root
-    IXdmNode aDeclaring = aSource;
-    while (aDeclaring != null && !aDeclaring.hasDeclaredNamespaces ())
-      aDeclaring = aDeclaring.getParent ();
+    // Optimisation: the nearest declaring ancestor of the parent is known when the parent is the
+    // last source (a copy descending into a deep tree) or the parent of the last source (siblings);
+    // otherwise the walk up reads only the declarations and builds no map
+    final IXdmNode aParent = aSource.getParent ();
+    IXdmNode aParentDeclaring;
+    if (aParent != null && aParent == m_aLastScopeSource)
+      aParentDeclaring = m_aLastScopeSourceDeclaring;
+    else
+      if (aParent != null && aParent == m_aLastScopeParent)
+        aParentDeclaring = m_aLastScopeParentDeclaring;
+      else
+      {
+        aParentDeclaring = aParent;
+        while (aParentDeclaring != null && !aParentDeclaring.hasDeclaredNamespaces ())
+          aParentDeclaring = aParentDeclaring.getParent ();
+      }
+    final IXdmNode aDeclaring = aSource.hasDeclaredNamespaces () ? aSource : aParentDeclaring;
+    m_aLastScopeParent = aParent;
+    m_aLastScopeParentDeclaring = aParentDeclaring;
+    m_aLastScopeSource = aSource;
+    m_aLastScopeSourceDeclaring = aDeclaring;
     if (aDeclaring == null)
       return;
     // Optimisation: the copies of the elements below one declaring element (an identity transform of

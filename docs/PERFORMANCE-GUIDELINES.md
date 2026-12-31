@@ -128,7 +128,9 @@ Avoid:
   `//` is needed, a predicate on the last step (`cac:InvoiceLine//*[cbc:Amount]`) at least rejects most candidates
   before the search.
 - **Positional predicates in patterns** (`cac:InvoiceLine[1]`, `*[last()]`, `[position() = 2]`): they need the
-  sibling list and hand the path back to the search.
+  sibling list.
+  A single such predicate on a child step is cheap for parents with many children (the list is built once per parent
+  and run); several predicates on the step, or another axis, build the list for every node tested.
 - **Many rules without a final name or a named parent** in one mode: each of them is tested against every node of
   the kinds it can match.
   An exception: a rule whose steps before the last name elements the document does not contain (`x//*[@y]`,
@@ -240,6 +242,10 @@ Avoid:
   this shape is recognised and appends the sorted items at once.
 - **Plain literal attributes**: a literal result element with several unprefixed attributes and no
   `xsl:use-attribute-sets` gets its attributes added at once.
+- **Write the items of `xsl:iterate` from its body**, not into a parameter: `<xsl:sequence select="."/>` in the body
+  is linear, while `<xsl:with-param name="acc" select="($acc, .)"/>` copies the whole sequence on every iteration
+  (quadratic; 32,000 items take seconds).
+  The same holds for a recursive template or function that passes a growing sequence on.
 - **Keep `xsl:result-document` out of stylesheets whose principal result should be streamed**: its presence switches
   off writing the result while it is built.
 
