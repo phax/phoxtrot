@@ -261,8 +261,9 @@ final class CallMemo
         bWork = true;
         break;
       }
+    // The predicates may read position() and last() of the items of the filter
     if (!bWork ||
-        !ExprWalker.isDeterminedByContextItem (aFilter, x -> _isBuiltIn (x, aLibrary), x -> isPureHostCall (x, aLibrary)))
+        !ExprWalker.isFilterDeterminedByContextItem (aFilter, x -> _isBuiltIn (x, aLibrary), x -> isPureHostCall (x, aLibrary)))
       return NO_PLAN;
     return _createEligiblePlan (aFilter, aLibrary);
   }

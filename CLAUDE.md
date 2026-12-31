@@ -550,7 +550,8 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   expression nodes of `XPathEvaluator`). Whether it reads the focus is decided by `ExprWalker.isOuterFocusIndependent`:
   the predicates of a filter (and the steps after a start expression) read the focus of their items, so
   `count($all[@name])` and `$all[@name = $last]` in an XSLT loop are kept once while their variables keep their
-  bindings. Errors are not kept. The plan is kept per function library state in a `MemoPlanHolder` (of the
+  bindings; `position()` and `last()` are allowed only in such predicates (`ExprWalker.isFilterDeterminedByContextItem`,
+  `(//item)[last()]` is kept per root), never as an argument of a kept call. Errors are not kept. The plan is kept per function library state in a `MemoPlanHolder` (of the
   `FunctionCallSite`, `getMemoPlan`, like the resolution, or of the `FilterNode`); the variables and their slots are
   resolved when the node is compiled (`CallMemo.Variables`, no lookup by name per evaluation). After
   `CallMemo.MAX_MISSES` evaluations in a row that miss (a hit ends the row), an expression is evaluated without the

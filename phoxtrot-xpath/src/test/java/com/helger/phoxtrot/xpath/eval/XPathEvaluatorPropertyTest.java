@@ -466,6 +466,27 @@ public final class XPathEvaluatorPropertyTest
                                                                "every $x in //* satisfies every $y in $x/* satisfies count((function ($q) { $q })($y//*)) lt count((function ($q) { $q })($x//*))" },
                                                              { "for $x in //* return count($x/*) + count($v)",
                                                                "for $x in //* return count((function ($q) { $q })($x/*)) + count((function ($q) { $q })($v))" },
+                                                             // Filters whose predicates read position() and last() of their items (the reference wraps
+                                                             // the primary expression, which makes the filter ineligible)
+                                                             { "for $x in //* return ($x/*)[last()] ! name()",
+                                                               "for $x in //* return ((function ($q) { $q })($x/*))[last()] ! name()" },
+                                                             { "for $i in (1, 2, 3) return string-join(($v, //*)[position() le $i] ! string(), ',')",
+                                                               "for $i in (1, 2, 3) return string-join(((function ($q) { $q })(($v, //*)))[position() le $i] ! string(), ',')" },
+                                                             { "for $x in //* return count(($x//*)[*[last()]][position() ne last()])",
+                                                               "for $x in //* return count(((function ($q) { $q })($x//*))[*[last()]][position() ne last()])" },
+                                                             { "//*[. is (ancestor::*)[last()]]", "//*[. is ((function ($q) { $q })(ancestor::*))[last()]]" },
+                                                             { "//*[(//*)[position() = last() - 1] is .]",
+                                                               "//*[((function ($q) { $q })(//*))[position() = last() - 1] is .]" },
+                                                             { "//*[. << (//*)[last()]]", "//*[. << ((function ($q) { $q })(//*))[last()]]" },
+                                                             // A call that reads the outer position() is no filter predicate: never kept
+                                                             { "(//*, //*) ! concat(name(), position())",
+                                                               "(//*, //*) ! concat(name(), (function ($q) { $q })(position()))" },
+                                                             { "(//*, //*) ! count(*[position() lt 3]) + last()",
+                                                               "(//*, //*) ! count(*[position() lt 3]) + (function ($q) { $q })(last())" },
+                                                             { "//* ! concat(name(/*), position())",
+                                                               "//* ! concat(name(/*), (function ($q) { $q })(position()))" },
+                                                             { "//*[count(//*[position() le 2]) + position() gt 3]",
+                                                               "//*[count(//*[position() le 2]) + (function ($q) { $q })(position()) gt 3]" },
                                                              // Absolute paths: kept per root of the context node
                                                              { "//*[. << (//*)[last()]]", "//*[. << (function ($q) { $q })((//*)[last()])]" },
                                                              { "//node()[count(//a) gt count(*)]",

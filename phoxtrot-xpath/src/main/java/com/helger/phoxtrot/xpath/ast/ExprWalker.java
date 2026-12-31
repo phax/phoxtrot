@@ -509,7 +509,8 @@ public final class ExprWalker
    *        <code>true</code> to accept the predicates of filter expressions and
    *        the predicates and postfix expressions of the steps of a path with a
    *        start expression if {@link #isDeterminedByContextItem(IExpr, Predicate)}
-   *        accepts them.
+   *        accepts them, with calls of <code>fn:position</code> and <code>fn:last</code>, which
+   *        read the focus of the items or nodes there.
    */
   private static boolean _isFocusIndependent (@NonNull final IExpr aExpr,
                                               @NonNull final Predicate <IExpr.FunctionCallExpr> aCallFilter,
@@ -563,8 +564,9 @@ public final class ExprWalker
               // The steps have the focus of the nodes of the start expression
               if (aStep.postfix () != null && !isDeterminedByContextItem (aStep.postfix (), aCallFilter, aPureCallFilter))
                 return false;
+              // position() and last() of a predicate read the focus of the step
               for (final IExpr aPredicate : aStep.predicates ())
-                if (!isDeterminedByContextItem (aPredicate, aCallFilter, aPureCallFilter))
+                if (!_isDeterminedByContextItem (aPredicate, aCallFilter, aPureCallFilter, true))
                   return false;
             }
             else
@@ -580,7 +582,7 @@ public final class ExprWalker
           {
             // The predicates have the focus of the items of the primary expression
             for (final IExpr aPredicate : e.predicates ())
-              if (!isDeterminedByContextItem (aPredicate, aCallFilter, aPureCallFilter))
+              if (!_isDeterminedByContextItem (aPredicate, aCallFilter, aPureCallFilter, true))
                 return false;
             aStack.push (e.primary ());
           }
@@ -765,6 +767,42 @@ public final class ExprWalker
                                                    @NonNull final Predicate <IExpr.FunctionCallExpr> aCallFilter,
                                                    @NonNull final Predicate <IExpr.FunctionCallExpr> aPureCallFilter)
   {
+    return _isDeterminedByContextItem (aExpr, aCallFilter, aPureCallFilter, false);
+  }
+
+  /**
+   * Is the value of a filter expression determined by the context item and the values of the
+   * variables it references, as {@link #isDeterminedByContextItem(IExpr, Predicate, Predicate)}
+   * decides it? The predicates may also call <code>fn:position</code> and <code>fn:last</code>:
+   * there they read the focus of the items of the filter (or of a nested predicate), which the
+   * filter determines itself; a function item, which could bring another focus, is refused anyway.
+   *
+   * @param aFilter
+   *        The filter expression.
+   * @param aCallFilter
+   *        Tests each static call of a listed built-in function.
+   * @param aPureCallFilter
+   *        Accepts the static calls of pure host functions.
+   * @return <code>true</code> if the filter is provably determined by the context item and its
+   *         variables.
+   */
+  public static boolean isFilterDeterminedByContextItem (final IExpr.@NonNull FilterExpr aFilter,
+                                                         @NonNull final Predicate <IExpr.FunctionCallExpr> aCallFilter,
+                                                         @NonNull final Predicate <IExpr.FunctionCallExpr> aPureCallFilter)
+  {
+    if (!_isDeterminedByContextItem (aFilter.primary (), aCallFilter, aPureCallFilter, false))
+      return false;
+    for (final IExpr aPredicate : aFilter.predicates ())
+      if (!_isDeterminedByContextItem (aPredicate, aCallFilter, aPureCallFilter, true))
+        return false;
+    return true;
+  }
+
+  private static boolean _isDeterminedByContextItem (@NonNull final IExpr aExpr,
+                                                     @NonNull final Predicate <IExpr.FunctionCallExpr> aCallFilter,
+                                                     @NonNull final Predicate <IExpr.FunctionCallExpr> aPureCallFilter,
+                                                     final boolean bPositionAllowed)
+  {
     final ArrayDeque <IExpr> aStack = new ArrayDeque <> ();
     aStack.push (aExpr);
     while (!aStack.isEmpty ())
@@ -798,7 +836,8 @@ public final class ExprWalker
           final boolean bKnown = _isFocusFreeFunction (e.name (), nArity) ||
                                  (nArity == 0 &&
                                   XdmConstants.NS_FN.equals (e.name ().namespaceUri ()) &&
-                                  FOCUS_FREE_WITH_ARGUMENT.contains (e.name ().localName ()));
+                                  FOCUS_FREE_WITH_ARGUMENT.contains (e.name ().localName ())) ||
+                                 (bPositionAllowed && nArity == 0 && isPositionOrLast (e.name ()));
           if (!aPureCallFilter.test (e) && (!bKnown || !aCallFilter.test (e)))
             return false;
           aStack.addAll (e.args ());

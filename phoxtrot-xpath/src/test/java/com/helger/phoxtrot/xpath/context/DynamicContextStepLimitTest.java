@@ -82,13 +82,15 @@ public final class DynamicContextStepLimitTest
   @Test
   public void testLimitIsSharedByDerivedContexts ()
   {
-    // No memoised call or filter: a built-in call with a focus-free argument and a filter without position() would be
-    // evaluated once per run (CallMemo)
-    final CompiledXPath aXPath = XPathCompiler.compile ("(1 to 600)[. mod 2 = 0 and position() le 600]", new StaticContext ());
+    // No memoised call or filter: a built-in call with a focus-free argument and a filter without a function item
+    // would be evaluated once per run (CallMemo)
+    final CompiledXPath aXPath = XPathCompiler.compile ("(1 to 600)[. mod 2 = 0 and (function () { true () })()]",
+                                                        new StaticContext ());
     final DynamicContext aCtx = aXPath.createDynamicContext ();
-    aCtx.setMaxSteps (1000);
+    // The calls of the function count steps too: about 1,200 per evaluation
+    aCtx.setMaxSteps (2000);
     assertEquals (300, aXPath.evaluate (aCtx).size ());
-    assertTrue (aCtx.getStepCount () >= 600);
+    assertTrue (aCtx.getStepCount () >= 1000);
     // The second evaluation with a derived context counts on
     try
     {

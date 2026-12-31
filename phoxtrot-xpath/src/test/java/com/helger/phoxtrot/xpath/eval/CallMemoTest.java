@@ -170,16 +170,18 @@ public final class CallMemoTest
   }
 
   /**
-   * A filter over a variable bound outside the loop is kept once for the loop; one with
-   * <code>position()</code> or only literal predicates is not kept, and a call of
-   * <code>count</code> over such a filter does not read the focus of the loop.
+   * A filter over a variable bound outside the loop is kept once for the loop, also one whose
+   * predicate reads <code>position()</code> of the filtered items; one with only literal
+   * predicates or with a function item is not kept, and a call of <code>count</code> over such a
+   * filter does not read the focus of the loop.
    */
   @Test
   public void testFilterMemoUsed ()
   {
     final String [] [] aCases = { { "let $all := /r/l return for $n in 1 to 3 return count($all[@p = '3'])", "true" },
                                   { "let $all := /r/l return for $n in 1 to 3 return string-join($all[@p = '3']/@id, ',')", "true" },
-                                  { "let $all := /r/l return for $n in 1 to 3 return count($all[position() = 1 and @p = '3'])", "false" },
+                                  { "let $all := /r/l return for $n in 1 to 3 return count($all[position() = 1 and @p = '3'])", "true" },
+                                  { "let $all := /r/l return for $n in 1 to 3 return count($all[(function ($x) { $x/@p = '3' })(.)])", "false" },
                                   { "let $all := /r/l return for $n in 1 to 3 return count($all[1])", "false" } };
     for (final String [] aCase : aCases)
     {
