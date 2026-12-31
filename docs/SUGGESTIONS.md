@@ -3654,7 +3654,7 @@ phoxtrot gives the expected result on all 46 workloads, including the new real-w
 
 ### S91 - `system-property('xsl:product-version')` gives `0.1`
 
-Status: open.
+Status: done (0.7.0): `product-version` is `CPhoxtrotVersion.BUILD_VERSION` (`XsltFunctionsTest.testProductVersion`).
 `XsltFunctions.getSystemProperty` returns the constant `"0.1"` for `product-version`, so phoxtrot 0.6.1 reports itself as version 0.1.
 Stylesheets write this value into their output: DocBook xslTNG puts `phoxtrot 0.1` into its generator `meta` element.
 Return `CPhoxtrotVersion.BUILD_VERSION` instead (`phoxtrot-xdm`, on the class path of `phoxtrot-xslt`), with a test that the property equals it.

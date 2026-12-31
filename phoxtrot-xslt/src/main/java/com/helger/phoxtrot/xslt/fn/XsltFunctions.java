@@ -26,6 +26,7 @@ import com.helger.annotation.concurrent.Immutable;
 import com.helger.annotation.style.PresentForCodeCoverage;
 import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.ICommonsList;
+import com.helger.phoxtrot.xdm.CPhoxtrotVersion;
 import com.helger.phoxtrot.xdm.ENodeKind;
 import com.helger.phoxtrot.xdm.IXdmItem;
 import com.helger.phoxtrot.xdm.IXdmNode;
@@ -151,7 +152,7 @@ public final class XsltFunctions
       case "vendor" -> "Philip Helger";
       case "product-name" -> "phoxtrot";
       case "vendor-url" -> "https://github.com/phax/phoxtrot";
-      case "product-version" -> "0.1";
+      case "product-version" -> CPhoxtrotVersion.BUILD_VERSION;
       case "is-schema-aware", "supports-backwards-compatibility", "supports-streaming", "supports-dynamic-evaluation" -> XsltExtensionRegistry.getInstance ()
                                                                                                                                               .isSystemPropertyYes (sLocalName) ? "yes"
                                                                                                                                                                                 : "no";

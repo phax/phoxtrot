@@ -27,6 +27,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
+import com.helger.phoxtrot.xdm.CPhoxtrotVersion;
 import com.helger.phoxtrot.xpath.context.StaticContext;
 import com.helger.phoxtrot.xslt.XsltCompileOptions;
 import com.helger.phoxtrot.xslt.XsltCompiler;
@@ -106,6 +107,16 @@ public final class XsltFunctionsTest
                   XsltTestHelper.text ("<xsl:template name='xsl:initial-template'><xsl:value-of select=\"system-property('xsl:xsd-version')\"/></xsl:template>",
                                        null));
     assertEquals (StaticContext.DEFAULT_XSD_VERSION.getID (), XsltFunctions.getSystemProperty ("xsd-version"));
+  }
+
+  @Test
+  public void testProductVersion ()
+  {
+    // The version of the build, not a constant
+    assertEquals (CPhoxtrotVersion.BUILD_VERSION,
+                  XsltTestHelper.text ("<xsl:template name='xsl:initial-template'><xsl:value-of select=\"system-property('xsl:product-version')\"/></xsl:template>",
+                                       null));
+    assertEquals (CPhoxtrotVersion.BUILD_VERSION, XsltFunctions.getSystemProperty ("product-version"));
   }
 
   @Test
