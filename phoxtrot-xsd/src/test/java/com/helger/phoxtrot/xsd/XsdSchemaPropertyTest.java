@@ -23,6 +23,7 @@ import static org.junit.Assert.assertTrue;
 
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
 
@@ -265,6 +266,24 @@ public final class XsdSchemaPropertyTest
   }
 
   /**
+   * @return The error lines of {@link XsdValidateNodeTest#getUnlocated(XsdValidationResult)} without
+   *         their messages, sorted.
+   */
+  @NonNull
+  private static List <String> _withoutMessages (@NonNull final List <String> aErrors)
+  {
+    final List <String> ret = new ArrayList <> ();
+    for (final String sError : aErrors)
+    {
+      final int nFirst = sError.indexOf ('|');
+      final int nSecond = sError.indexOf ('|', nFirst + 1);
+      ret.add (sError.substring (0, nFirst) + sError.substring (nSecond));
+    }
+    ret.sort (String::compareTo);
+    return ret;
+  }
+
+  /**
    * Check that validating the parsed trees of an instance gives the result of
    * its text: exactly with a located tree (also one whose numbering was
    * dropped, which must stay unnumbered), without positions for a tree
@@ -322,9 +341,11 @@ public final class XsdSchemaPropertyTest
       // The JDK DOM parser refuses some texts the XdmParser accepts
       return;
     }
+    // The JDK DOM keeps the attributes of an element sorted by name, not in document order, and of
+    // several disallowed attributes only the first is reported: compared without the messages
     assertEquals (sInstance,
-                  aExpected,
-                  XsdValidateNodeTest.getUnlocated (aSchema.validateNode (aFromDom, aOptions)));
+                  _withoutMessages (aExpected),
+                  _withoutMessages (XsdValidateNodeTest.getUnlocated (aSchema.validateNode (aFromDom, aOptions))));
   }
 
   /**
