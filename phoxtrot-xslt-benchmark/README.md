@@ -130,6 +130,33 @@ transformation, the default `EThreading.NEW_THREAD`; `phoxtrot-pool-<n>` in the 
 `main`: include these threads when filtering samples. In the baseline JFR took almost no
 samples of the streamed transformation (71 in 12 seconds); the cause was not analysed.
 
+## Scaling probe
+
+`MainScaling` looks for super-linear and exponential growth, not for absolute speed.
+It runs every case of `ScalingCatalogue` at doubling sizes and reports the exponent `e` of `t ~ n^e` between the last sizes.
+The about 270 cases cover the sections of XPath 3.1 and F&O 3.1 (each case names its section): axes and node functions on a flat document of `n` items and on a document nested `n` levels deep, sequences, operators, maps, arrays, higher-order functions, strings, regular expressions, JSON and serialisation with `n` items or characters, and expressions of size `n` for the parser and the compiler (`EScalingInput`).
+The about 100 cases of `XsltScalingCatalogue` (IDs `xslt-...`) do the same for the sections of XSLT 3.0: template rules, patterns, modes and built-in rules, `xsl:iterate`, sorting, grouping, merging, variables, templates and functions with recursion and tunnel parameters, regular expressions, accumulators, keys, node construction, numbering, maps, `xsl:try`, messages, `xsl:evaluate`, the output methods, `xsl:result-document`, and stylesheets of size `n` (template rules, modes, keys, functions, variables, attribute sets, character maps).
+A stylesheet writes text, its document inputs are the source of the transformation, and the other inputs start `xsl:initial-template` with the stylesheet parameters `$n`, `$s` and `$as`.
+Every case has an expected exponent (1 for linear and n log n work, 2 where the work itself is quadratic) and an expected result computed in Java, checked once per size.
+
+Each case runs in a JVM of its own, so that a hang or an `OutOfMemoryError` stays with the case.
+The child JVMs get `-Xms10g -Xmx10g -Xmn7g -XX:+UseParallelGC` (`-Dscaling.jvmArgs=...` on the driver gives others): with a small young generation, every collection copies the live sequences again, and linear work measures as super-linear.
+The exponent is taken over two doublings (n/4 to n).
+Per size the fastest of at least three evaluations counts; the sizes stop doubling after an evaluation of more than 0.5 s or at the maximum of the case.
+An evaluation of more than 10 s is interrupted (`TIMEOUT`), a child without output for 90 s is killed.
+
+```bash
+mvn -o -q clean package -f phoxtrot-xslt-benchmark/pom.xml
+cd phoxtrot-xslt-benchmark
+java -Xmx8g -cp "target/classes:$(cat target/classpath.txt)" com.helger.phoxtrot.xpath.bench.MainScaling [--out DIR] [--list] [filter...]
+```
+
+A filter selects the cases whose ID contains it (`path/`, `regex`, `xslt-` for all XSLT cases).
+The report goes to `DIR/scaling.md` (sorted by verdict) and `DIR/scaling.csv` (all sizes and times), default `target/scaling`, and is rewritten after every case.
+Verdicts: `WRONG` (result differs from the expected one), `TIMEOUT`, `ERROR`, `SUPERLINEAR` (the smaller of the last two exponents at least 0.6 above the expected one), `CHECK` (0.3 above, or only one size), `LIMIT` (an error at a larger size only, e.g. the nesting limit), `OK`, `FAST` (too fast to measure even at the largest size).
+The XPath cases take about an hour, the XSLT cases about another; run them on a quiet machine.
+A new case needs its expected result as a function of `n`.
+
 ## Comparing two commits
 
 ```bash
