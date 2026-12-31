@@ -25,6 +25,7 @@ import org.jspecify.annotations.Nullable;
 import com.helger.annotation.concurrent.Immutable;
 import com.helger.annotation.style.VisibleForTesting;
 import com.helger.phoxtrot.xdm.IXdmItem;
+import com.helger.phoxtrot.xdm.IXdmNode;
 import com.helger.phoxtrot.xdm.XdmQName;
 import com.helger.phoxtrot.xpath.ast.ExprWalker;
 import com.helger.phoxtrot.xpath.ast.IExpr;
@@ -78,11 +79,13 @@ final class CallMemo
   {
     private final boolean m_bEligible;
     private final boolean m_bUsesFocus;
+    private final boolean m_bUsesRoot;
 
-    private Plan (final boolean bEligible, final boolean bUsesFocus)
+    private Plan (final boolean bEligible, final boolean bUsesFocus, final boolean bUsesRoot)
     {
       m_bEligible = bEligible;
       m_bUsesFocus = bUsesFocus;
+      m_bUsesRoot = bUsesRoot;
     }
 
     /** @return <code>true</code> if the expression is kept per run. */
@@ -98,6 +101,15 @@ final class CallMemo
     boolean isUsesFocus ()
     {
       return m_bUsesFocus;
+    }
+
+    /**
+     * @return <code>true</code> if the expression reads the focus only through absolute paths, so
+     *         that it is kept per root of the context node, wherever it is evaluated.
+     */
+    boolean isUsesRoot ()
+    {
+      return m_bUsesRoot;
     }
   }
 
@@ -146,13 +158,19 @@ final class CallMemo
 
   private static final Object [] NO_TOKENS = new Object [0];
   /** The plan of a call that is never memoised. */
-  private static final Plan NO_PLAN = new Plan (false, false);
+  private static final Plan NO_PLAN = new Plan (false, false, false);
   /**
    * The evaluations in a row that do not find the kept value after which an expression is no longer
    * memoised in the run: its variables change on every evaluation (a recursion over an index), and
    * the bookkeeping costs more than it saves.
    */
   static final int MAX_MISSES = 32;
+  /**
+   * The most expressions a call or filter may contain to be memoised: deciding whether it may be
+   * walks its tree, so without a bound n nested calls (<code>abs(abs(...))</code>, a long arrow
+   * chain) cost n<sup>2</sup>. The calls inside a larger one are still memoised on their own.
+   */
+  static final int MAX_EXPRESSIONS = 256;
   /** The memo entry of an expression that is no longer memoised in the run. */
   private static final Object NOT_MEMOISED = new Object ();
 
@@ -212,10 +230,12 @@ final class CallMemo
   @NonNull
   private static Plan _createEligiblePlan (@NonNull final IExpr aExpr, @NonNull final FunctionLibrary aLibrary)
   {
-    final boolean bUsesFocus = !ExprWalker.isOuterFocusIndependent (aExpr,
-                                                                    x -> _isBuiltIn (x, aLibrary),
-                                                                    x -> isPureHostCall (x, aLibrary));
-    return new Plan (true, bUsesFocus);
+    if (ExprWalker.isOuterFocusIndependent (aExpr, x -> _isBuiltIn (x, aLibrary), x -> isPureHostCall (x, aLibrary)))
+      return new Plan (true, false, false);
+    // Optimisation: (//item)[last()] in a predicate is kept per document, not evaluated per node
+    if (ExprWalker.isOuterFocusRootOnly (aExpr, x -> _isBuiltIn (x, aLibrary), x -> isPureHostCall (x, aLibrary)))
+      return new Plan (true, false, true);
+    return new Plan (true, true, false);
   }
 
   @NonNull
@@ -253,9 +273,21 @@ final class CallMemo
    * @return The function that creates the plan of the call for a function
    *         library, to be kept with the compiled call.
    */
+  /**
+   * @return <code>true</code> if the expression has too many expressions to be memoised (see
+   *         {@link #MAX_EXPRESSIONS}).
+   */
+  static boolean isTooLarge (@NonNull final IExpr aExpr)
+  {
+    return ExprWalker.hasMoreExpressionsThan (aExpr, MAX_EXPRESSIONS);
+  }
+
   @NonNull
   static Function <FunctionLibrary, Object> createPlanCreator (final IExpr.@NonNull FunctionCallExpr aCall)
   {
+    // Optimisation: a call over a large tree is not analysed (linear time for deep nesting)
+    if (isTooLarge (aCall))
+      return x -> NO_PLAN;
     return x -> _createPlan (aCall, x);
   }
 
@@ -268,6 +300,9 @@ final class CallMemo
   @NonNull
   static Function <FunctionLibrary, Object> createPlanCreator (final IExpr.@NonNull FilterExpr aFilter)
   {
+    // Optimisation: a filter over a large tree is not analysed (linear time for deep nesting)
+    if (isTooLarge (aFilter))
+      return x -> NO_PLAN;
     return x -> _createFilterPlan (aFilter, x);
   }
 
@@ -403,7 +438,18 @@ final class CallMemo
     final XdmQName [] aNames = aVariables.m_aNames;
     final VariableSlot [] aSlots = aVariables.m_aSlots;
     final StaticContext aStatic = aCtx.getStaticContext ();
-    final IXdmItem aItem = aPlan.m_bUsesFocus ? aCtx.getContextItem () : null;
+    final IXdmItem aItem;
+    if (aPlan.m_bUsesFocus)
+      aItem = aCtx.getContextItem ();
+    else
+      if (aPlan.m_bUsesRoot)
+      {
+        // The root of a node (an absolute path of another item raises its error, never kept)
+        final IXdmItem aContextItem = aCtx.getContextItem ();
+        aItem = aContextItem instanceof final IXdmNode aNode ? aNode.getRoot () : aContextItem;
+      }
+      else
+        aItem = null;
     final Entry aEntry = aKept instanceof final Entry aE ? aE : null;
     if (aEntry != null && aEntry.staticContext () == aStatic && aEntry.item () == aItem)
     {

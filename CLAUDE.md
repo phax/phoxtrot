@@ -27,6 +27,9 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   `json` (`JsonWorkload`: `parse`, `lookup`, `json-to-xml`, `xml-to-json`) runs the JSON functions on a JSON array of the
   `BenchData` lines; the `xml-to-json` case must give back the generated text, so the generator writes JSON in the form
   `fn:xml-to-json` writes.
+- Scaling probe (`MainScaling`, `ScalingCatalogue`, `EScalingInput` in the benchmark module, README "Scaling probe"):
+  on demand only, runs every XPath case at doubling sizes in a JVM of its own and reports the growth exponent; every
+  case states its XPath/F&O section, an expected exponent and an expected result as a function of the size.
 - Processor comparison (`CompareXsltBenchmark`, `CompareSchematronBenchmark`, `compare-processors.sh`): phoxtrot,
   Saxon-HE 12/13 and Dagny through JAXP and their own APIs, one Maven profile per processor (`saxon12`, `saxon13`,
   `dagny`; adapters in `src/saxon/java`, `src/dagny/java`), Java 25. The cases share their stylesheet, document and
@@ -633,9 +636,26 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   (`AxisNavigator.collectNamedPrecedingOrFollowing`: the elements whose subtree ends before the node starts, or that
   start after its subtree ends; an attribute as for its element, its following nodes from its own order on; built on
   demand, as walking the axis visits most of the document anyway); a namespace node, a tree that is not numbered or a
-  streamed one walk the axis. For the early exit (`exists`, `empty`, predicates) a preceding or following step without
-  predicates and without the index stops at the first node of the axis that passes its test
-  (`AxisNavigator.existsOnPrecedingOrFollowing`, `XPathEvaluator._selectsFromNode`).
+  streamed one walk the axis. For the early exit (`exists`, `empty`, predicates) a sibling, ancestor, preceding or
+  following step with focus-free predicates (`CompiledStep.m_bFocusFreePredicates`) walks the axis (named
+  preceding/following: the index entries from the node on, `AxisNavigator.findNamedOnPrecedingOrFollowing`) only to
+  the first node that passes test and predicates (`AxisNavigator.findOnAxis`, `XPathEvaluator._selectsFromNode`).
+  A step whose first predicate is a positive integer literal (`CompiledStep.m_nFirstPosition`, axes of
+  `AxisNavigator.isFindSupported`, no postfix) takes the k-th node the same way and applies the other predicates to
+  it (`_evalAxisStep`); `findOnAxis` must give the nodes in the order `collect` gives them (`testAxisSearch`). A
+  preceding (following) step from several context nodes of one numbered tree with focus-free predicates walks once,
+  from the node that starts last (whose subtree or attribute ends first, `_getCoveringContextNode`).
+  `getRoot ()` is O(1) for a numbered tree (`TreeStamp` keeps the root; the stream reader's tree has none), and
+  `AxisNavigator._getChildIndex` searches the children of a numbered parent with at least 16 of them by order.
+- Scaling probe findings (linear instead of quadratic, each with a differential test): `fn:fold-left`/`fold-right`
+  with an inline function whose body is `($a, E)` or `(E, $a)` (E without `$a`, no declared type on `$a` or the
+  result; `InlineFunctionItem.getAccumulation`, decided at compile time) call it with `()` for `$a` and concatenate
+  the parts once (`FoldAccumulationTest`); `map:merge` with `combine` keeps one builder per combined key; general
+  `=` of two sequences of at least `EQUALITY_INDEX_MIN_SIZE` items builds an index for that comparison alone; a
+  candidate predicate with at least 16 strings looks them up in a hash set; `CallMemo` analyses no call or filter
+  with more than `CallMemo.MAX_EXPRESSIONS` expressions (nested calls, arrow chains) and keeps one that reads the focus
+  only through absolute paths per root of the context node (`ExprWalker.isOuterFocusRootOnly`, `Plan.isUsesRoot`); the
+  `ExprCompiler` counts the bound names (`m_aBoundCounts`) instead of scanning its scope per reference.
 - `xsl:map` evaluates its content into a `MapExtension.MapContentOutput`: an `xsl:map-entry` puts its entry into the
   one builder directly (no map per entry), any other map is merged, anything else is XTTE3375, a duplicate key
   XTDE3365, raised when the item arrives.

@@ -62,10 +62,14 @@ public abstract sealed class AbstractXdmNode implements IXdmNode permits Abstrac
   static final class TreeStamp
   {
     private final long m_nSequence;
+    // The root of the numbered tree, null if nodes may leave the tree without losing the numbering
+    // (the streamed tree of XdmStreamReader, which drops nodes)
+    private final AbstractXdmNode m_aRoot;
 
-    private TreeStamp (final long nSequence)
+    private TreeStamp (final long nSequence, @Nullable final AbstractXdmNode aRoot)
     {
       m_nSequence = nSequence;
+      m_aRoot = aRoot;
     }
   }
 
@@ -142,11 +146,18 @@ public abstract sealed class AbstractXdmNode implements IXdmNode permits Abstrac
     return m_aTree;
   }
 
-  /** @return A new numbering, for a tree that is numbered while it is built. */
+  /**
+   * @param aRoot
+   *        The root of the tree, which {@link #getRoot()} then gives every node of the numbering
+   *        without walking up; <code>null</code> for a tree whose nodes may be detached without
+   *        losing their numbering ({@link XdmStreamReader}). Every other structural change removes
+   *        the numbering of the whole tree.
+   * @return A new numbering.
+   */
   @NonNull
-  static TreeStamp internalNewTree ()
+  static TreeStamp internalNewTree (@Nullable final AbstractXdmNode aRoot)
   {
-    return new TreeStamp (TREE_COUNTER.incrementAndGet ());
+    return new TreeStamp (TREE_COUNTER.incrementAndGet (), aRoot);
   }
 
   /**
@@ -723,6 +734,11 @@ public abstract sealed class AbstractXdmNode implements IXdmNode permits Abstrac
   @NonNull
   public final AbstractXdmNode getRoot ()
   {
+    // Optimisation: a numbered tree knows its root, so the walk up (as long as the tree is deep)
+    // is skipped; a structural change removes the numbering of the whole tree
+    final TreeStamp aTree = m_aTree;
+    if (aTree != null && aTree.m_aRoot != null)
+      return aTree.m_aRoot;
     AbstractXdmNode ret = this;
     while (ret.m_aParent != null)
       ret = ret.m_aParent;
@@ -873,7 +889,7 @@ public abstract sealed class AbstractXdmNode implements IXdmNode permits Abstrac
   public final void assignDocumentOrder (@Nullable final Consumer <? super IXdmNode> aElementVisitor)
   {
     final AbstractXdmNode aRoot = getRoot ();
-    final TreeStamp aTree = internalNewTree ();
+    final TreeStamp aTree = internalNewTree (aRoot);
     // Optimisation: a tree without grandchildren (the temporary tree of an XSLT variable whose
     // content is text, a parentless leaf) is numbered without the two stacks
     if (_isFlatTree (aRoot))

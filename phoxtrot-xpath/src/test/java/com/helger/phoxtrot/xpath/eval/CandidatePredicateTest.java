@@ -73,7 +73,12 @@ public final class CandidatePredicateTest
                                             "xs:token(' a')",
                                             "1",
                                             "()",
-                                            "('a', 'b')" };
+                                            "('a', 'b')",
+                                            // At least 16 strings: looked up in a hash set
+                                            "(for $i in 1 to 20 return 'x' || $i, 'b')",
+                                            "(for $i in 1 to 20 return xs:untypedAtomic('x' || $i), ' a', '')",
+                                            "(for $i in 1 to 20 return 'x' || $i)",
+                                            "(for $i in 1 to 20 return 'x' || $i, 1)" };
 
   private static final String [] TEMPLATES = { "string-join(/r/node()#/@value, ',')",
                                                "string-join(/r/p#/@value, ',')",

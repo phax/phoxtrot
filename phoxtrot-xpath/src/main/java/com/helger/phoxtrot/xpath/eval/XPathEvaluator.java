@@ -23,6 +23,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -30,6 +31,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
@@ -38,6 +40,7 @@ import com.helger.annotation.concurrent.Immutable;
 import com.helger.annotation.concurrent.NotThreadSafe;
 import com.helger.annotation.concurrent.ThreadSafe;
 import com.helger.annotation.style.PresentForCodeCoverage;
+import com.helger.base.wrapper.Wrapper;
 import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.ICommonsList;
 import com.helger.collection.commons.ICommonsSet;
@@ -355,6 +358,9 @@ public final class XPathEvaluator
   @NotThreadSafe
   private static final class CandidateComparison
   {
+    /** From this number of compared strings on, they are looked up in a hash set */
+    private static final int CANDIDATE_SET_MIN_SIZE = 16;
+
     private final AbstractCompiledExpr m_aComparison;
     private final ECandidateAccessor m_eAccessor;
     // The node test of ATTRIBUTE, CHILD and STRING_OF_ATTRIBUTE, null otherwise
@@ -364,6 +370,8 @@ public final class XPathEvaluator
     private boolean m_bEvaluated;
     // Null if the value needs the generic comparison
     private String [] m_aStrings;
+    // The strings as a set if there are at least CANDIDATE_SET_MIN_SIZE of them, null otherwise
+    private Set <String> m_aStringSet;
 
     CandidateComparison (@NonNull final ComparisonNode aComparison,
                          @NonNull final ECandidateAccessor eAccessor,
@@ -619,10 +627,14 @@ public final class XPathEvaluator
     return null;
   }
 
-  /** @return <code>true</code> if the string is one of the strings. */
-  private static boolean _containsString (@NonNull final String [] aStrings, @NonNull final String sValue)
+  /** @return <code>true</code> if the string is one of the compared strings. */
+  private static boolean _containsString (@NonNull final CandidateComparison aComp, @NonNull final String sValue)
   {
-    for (final String s : aStrings)
+    // Optimisation: many compared strings (@id = $all/@ref) are looked up in a set, not one by one
+    // per candidate
+    if (aComp.m_aStringSet != null)
+      return aComp.m_aStringSet.contains (sValue);
+    for (final String s : aComp.m_aStrings)
       if (s.equals (sValue))
         return true;
     return false;
@@ -639,15 +651,14 @@ public final class XPathEvaluator
   @Nullable
   private static Boolean _testCandidateNode (@NonNull final CandidateComparison aComp, @NonNull final IXdmNode aNode)
   {
-    final String [] aStrings = aComp.m_aStrings;
     switch (aComp.m_eAccessor)
     {
       case NAME:
-        return Boolean.valueOf (_containsString (aStrings, FnAccessor.getName (aNode)));
+        return Boolean.valueOf (_containsString (aComp, FnAccessor.getName (aNode)));
       case LOCAL_NAME:
-        return Boolean.valueOf (_containsString (aStrings, FnAccessor.getLocalName (aNode)));
+        return Boolean.valueOf (_containsString (aComp, FnAccessor.getLocalName (aNode)));
       case NAMESPACE_URI:
-        return Boolean.valueOf (_containsString (aStrings, FnAccessor.getNamespaceUri (aNode)));
+        return Boolean.valueOf (_containsString (aComp, FnAccessor.getNamespaceUri (aNode)));
       case ATTRIBUTE:
       {
         // No attribute is an empty operand, which equals nothing
@@ -656,7 +667,7 @@ public final class XPathEvaluator
           return Boolean.FALSE;
         if (!_isUntyped (aAttr))
           return null;
-        return Boolean.valueOf (_containsString (aStrings, aAttr.getStringValue ()));
+        return Boolean.valueOf (_containsString (aComp, aAttr.getStringValue ()));
       }
       case CHILD:
       {
@@ -672,7 +683,7 @@ public final class XPathEvaluator
         {
           final IXdmNode aChild = aNode.getChildAtIndex (i);
           if (NodeTestMatcher.matches (aComp.m_aTest, aChild, ENodeKind.ELEMENT) &&
-              _containsString (aStrings, aChild.getStringValue ()))
+              _containsString (aComp, aChild.getStringValue ()))
             return Boolean.TRUE;
         }
         return Boolean.FALSE;
@@ -680,14 +691,14 @@ public final class XPathEvaluator
       case SELF:
         if (!_isUntyped (aNode))
           return null;
-        return Boolean.valueOf (_containsString (aStrings, aNode.getStringValue ()));
+        return Boolean.valueOf (_containsString (aComp, aNode.getStringValue ()));
       case STRING_OF_ATTRIBUTE:
       {
         final IXdmNode aAttr = _findAttribute (aNode, aComp.m_aTest);
-        return Boolean.valueOf (_containsString (aStrings, aAttr == null ? "" : aAttr.getStringValue ()));
+        return Boolean.valueOf (_containsString (aComp, aAttr == null ? "" : aAttr.getStringValue ()));
       }
       case STRING_OF_SELF:
-        return Boolean.valueOf (_containsString (aStrings, aNode.getStringValue ()));
+        return Boolean.valueOf (_containsString (aComp, aNode.getStringValue ()));
       default:
         throw new IllegalStateException ("Unknown accessor " + aComp.m_eAccessor);
     }
@@ -716,6 +727,8 @@ public final class XPathEvaluator
       if (!aComp.m_bEvaluated)
       {
         aComp.m_aStrings = _getComparedStrings (aComp, aComp.m_aValue.evaluate (aCtx.withFocus (aItem, nPosition, nSize)));
+        if (aComp.m_aStrings != null && aComp.m_aStrings.length >= CandidateComparison.CANDIDATE_SET_MIN_SIZE)
+          aComp.m_aStringSet = new HashSet <> (Arrays.asList (aComp.m_aStrings));
         aComp.m_bEvaluated = true;
       }
       Boolean aDirect = null;
@@ -1301,7 +1314,9 @@ public final class XPathEvaluator
   {
     final CallMemo.Plan aPlan = (CallMemo.Plan) aPlanCreator.apply (aCtx.getStaticContext ().getFunctionLibrary ());
     if (aPlan.isEligible ())
-      aNode.setAttribute ("memo", aPlan.isUsesFocus () ? "per run, at the focus of the innermost loop" : "per run");
+      aNode.setAttribute ("memo",
+                           aPlan.isUsesFocus () ? "per run, at the focus of the innermost loop"
+                                                : aPlan.isUsesRoot () ? "per run and root of the context node" : "per run");
   }
 
   /**
@@ -1393,6 +1408,9 @@ public final class XPathEvaluator
     private final XdmQName m_aOrderAxisName;
     // All predicates select the same nodes whatever the context position is
     private final boolean m_bFocusFreePredicates;
+    // The literal k of a first predicate [k] of an axis step whose axis can be searched without
+    // collecting it (AxisNavigator.isFindSupported), 0 otherwise
+    private final int m_nFirstPosition;
 
     CompiledStep (@NonNull final ExprCompiler aC, final IExpr.@NonNull StepExpr aStep)
     {
@@ -1412,7 +1430,52 @@ public final class XPathEvaluator
           break;
         }
       m_bFocusFreePredicates = bFocusFree;
+      int nFirstPosition = 0;
+      if (m_aPostfix == null &&
+          !aStep.predicates ().isEmpty () &&
+          AxisNavigator.isFindSupported (aStep.axis ()) &&
+          aStep.predicates ().get (0) instanceof final IExpr.LiteralExpr aLiteral &&
+          aLiteral.value ().getType () == EAtomicType.INTEGER)
+      {
+        final BigInteger aPosition = aLiteral.value ().getBigInteger ();
+        if (aPosition.signum () > 0 && aPosition.bitLength () < 31)
+          nFirstPosition = aPosition.intValue ();
+      }
+      m_nFirstPosition = nFirstPosition;
     }
+  }
+
+  /**
+   * The n-th node of the axis of a step (in axis order) that passes the node test and a filter,
+   * found without collecting the axis: through the name index for a named preceding or following
+   * step, otherwise by walking the axis ({@link AxisNavigator#findOnAxis(EAxis, IXdmNode, Predicate, int)}).
+   *
+   * @param aPredicateFilter
+   *        The filter after the node test, <code>null</code> for none.
+   * @return The node, or <code>null</code> if there are fewer.
+   */
+  @Nullable
+  private static IXdmNode _findOnAxis (@NonNull final CompiledStep aStep,
+                                       @NonNull final IXdmNode aNode,
+                                       @Nullable final Predicate <IXdmNode> aPredicateFilter,
+                                       final int nNth)
+  {
+    final EAxis eAxis = aStep.m_aStep.axis ();
+    if (aStep.m_aOrderAxisName != null)
+    {
+      final Wrapper <IXdmNode> aResult = new Wrapper <> ();
+      if (AxisNavigator.findNamedOnPrecedingOrFollowing (eAxis, aNode, aStep.m_aOrderAxisName, aPredicateFilter, nNth, aResult))
+        return aResult.get ();
+    }
+    final NodeTest aTest = aStep.m_aStep.test ();
+    Predicate <IXdmNode> aFilter = aPredicateFilter;
+    if (aTest != null)
+    {
+      final ENodeKind ePrincipal = AxisNavigator.getPrincipalNodeKind (eAxis);
+      final Predicate <IXdmNode> aTestFilter = x -> NodeTestMatcher.matches (aTest, x, ePrincipal);
+      aFilter = aPredicateFilter == null ? aTestFilter : aTestFilter.and (aPredicateFilter);
+    }
+    return AxisNavigator.findOnAxis (eAxis, aNode, aFilter, nNth);
   }
 
   /**
@@ -1484,6 +1547,19 @@ public final class XPathEvaluator
                                             @NonNull final IXdmNode aNode,
                                             @NonNull final DynamicContext aCtx)
   {
+    if (aStep.m_nFirstPosition > 0)
+    {
+      // Optimisation (early exit): a step with a literal position [k] stops at the k-th node of
+      // the axis instead of collecting it (following-sibling::a[1], ancestor::a[1] per node)
+      final IXdmNode aFound = _findOnAxis (aStep, aNode, null, aStep.m_nFirstPosition);
+      if (aFound == null)
+        return XdmSequence.EMPTY;
+      XdmSequence ret = XdmSequence.of (aFound);
+      final AbstractCompiledExpr [] aPredicates = aStep.m_aPredicates;
+      for (int i = 1; i < aPredicates.length; ++i)
+        ret = _applyPredicate (ret, aPredicates[i], aCtx);
+      return ret;
+    }
     XdmSequence ret = _applyPredicates (_collectAxisCandidates (aStep, aNode, aCtx), aStep.m_aPredicates, aCtx);
     if (aStep.m_aStep.axis ().isReverse () && ret.size () > 1)
     {
@@ -1609,6 +1685,66 @@ public final class XPathEvaluator
     return _applyPredicates (aNodes.build (), aAttributeStep.m_aPredicates, aCtx);
   }
 
+  /**
+   * For a preceding or following step whose predicates select the same nodes whatever the
+   * context position is: the context node whose step result contains the results of all others.
+   * A node P precedes a node C if P ends before C starts (for an attribute: before its element
+   * starts), so the preceding nodes of all context nodes are those of the node that starts last; a
+   * node Q follows C if Q starts after C ends (for an attribute: after the attribute), so the
+   * following nodes of all are those of the node that ends first. The predicates give each node
+   * the same verdict from every context node.
+   *
+   * @return The node, or <code>null</code> if the step is of another kind or the context is not
+   *         only element, text, comment, processing instruction and attribute nodes of one
+   *         numbered tree that is not streamed.
+   */
+  @Nullable
+  private static IXdmNode _getCoveringContextNode (@NonNull final CompiledStep aStep, @NonNull final XdmSequence aCurrent)
+  {
+    final EAxis eAxis = aStep.m_aStep.axis ();
+    if ((eAxis != EAxis.PRECEDING && eAxis != EAxis.FOLLOWING) || !aStep.m_bFocusFreePredicates)
+      return null;
+    final boolean bPreceding = eAxis == EAxis.PRECEDING;
+    IXdmNode aRoot = null;
+    IXdmNode ret = null;
+    int nBest = 0;
+    final int nSize = aCurrent.size ();
+    for (int i = 0; i < nSize; ++i)
+    {
+      if (!(aCurrent.get (i) instanceof final IXdmNode aNode))
+        return null;
+      final ENodeKind eKind = aNode.getKind ();
+      if (eKind == ENodeKind.NAMESPACE || eKind == ENodeKind.DOCUMENT)
+        return null;
+      if (aRoot == null)
+      {
+        aRoot = aNode.getRoot ();
+        if (!aRoot.isDocumentOrderAssigned () ||
+            (aRoot instanceof final XdmDocumentNode aDoc && aDoc.isStreamed ()))
+          return null;
+      }
+      else
+        if (aNode.getRoot () != aRoot)
+          return null;
+      final int nKey;
+      if (eKind == ENodeKind.ATTRIBUTE)
+      {
+        final IXdmNode aOwner = aNode.getParent ();
+        if (aOwner == null)
+          return null;
+        nKey = bPreceding ? aOwner.getOrder () : aNode.getOrder ();
+      }
+      else
+        nKey = bPreceding ? aNode.getOrder () : aNode.getEndOrder ();
+      if (ret == null || (bPreceding ? nKey > nBest : nKey < nBest))
+      {
+        ret = aNode;
+        nBest = nKey;
+      }
+    }
+    return ret;
+  }
+
   /** Apply a step (not the first of a relative path) to every item of the previous step. */
   @NonNull
   private static XdmSequence _applyStep (@NonNull final CompiledStep aStep,
@@ -1626,6 +1762,14 @@ public final class XPathEvaluator
       final XdmSequence aIndexed = _getIndexedCandidates (aStep, aCurrent, aCtx);
       if (aIndexed != null)
         return _applyPredicates (aIndexed, aStep.m_aPredicates, aCtx);
+      final IXdmNode aCovering = _getCoveringContextNode (aStep, aCurrent);
+      if (aCovering != null)
+      {
+        // Optimisation: the preceding (following) nodes of all context nodes are those of the
+        // one that starts last (ends first), so the axis is walked once instead of once per
+        // context node (//e/preceding::node() in a deep tree took quadratic time)
+        return NodeSorter.sortAndDeduplicate (_evalAxisStep (aStep, aCovering, aCtx));
+      }
       final XdmSequence.Builder aBuilder = new XdmSequence.Builder ();
       for (final IXdmItem aItem : aCurrent)
       {
@@ -1795,6 +1939,19 @@ public final class XPathEvaluator
   }
 
   /**
+   * @return <code>true</code> for the axes whose existence check walks the axis only to the first
+   *         passing node (the other axes have shortcuts of their own or few nodes).
+   */
+  private static boolean _isSearchedForExistence (@NonNull final EAxis eAxis)
+  {
+    return switch (eAxis)
+    {
+      case FOLLOWING_SIBLING, PRECEDING_SIBLING, ANCESTOR, ANCESTOR_OR_SELF, FOLLOWING, PRECEDING -> true;
+      default -> false;
+    };
+  }
+
+  /**
    * Early exit: does an axis step select at least one node from one context node? A preceding or
    * following step without predicates and without the name index stops at the first node of the
    * axis that passes its test, without collecting the axis; any other step collects its candidates
@@ -1805,17 +1962,24 @@ public final class XPathEvaluator
                                            @NonNull final DynamicContext aCtx)
   {
     final EAxis eAxis = aStep.m_aStep.axis ();
-    if (aStep.m_aPostfix == null &&
-        aStep.m_aPredicates.length == 0 &&
-        aStep.m_aOrderAxisName == null &&
-        (eAxis == EAxis.PRECEDING || eAxis == EAxis.FOLLOWING))
+    if (aStep.m_aPostfix == null && aStep.m_nFirstPosition > 0 && eAxis != EAxis.SELF && eAxis != EAxis.PARENT)
+      return !_evalAxisStep (aStep, aNode, aCtx).isEmpty ();
+    if (aStep.m_aPostfix == null && aStep.m_bFocusFreePredicates && _isSearchedForExistence (eAxis))
     {
-      // Optimisation: exists(preceding::*) needs one node of the axis, not all of them
-      final NodeTest aTest = aStep.m_aStep.test ();
-      final ENodeKind ePrincipal = AxisNavigator.getPrincipalNodeKind (eAxis);
-      return AxisNavigator.existsOnPrecedingOrFollowing (eAxis,
-                                                         aNode,
-                                                         aTest == null ? null : x -> NodeTestMatcher.matches (aTest, x, ePrincipal));
+      // Optimisation (early exit): exists(preceding::a), following-sibling::a[@b] and the like
+      // need one node of the axis, not all of them: the axis (or the name index for a named
+      // preceding or following step) is walked only to the first node that passes the test and
+      // the predicates. The predicates read neither position nor size, so each node is tested as
+      // item 1 of 1
+      final AbstractCompiledExpr [] aPredicates = aStep.m_aPredicates;
+      final Predicate <IXdmNode> aPredicateFilter = aPredicates.length == 0 ? null : x -> {
+        final DynamicContext aFocus = aCtx.withFocus (x, 1, 1);
+        for (final AbstractCompiledExpr aPredicate : aPredicates)
+          if (!_isPredicateTrueInFocus (aPredicate, aFocus, 1))
+            return false;
+        return true;
+      };
+      return _findOnAxis (aStep, aNode, aPredicateFilter, 1) != null;
     }
     if (aStep.m_aPostfix == null && (eAxis == EAxis.SELF || eAxis == EAxis.PARENT))
     {
@@ -2307,6 +2471,9 @@ public final class XPathEvaluator
    */
   private static CallMemo.@NonNull Variables _getMemoVariables (@NonNull final ExprCompiler aC, @NonNull final IExpr aExpr)
   {
+    // Not memoised (CallMemo.createPlanCreator): no walk over a large tree
+    if (CallMemo.isTooLarge (aExpr))
+      return CallMemo.Variables.of (new XdmQName [0], new VariableSlot [0]);
     final ICommonsSet <XdmQName> aNames = ExprWalker.getAllVariableReferences (aExpr);
     final XdmQName [] aNameArray = aNames.toArray (new XdmQName [aNames.size ()]);
     final VariableSlot [] aSlots = new VariableSlot [aNameArray.length];
@@ -3116,7 +3283,12 @@ public final class XPathEvaluator
       final int nCaptures = aBoundary.m_aCaptures.size ();
       final XdmQName [] aCaptureNames = aBoundary.m_aCaptures.keySet ().toArray (new XdmQName [nCaptures]);
       final VariableSlot [] aCaptureSlots = aBoundary.m_aCaptures.values ().toArray (new VariableSlot [nCaptures]);
-      m_aBody = new InlineFunctionItem.Body (aBody, aBoundary.m_aLayout, aParamSlots, aCaptureNames, aCaptureSlots);
+      m_aBody = new InlineFunctionItem.Body (aBody,
+                                             aBoundary.m_aLayout,
+                                             aParamSlots,
+                                             aCaptureNames,
+                                             aCaptureSlots,
+                                             InlineFunctionItem.getAccumulation (aExpr));
     }
 
     @Override
@@ -5321,6 +5493,9 @@ public final class XPathEvaluator
     private final StaticContext m_aStatic;
     // LocalBinding and FunctionBoundary entries around the current position, innermost last
     private final ICommonsList <Object> m_aScope = new CommonsArrayList <> ();
+    // The number of LocalBinding entries of each name in m_aScope, so that a reference is checked
+    // without walking the scope (deeply nested let expressions took quadratic time)
+    private final Map <XdmQName, Integer> m_aBoundCounts = new HashMap <> ();
     // The layout of the current scope (expression or inline function body); null until the first
     // binding of the expression
     private VariableFrameLayout m_aLayout;
@@ -5349,13 +5524,20 @@ public final class XPathEvaluator
         m_aLayout = new VariableFrameLayout ();
       final VariableSlot ret = m_aLayout.allocateSlot (aName);
       m_aScope.add (new LocalBinding (aName, ret));
+      m_aBoundCounts.merge (aName, Integer.valueOf (1), (a, b) -> Integer.valueOf (a.intValue () + b.intValue ()));
       return ret;
+    }
+
+    private void _removeLastScopeEntry ()
+    {
+      if (m_aScope.removeLast () instanceof final LocalBinding aBinding)
+        m_aBoundCounts.computeIfPresent (aBinding.name (), (k, v) -> v.intValue () == 1 ? null : Integer.valueOf (v.intValue () - 1));
     }
 
     void unbind (final int nCount)
     {
       for (int i = 0; i < nCount; ++i)
-        m_aScope.removeLast ();
+        _removeLastScopeEntry ();
     }
 
     @NonNull
@@ -5370,11 +5552,12 @@ public final class XPathEvaluator
     void exitFunction (@NonNull final FunctionBoundary aBoundary)
     {
       // Removes the bindings of the body (the parameters) and the boundary itself
-      Object aRemoved;
+      Object aLast;
       do
       {
-        aRemoved = m_aScope.removeLast ();
-      } while (aRemoved != aBoundary);
+        aLast = m_aScope.getLastOrNull ();
+        _removeLastScopeEntry ();
+      } while (aLast != aBoundary);
       m_aLayout = aBoundary.m_aOuterLayout;
     }
 
@@ -5412,10 +5595,7 @@ public final class XPathEvaluator
 
     private boolean _isBoundByExpression (@NonNull final XdmQName aName)
     {
-      for (final Object aEntry : m_aScope)
-        if (aEntry instanceof final LocalBinding aBinding && aBinding.name ().equals (aName))
-          return true;
-      return false;
+      return m_aBoundCounts.containsKey (aName);
     }
 
     /**

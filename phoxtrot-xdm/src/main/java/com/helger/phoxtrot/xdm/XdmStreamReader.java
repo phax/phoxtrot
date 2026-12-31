@@ -195,7 +195,8 @@ public final class XdmStreamReader implements AutoCloseable
     m_aDocument.internalSetStreamed (true);
     if (sSystemId != null)
       m_aDocument.setDocumentUri (sSystemId);
-    m_aTree = AbstractXdmNode.internalNewTree ();
+    // No root in the numbering: drop detaches nodes and keeps their numbering
+    m_aTree = AbstractXdmNode.internalNewTree (null);
     m_aDocument.internalStamp (m_aTree, m_nOrder++);
     m_aDocument.internalSetEndOrder (Integer.MAX_VALUE);
   }

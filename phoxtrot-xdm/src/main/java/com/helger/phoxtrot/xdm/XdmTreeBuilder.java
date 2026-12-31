@@ -468,7 +468,7 @@ public final class XdmTreeBuilder extends DefaultHandler2
     m_aCurrent = m_aDocument;
     if (m_aLocator != null)
       m_aDocument.setDocumentUri (m_aLocator.getSystemId ());
-    m_aTree = AbstractXdmNode.internalNewTree ();
+    m_aTree = AbstractXdmNode.internalNewTree (m_aDocument);
     m_nOrder = 0;
     m_nDepth = 0;
     m_nMaxDepth = 0;

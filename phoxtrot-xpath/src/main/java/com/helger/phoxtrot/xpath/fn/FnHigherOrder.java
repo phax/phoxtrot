@@ -33,6 +33,7 @@ import com.helger.phoxtrot.xpath.XPathException;
 import com.helger.phoxtrot.xpath.collation.ICollation;
 import com.helger.phoxtrot.xpath.context.DynamicContext;
 import com.helger.phoxtrot.xpath.eval.BuiltInFunctionItem;
+import com.helger.phoxtrot.xpath.eval.InlineFunctionItem;
 import com.helger.phoxtrot.xpath.eval.XPathEvaluator;
 import com.helger.phoxtrot.xpath.fn.FunctionLibrary.FunctionDef;
 import com.helger.phoxtrot.xpath.ops.AtomicComparator;
@@ -241,6 +242,53 @@ public final class FnHigherOrder
   }
 
   /**
+   * A fold whose function is an accumulation in the accumulator parameter (see
+   * {@link InlineFunctionItem#getAccumulation(int)}): <code>function ($a, $x) { ($a, f($x)) }</code>
+   * and the like. The function is called with the same items in the same order as the plain fold,
+   * but with the empty sequence as accumulator, and the parts are concatenated once at the end, so
+   * that the fold takes linear instead of quadratic time.
+   *
+   * @param nAccParam
+   *        The index of the accumulator parameter (0 for fold-left, 1 for fold-right).
+   * @param bReverse
+   *        <code>true</code> to call the function from the last item to the first (fold-right).
+   */
+  @NonNull
+  private static XdmSequence _foldAccumulating (@NonNull final DynamicContext aCtx,
+                                                @NonNull final InlineFunctionItem aFunc,
+                                                final int nAccParam,
+                                                @NonNull final XdmSequence aZero,
+                                                @NonNull final XdmSequence aSeq,
+                                                final boolean bReverse)
+  {
+    final int nSize = aSeq.size ();
+    final XdmSequence [] aParts = new XdmSequence [nSize];
+    for (int n = 0; n < nSize; ++n)
+    {
+      aCtx.checkInterrupt ();
+      final XdmSequence aItem = XdmSequence.of (aSeq.get (bReverse ? nSize - 1 - n : n));
+      aParts[n] = nAccParam == 0 ? _call2 (aCtx, aFunc, XdmSequence.EMPTY, aItem)
+                                 : _call2 (aCtx, aFunc, aItem, XdmSequence.EMPTY);
+    }
+    final XdmSequence.Builder aBuilder = new XdmSequence.Builder ();
+    if (aFunc.getAccumulation (nAccParam) == InlineFunctionItem.ACCUMULATION_FIRST)
+    {
+      // ($a, R): every step appends its part after the value so far
+      aBuilder.addAll (aZero);
+      for (final XdmSequence aPart : aParts)
+        aBuilder.addAll (aPart);
+    }
+    else
+    {
+      // (R, $a): every step puts its part before the value so far
+      for (int n = nSize - 1; n >= 0; --n)
+        aBuilder.addAll (aParts[n]);
+      aBuilder.addAll (aZero);
+    }
+    return aBuilder.build ();
+  }
+
+  /**
    * <code>fn:fold-left($seq as item()*, $zero as item()*, $f as
    * function(item()*, item()) as item()*) as item()*</code> (F&amp;O 3.1
    * section 16.2.3): starting with the zero value, call the function with the
@@ -256,6 +304,8 @@ public final class FnHigherOrder
   private static XdmSequence _foldLeft (@NonNull final DynamicContext aCtx, @NonNull final List <XdmSequence> aArgs)
   {
     final IXdmItem aFunc = aArgs.get (2).get (0);
+    if (aFunc instanceof final InlineFunctionItem aInline && aInline.getAccumulation (0) != InlineFunctionItem.ACCUMULATION_NONE)
+      return _foldAccumulating (aCtx, aInline, 0, aArgs.get (1), aArgs.get (0), false);
     XdmSequence aAcc = aArgs.get (1);
     for (final IXdmItem aItem : aArgs.get (0))
     {
@@ -283,6 +333,8 @@ public final class FnHigherOrder
   {
     final IXdmItem aFunc = aArgs.get (2).get (0);
     final XdmSequence aSeq = aArgs.get (0);
+    if (aFunc instanceof final InlineFunctionItem aInline && aInline.getAccumulation (1) != InlineFunctionItem.ACCUMULATION_NONE)
+      return _foldAccumulating (aCtx, aInline, 1, aArgs.get (1), aSeq, true);
     XdmSequence aAcc = aArgs.get (1);
     for (int i = aSeq.size () - 1; i >= 0; --i)
     {

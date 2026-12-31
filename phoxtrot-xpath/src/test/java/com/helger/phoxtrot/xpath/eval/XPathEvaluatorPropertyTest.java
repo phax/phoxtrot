@@ -465,7 +465,16 @@ public final class XPathEvaluatorPropertyTest
                                                              { "every $x in //* satisfies every $y in $x/* satisfies count($y//*) lt count($x//*)",
                                                                "every $x in //* satisfies every $y in $x/* satisfies count((function ($q) { $q })($y//*)) lt count((function ($q) { $q })($x//*))" },
                                                              { "for $x in //* return count($x/*) + count($v)",
-                                                               "for $x in //* return count((function ($q) { $q })($x/*)) + count((function ($q) { $q })($v))" } };
+                                                               "for $x in //* return count((function ($q) { $q })($x/*)) + count((function ($q) { $q })($v))" },
+                                                             // Absolute paths: kept per root of the context node
+                                                             { "//*[. << (//*)[last()]]", "//*[. << (function ($q) { $q })((//*)[last()])]" },
+                                                             { "//node()[count(//a) gt count(*)]",
+                                                               "//node()[count((function ($q) { $q })(//a)) gt count(*)]" },
+                                                             { "(., parse-xml('<r><a/><a/></r>'), parse-xml('<s><a/></s>'))//a ! count(//a)",
+                                                               "(., parse-xml('<r><a/><a/></r>'), parse-xml('<s><a/></s>'))//a ! count((function ($q) { $q })(//a))" },
+                                                             { "(., parse-xml('<r><a x=\"1\"/><a/></r>'))//@* ! count(//a[@x = $v])",
+                                                               "(., parse-xml('<r><a x=\"1\"/><a/></r>'))//@* ! count((function ($q) { $q })(//a[@x = $v]))" },
+                                                             { "(1, 2, .) ! count(//a)", "(1, 2, .) ! count((function ($q) { $q })(//a))" } };
 
   /**
    * Steps on the self and parent axes as written and as a filter expression that defeats the
@@ -1042,6 +1051,84 @@ public final class XPathEvaluatorPropertyTest
       nPos = nEnd + 1;
     }
     return aSB.append (sTemplate, nPos, sTemplate.length ()).toString ();
+  }
+
+  private static final String [] SEARCHED_AXES = { "self",
+                                                   "parent",
+                                                   "ancestor",
+                                                   "ancestor-or-self",
+                                                   "child",
+                                                   "following-sibling",
+                                                   "preceding-sibling",
+                                                   "following",
+                                                   "preceding" };
+
+  private static final String [] SEARCHED_TESTS = { "node()", "*", "a", "b", "p:a", "text()", "comment()" };
+
+  private static final String [] SEARCHED_CONTEXTS = { "//a", "//@x", "(//b, //a/@*)", "//node()", "(//c, //text())" };
+
+  private static final String [] SEARCHED_PREDICATES = { "@x", "b", ". = 'a'", "@y = '1'", "not(@x)", "*[2]", "@x and c" };
+
+  /**
+   * A step whose first predicate is a literal position (the axis walked only to that node, named
+   * preceding and following steps through the name index) selects the node of the same step with
+   * the position compared per item; a step in a boolean context (the axis walked to the first
+   * node passing the test and the focus-free predicates) agrees with the count of the step; a step
+   * from several context nodes selects the union of the step from each of them. For
+   * every axis searched that way and from every kind of node, attributes and namespace nodes
+   * included.
+   */
+  @Test
+  public void testAxisSearch ()
+  {
+    new PropertyChecker ().setTries (300)
+                          .forAll (XPathPropertyTestHelper.DOCUMENTS,
+                                   Generators.of (SEARCHED_AXES),
+                                   Generators.of (SEARCHED_TESTS),
+                                   Generators.lists (Generators.ints (0, 100), 2, 2),
+                                   (sXml, sAxis, sTest, aChoices) -> {
+                                     final IXdmNode aDoc = XPathPropertyTestHelper.parse (sXml);
+                                     final String sNodes = "(//node(), //@*, //*/namespace::*)";
+                                     final String sStep = sAxis + "::" + sTest;
+                                     final int nPos = aChoices.get (0).intValue () % 3 + 1;
+                                     final String sPredicate = SEARCHED_PREDICATES[aChoices.get (1).intValue () %
+                                                                                   SEARCHED_PREDICATES.length];
+                                     m_aHelper.assertEquivalent (sNodes + " ! (" + sStep + "[" + nPos + "] ! generate-id())",
+                                                                 sNodes + " ! (" + sStep + "[position() eq " + nPos + "] ! generate-id())",
+                                                                 aDoc);
+                                     m_aHelper.assertEquivalent (sNodes +
+                                                                 " ! (" +
+                                                                 sStep +
+                                                                 "[" +
+                                                                 nPos +
+                                                                 "][" +
+                                                                 sPredicate +
+                                                                 "] ! generate-id())",
+                                                                 sNodes +
+                                                                 " ! (" +
+                                                                 sStep +
+                                                                 "[position() eq " +
+                                                                 nPos +
+                                                                 "][" +
+                                                                 sPredicate +
+                                                                 "] ! generate-id())",
+                                                                 aDoc);
+                                     m_aHelper.assertEquivalent (sNodes + " ! exists(" + sStep + "[" + sPredicate + "])",
+                                                                 sNodes + " ! (count(" + sStep + "[" + sPredicate + "]) gt 0)",
+                                                                 aDoc);
+                                     m_aHelper.assertEquivalent (sNodes + " ! exists(" + sStep + "[" + nPos + "])",
+                                                                 sNodes + " ! (count(" + sStep + ") ge " + nPos + ")",
+                                                                 aDoc);
+                                     // A step from several context nodes (one walk from the node whose result
+                                     // contains all others for preceding and following)
+                                     for (final String sContext : SEARCHED_CONTEXTS)
+                                       m_aHelper.assertEquivalent (sContext + "/" + sStep + "[" + sPredicate + "]",
+                                                                   "(" + sContext + " ! " + sStep + "[" + sPredicate + "]) | ()",
+                                                                   aDoc);
+                                     m_aHelper.assertEquivalent ("count(//*[" + sStep + "[" + sPredicate + "]])",
+                                                                 "count(//*[count(" + sStep + "[" + sPredicate + "]) gt 0])",
+                                                                 aDoc);
+                                   });
   }
 
   /**

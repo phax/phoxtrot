@@ -25,8 +25,10 @@ import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
 import com.helger.annotation.concurrent.Immutable;
+import com.helger.annotation.concurrent.NotThreadSafe;
 import com.helger.annotation.style.PresentForCodeCoverage;
 import com.helger.annotation.style.ReturnsMutableCopy;
+import com.helger.base.wrapper.Wrapper;
 import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.ICommonsList;
 import com.helger.phoxtrot.xdm.ENodeKind;
@@ -102,10 +104,35 @@ public final class AxisNavigator
       _add (aAll.get (i), aFilter, aOut);
   }
 
+  /** Fewer children are searched linearly */
+  private static final int MIN_CHILDREN_FOR_BINARY_SEARCH = 16;
+
   /** @return The index of aNode among the children of its parent, -1 if it is no child. */
   private static int _getChildIndex (@NonNull final IXdmNode aParent, @NonNull final IXdmNode aNode)
   {
     final int nCount = aParent.getChildCount ();
+    if (nCount >= MIN_CHILDREN_FOR_BINARY_SEARCH && aParent.isDocumentOrderAssigned () && aNode.getParent () == aParent)
+    {
+      // Optimisation: the children of a numbered parent are in ascending document order, so the
+      // position of a child is found by binary search; a linear search from every child of a
+      // large parent (sibling steps per node) is quadratic
+      final int nOrder = aNode.getOrder ();
+      int nLow = 0;
+      int nHigh = nCount - 1;
+      while (nLow <= nHigh)
+      {
+        final int nMid = (nLow + nHigh) >>> 1;
+        final int nMidOrder = aParent.getChildAtIndex (nMid).getOrder ();
+        if (nMidOrder < nOrder)
+          nLow = nMid + 1;
+        else
+          if (nMidOrder > nOrder)
+            nHigh = nMid - 1;
+          else
+            return aParent.getChildAtIndex (nMid) == aNode ? nMid : -1;
+      }
+      return -1;
+    }
     for (int i = 0; i < nCount; ++i)
       if (aParent.getChildAtIndex (i) == aNode)
         return i;
@@ -310,8 +337,12 @@ public final class AxisNavigator
     return true;
   }
 
-  /** @return <code>true</code> if a node or one of its descendants passes the filter. */
-  private static boolean _existsInSubtree (@NonNull final IXdmNode aNode, @NonNull final Predicate <IXdmNode> aFilter)
+  /**
+   * @return The first node of the subtree of aNode (aNode included) in document order that passes
+   *         the filter, <code>null</code> if there is none.
+   */
+  @Nullable
+  private static IXdmNode _findInSubtree (@NonNull final IXdmNode aNode, @NonNull final Predicate <IXdmNode> aFilter)
   {
     final ArrayDeque <IXdmNode> aStack = new ArrayDeque <> ();
     aStack.push (aNode);
@@ -319,18 +350,222 @@ public final class AxisNavigator
     {
       final IXdmNode aCur = aStack.pop ();
       if (aFilter.test (aCur))
-        return true;
+        return aCur;
       for (int i = aCur.getChildCount () - 1; i >= 0; --i)
         aStack.push (aCur.getChildAtIndex (i));
     }
-    return false;
+    return null;
+  }
+
+  /**
+   * @return The first node of the subtree of aNode (aNode included) in reverse document order (the
+   *         subtrees of the children from the last one on, then the node itself) that passes the
+   *         filter, <code>null</code> if there is none.
+   */
+  @Nullable
+  private static IXdmNode _findInSubtreeReverse (@NonNull final IXdmNode aNode, @NonNull final Predicate <IXdmNode> aFilter)
+  {
+    final ArrayDeque <IXdmNode> aStack = new ArrayDeque <> ();
+    // Parallel to aStack: whether the children of the node were pushed already
+    final ArrayDeque <Boolean> aExpanded = new ArrayDeque <> ();
+    aStack.push (aNode);
+    aExpanded.push (Boolean.FALSE);
+    while (!aStack.isEmpty ())
+    {
+      final IXdmNode aCur = aStack.peek ();
+      if (aExpanded.pop ().booleanValue ())
+      {
+        aStack.pop ();
+        if (aFilter.test (aCur))
+          return aCur;
+      }
+      else
+      {
+        aExpanded.push (Boolean.TRUE);
+        // The last child ends on top and is searched first
+        for (int i = 0; i < aCur.getChildCount (); ++i)
+        {
+          aStack.push (aCur.getChildAtIndex (i));
+          aExpanded.push (Boolean.FALSE);
+        }
+      }
+    }
+    return null;
+  }
+
+  /** A filter that passes the n-th node passing another filter, and no other. */
+  @NotThreadSafe
+  private static final class NthFilter implements Predicate <IXdmNode>
+  {
+    private final Predicate <IXdmNode> m_aFilter;
+    private final int m_nNth;
+    private int m_nCount;
+
+    NthFilter (@Nullable final Predicate <IXdmNode> aFilter, final int nNth)
+    {
+      m_aFilter = aFilter;
+      m_nNth = nNth;
+    }
+
+    public boolean test (@NonNull final IXdmNode aNode)
+    {
+      if (m_aFilter != null && !m_aFilter.test (aNode))
+        return false;
+      return ++m_nCount == m_nNth;
+    }
+  }
+
+  /** The following or preceding axis in axis order, until a node passes the filter. */
+  @Nullable
+  private static IXdmNode _findOnPrecedingOrFollowing (final boolean bFollowing,
+                                                       @NonNull final IXdmNode aNode,
+                                                       @NonNull final Predicate <IXdmNode> aFilter)
+  {
+    IXdmNode aCur = aNode;
+    if (_isAttributeLike (aNode))
+    {
+      aCur = aNode.getParent ();
+      if (aCur == null)
+        return null;
+      // The children of the owner element follow its attributes
+      if (bFollowing)
+        for (int i = 0; i < aCur.getChildCount (); ++i)
+        {
+          final IXdmNode aFound = _findInSubtree (aCur.getChildAtIndex (i), aFilter);
+          if (aFound != null)
+            return aFound;
+        }
+    }
+    for (; aCur != null; aCur = aCur.getParent ())
+    {
+      final IXdmNode aParent = aCur.getParent ();
+      if (aParent == null)
+        break;
+      final int nIndex = _getChildIndex (aParent, aCur);
+      if (nIndex < 0)
+        continue;
+      if (bFollowing)
+      {
+        final int nCount = aParent.getChildCount ();
+        for (int i = nIndex + 1; i < nCount; ++i)
+        {
+          final IXdmNode aFound = _findInSubtree (aParent.getChildAtIndex (i), aFilter);
+          if (aFound != null)
+            return aFound;
+        }
+      }
+      else
+        for (int i = nIndex - 1; i >= 0; --i)
+        {
+          final IXdmNode aFound = _findInSubtreeReverse (aParent.getChildAtIndex (i), aFilter);
+          if (aFound != null)
+            return aFound;
+        }
+    }
+    return null;
+  }
+
+  /** The sibling axis in axis order, until a node passes the filter. */
+  @Nullable
+  private static IXdmNode _findSibling (final boolean bFollowing,
+                                        @NonNull final IXdmNode aNode,
+                                        @NonNull final Predicate <IXdmNode> aFilter)
+  {
+    if (_isAttributeLike (aNode))
+      return null;
+    final IXdmNode aParent = aNode.getParent ();
+    if (aParent == null)
+      return null;
+    final int nIndex = _getChildIndex (aParent, aNode);
+    if (nIndex < 0)
+      return null;
+    if (bFollowing)
+    {
+      final int nCount = aParent.getChildCount ();
+      for (int i = nIndex + 1; i < nCount; ++i)
+        if (aFilter.test (aParent.getChildAtIndex (i)))
+          return aParent.getChildAtIndex (i);
+    }
+    else
+      for (int i = nIndex - 1; i >= 0; --i)
+        if (aFilter.test (aParent.getChildAtIndex (i)))
+          return aParent.getChildAtIndex (i);
+    return null;
+  }
+
+  /**
+   * @return <code>true</code> for the axes {@link #findOnAxis(EAxis, IXdmNode, Predicate, int)}
+   *         supports.
+   */
+  public static boolean isFindSupported (@NonNull final EAxis eAxis)
+  {
+    return switch (eAxis)
+    {
+      case SELF, PARENT, ANCESTOR, ANCESTOR_OR_SELF, CHILD, FOLLOWING_SIBLING, PRECEDING_SIBLING, FOLLOWING, PRECEDING -> true;
+      default -> false;
+    };
+  }
+
+  /**
+   * Early exit: the n-th node of an axis, in axis order, that passes a filter, found by walking the
+   * axis only as far as needed instead of collecting it (<code>following-sibling::a[1]</code>,
+   * <code>ancestor::a[1]</code>, <code>exists(preceding::a[@b])</code>). The same nodes in the same
+   * order as {@link #collect(EAxis, IXdmNode, Predicate, List)} gives them.
+   *
+   * @param eAxis
+   *        An axis for which {@link #isFindSupported(EAxis)} is <code>true</code>.
+   * @param aNode
+   *        The context node.
+   * @param aFilter
+   *        The filter, <code>null</code> for every node.
+   * @param nNth
+   *        1-based position among the nodes that pass the filter, at least 1.
+   * @return The node, or <code>null</code> if fewer nodes of the axis pass the filter.
+   * @throws IllegalArgumentException
+   *         for any other axis
+   */
+  @Nullable
+  public static IXdmNode findOnAxis (@NonNull final EAxis eAxis,
+                                     @NonNull final IXdmNode aNode,
+                                     @Nullable final Predicate <IXdmNode> aFilter,
+                                     final int nNth)
+  {
+    final NthFilter aNthFilter = new NthFilter (aFilter, nNth);
+    switch (eAxis)
+    {
+      case SELF:
+        return aNthFilter.test (aNode) ? aNode : null;
+      case PARENT:
+      {
+        final IXdmNode aParent = aNode.getParent ();
+        return aParent != null && aNthFilter.test (aParent) ? aParent : null;
+      }
+      case ANCESTOR:
+      case ANCESTOR_OR_SELF:
+        for (IXdmNode aCur = eAxis == EAxis.ANCESTOR ? aNode.getParent () : aNode; aCur != null; aCur = aCur.getParent ())
+          if (aNthFilter.test (aCur))
+            return aCur;
+        return null;
+      case CHILD:
+        for (int i = 0; i < aNode.getChildCount (); ++i)
+          if (aNthFilter.test (aNode.getChildAtIndex (i)))
+            return aNode.getChildAtIndex (i);
+        return null;
+      case FOLLOWING_SIBLING:
+      case PRECEDING_SIBLING:
+        return _findSibling (eAxis == EAxis.FOLLOWING_SIBLING, aNode, aNthFilter);
+      case FOLLOWING:
+      case PRECEDING:
+        return _findOnPrecedingOrFollowing (eAxis == EAxis.FOLLOWING, aNode, aNthFilter);
+      default:
+        throw new IllegalArgumentException ("Unsupported axis: " + eAxis);
+    }
   }
 
   /**
    * Early exit: does the preceding or following axis of a node contain a node that passes the
    * filter? The same nodes as {@link #collect(EAxis, IXdmNode, Predicate, List)} selects, visited
-   * until the first one passes (the subtrees of the siblings of the node and its ancestors, nearest
-   * first), without collecting them.
+   * until the first one passes, without collecting them.
    *
    * @param eAxis
    *        {@link EAxis#PRECEDING} or {@link EAxis#FOLLOWING}.
@@ -348,41 +583,74 @@ public final class AxisNavigator
   {
     if (eAxis != EAxis.PRECEDING && eAxis != EAxis.FOLLOWING)
       throw new IllegalArgumentException ("Not the preceding or following axis: " + eAxis);
-    final Predicate <IXdmNode> aRealFilter = aFilter != null ? aFilter : x -> true;
-    final boolean bFollowing = eAxis == EAxis.FOLLOWING;
-    IXdmNode aCur = aNode;
-    if (_isAttributeLike (aNode))
+    return findOnAxis (eAxis, aNode, aFilter, 1) != null;
+  }
+
+  /**
+   * Early exit: the n-th element with a name, in axis order, on the preceding or following axis of
+   * a node that passes a filter, from the name index of its document (as
+   * {@link #collectNamedPrecedingOrFollowing(EAxis, IXdmNode, XdmQName, List)}), looking only at the
+   * index entries from the node on until the n-th passes.
+   *
+   * @param eAxis
+   *        {@link EAxis#PRECEDING} or {@link EAxis#FOLLOWING}.
+   * @param aNode
+   *        The context node.
+   * @param aName
+   *        The element name.
+   * @param aFilter
+   *        The filter, <code>null</code> for every element.
+   * @param nNth
+   *        1-based position among the elements that pass the filter, at least 1.
+   * @param aResult
+   *        Receives the element, or <code>null</code> if fewer elements pass the filter.
+   * @return <code>true</code> if the index was used, <code>false</code> (aResult untouched) if it
+   *         cannot be used.
+   */
+  public static boolean findNamedOnPrecedingOrFollowing (@NonNull final EAxis eAxis,
+                                                         @NonNull final IXdmNode aNode,
+                                                         @NonNull final XdmQName aName,
+                                                         @Nullable final Predicate <IXdmNode> aFilter,
+                                                         final int nNth,
+                                                         @NonNull final Wrapper <IXdmNode> aResult)
+  {
+    if (eAxis != EAxis.PRECEDING && eAxis != EAxis.FOLLOWING)
+      throw new IllegalArgumentException ("Not the preceding or following axis: " + eAxis);
+    if (aNode.getKind () == ENodeKind.NAMESPACE || !(aNode.getRoot () instanceof final XdmDocumentNode aDoc))
+      return false;
+    final List <IXdmNode> aElements = aDoc.getElementsByName (aName);
+    if (aElements == null)
+      return false;
+    final NthFilter aNthFilter = new NthFilter (aFilter, nNth);
+    aResult.set (null);
+    if (eAxis == EAxis.FOLLOWING)
     {
-      aCur = aNode.getParent ();
-      if (aCur == null)
-        return false;
-      // The children of the owner element follow its attributes
-      if (bFollowing)
-        for (int i = 0; i < aCur.getChildCount (); ++i)
-          if (_existsInSubtree (aCur.getChildAtIndex (i), aRealFilter))
-            return true;
+      final int nAfter = _isAttributeLike (aNode) ? aNode.getOrder () : aNode.getEndOrder ();
+      final int nSize = aElements.size ();
+      for (int i = XdmDocumentNode.getLowerBound (aElements, 0, nAfter + 1); i < nSize; ++i)
+        if (aNthFilter.test (aElements.get (i)))
+        {
+          aResult.set (aElements.get (i));
+          break;
+        }
+      return true;
     }
-    for (; aCur != null; aCur = aCur.getParent ())
+    final IXdmNode aStart = _isAttributeLike (aNode) ? aNode.getParent () : aNode;
+    if (aStart == null)
+      return true;
+    final int nStart = aStart.getOrder ();
+    // The elements that start before the node, nearest first; the ancestors among them end after it
+    // starts
+    for (int i = XdmDocumentNode.getLowerBound (aElements, 0, nStart) - 1; i >= 0; --i)
     {
-      final IXdmNode aParent = aCur.getParent ();
-      if (aParent == null)
-        break;
-      final int nIndex = _getChildIndex (aParent, aCur);
-      if (nIndex < 0)
-        continue;
-      if (bFollowing)
+      final IXdmNode aElement = aElements.get (i);
+      if (aElement.getEndOrder () < nStart && aNthFilter.test (aElement))
       {
-        final int nCount = aParent.getChildCount ();
-        for (int i = nIndex + 1; i < nCount; ++i)
-          if (_existsInSubtree (aParent.getChildAtIndex (i), aRealFilter))
-            return true;
+        aResult.set (aElement);
+        break;
       }
-      else
-        for (int i = nIndex - 1; i >= 0; --i)
-          if (_existsInSubtree (aParent.getChildAtIndex (i), aRealFilter))
-            return true;
     }
-    return false;
+    return true;
   }
 
   /**

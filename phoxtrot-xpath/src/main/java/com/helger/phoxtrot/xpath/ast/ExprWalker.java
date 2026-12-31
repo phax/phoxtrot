@@ -346,6 +346,31 @@ public final class ExprWalker
   }
 
   /**
+   * Check whether an expression tree has more than a number of expressions, walking at most that
+   * many: a bound for analyses that walk the tree of every node of a deeply nested expression.
+   *
+   * @param aExpr
+   *        The expression tree. May not be <code>null</code>.
+   * @param nMax
+   *        The number of expressions, the root included.
+   * @return <code>true</code> if the tree has more than nMax expressions.
+   */
+  public static boolean hasMoreExpressionsThan (@NonNull final IExpr aExpr, final int nMax)
+  {
+    ValueEnforcer.notNull (aExpr, "Expr");
+    final ArrayDeque <IExpr> aStack = new ArrayDeque <> ();
+    aStack.push (aExpr);
+    int nCount = 0;
+    while (!aStack.isEmpty ())
+    {
+      if (++nCount > nMax)
+        return true;
+      _pushChildren (aStack.pop (), aStack);
+    }
+    return false;
+  }
+
+  /**
    * Check whether an expression tree contains a function call or reference
    * whose name passes a filter.
    *
@@ -489,7 +514,8 @@ public final class ExprWalker
   private static boolean _isFocusIndependent (@NonNull final IExpr aExpr,
                                               @NonNull final Predicate <IExpr.FunctionCallExpr> aCallFilter,
                                               @NonNull final Predicate <IExpr.FunctionCallExpr> aPureCallFilter,
-                                              final boolean bInnerFocus)
+                                              final boolean bInnerFocus,
+                                              final boolean bRootAllowed)
   {
     final ArrayDeque <IExpr> aStack = new ArrayDeque <> ();
     aStack.push (aExpr);
@@ -527,7 +553,9 @@ public final class ExprWalker
         }
         case final IExpr.PathExpr e ->
         {
-          if (e.start () == null || e.absolute ())
+          if (e.start () == null && !(bRootAllowed && e.absolute ()))
+            return false;
+          if (e.start () != null && e.absolute ())
             return false;
           for (final IExpr.StepExpr aStep : e.steps ())
             if (bInnerFocus)
@@ -542,7 +570,9 @@ public final class ExprWalker
             else
               if (aStep.postfix () != null || !aStep.predicates ().isEmpty ())
                 return false;
-          aStack.push (e.start ());
+          // An absolute path starts from the root of the context node
+          if (e.start () != null)
+            aStack.push (e.start ());
         }
         case final IExpr.FilterExpr e ->
         {
@@ -593,7 +623,7 @@ public final class ExprWalker
   public static boolean isFocusIndependent (@NonNull final IExpr aExpr,
                                             @NonNull final Predicate <IExpr.FunctionCallExpr> aCallFilter)
   {
-    return _isFocusIndependent (aExpr, aCallFilter, NO_PURE_CALLS, false);
+    return _isFocusIndependent (aExpr, aCallFilter, NO_PURE_CALLS, false, false);
   }
 
   /**
@@ -615,7 +645,7 @@ public final class ExprWalker
                                             @NonNull final Predicate <IExpr.FunctionCallExpr> aCallFilter,
                                             @NonNull final Predicate <IExpr.FunctionCallExpr> aPureCallFilter)
   {
-    return _isFocusIndependent (aExpr, aCallFilter, aPureCallFilter, false);
+    return _isFocusIndependent (aExpr, aCallFilter, aPureCallFilter, false, false);
   }
 
   /**
@@ -644,7 +674,7 @@ public final class ExprWalker
   public static boolean isOuterFocusIndependent (@NonNull final IExpr aExpr,
                                                  @NonNull final Predicate <IExpr.FunctionCallExpr> aCallFilter)
   {
-    return _isFocusIndependent (aExpr, aCallFilter, NO_PURE_CALLS, true);
+    return _isFocusIndependent (aExpr, aCallFilter, NO_PURE_CALLS, true, false);
   }
 
   /**
@@ -664,7 +694,30 @@ public final class ExprWalker
                                                  @NonNull final Predicate <IExpr.FunctionCallExpr> aCallFilter,
                                                  @NonNull final Predicate <IExpr.FunctionCallExpr> aPureCallFilter)
   {
-    return _isFocusIndependent (aExpr, aCallFilter, aPureCallFilter, true);
+    return _isFocusIndependent (aExpr, aCallFilter, aPureCallFilter, true, false);
+  }
+
+  /**
+   * Like {@link #isOuterFocusIndependent(IExpr, Predicate, Predicate)}, but absolute paths
+   * (<code>/a</code>, <code>//a</code>) are allowed: the value is then determined by the root of
+   * the tree of the context node (or the context item if it is no node) instead of being
+   * independent of the focus. <code>count(//item)</code> and <code>(//item)[last()]</code> are
+   * accepted, <code>count(item)</code> is not.
+   *
+   * @param aExpr
+   *        The expression.
+   * @param aCallFilter
+   *        Tests each static call of a listed built-in function.
+   * @param aPureCallFilter
+   *        Accepts the static calls of pure host functions.
+   * @return <code>true</code> if the value of the expression provably depends on the focus only
+   *         through the root of the context node, and is deterministic within a run.
+   */
+  public static boolean isOuterFocusRootOnly (@NonNull final IExpr aExpr,
+                                              @NonNull final Predicate <IExpr.FunctionCallExpr> aCallFilter,
+                                              @NonNull final Predicate <IExpr.FunctionCallExpr> aPureCallFilter)
+  {
+    return _isFocusIndependent (aExpr, aCallFilter, aPureCallFilter, true, true);
   }
 
   /**

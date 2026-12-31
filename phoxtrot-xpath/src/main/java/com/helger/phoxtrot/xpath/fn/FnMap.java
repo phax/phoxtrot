@@ -17,7 +17,9 @@
 package com.helger.phoxtrot.xpath.fn;
 
 import java.util.ArrayDeque;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.jspecify.annotations.NonNull;
 
@@ -27,6 +29,7 @@ import com.helger.phoxtrot.xdm.IXdmItem;
 import com.helger.phoxtrot.xpath.XPathException;
 import com.helger.phoxtrot.xpath.context.DynamicContext;
 import com.helger.phoxtrot.xpath.eval.XPathEvaluator;
+import com.helger.phoxtrot.xpath.ops.AtomicComparator;
 import com.helger.phoxtrot.xpath.value.XdmArray;
 import com.helger.phoxtrot.xpath.value.XdmAtomic;
 import com.helger.phoxtrot.xpath.value.XdmMap;
@@ -121,6 +124,9 @@ public final class FnMap
     if (aMaps.isSingleton ())
       return aMaps;
     final XdmMap.Builder aBuilder = new XdmMap.Builder ();
+    // The values of the combined keys, by map key: one builder per key instead of a new
+    // concatenation per duplicate
+    final Map <Object, XdmSequence.Builder> aCombined = "combine".equals (sDuplicates) ? new HashMap <> () : null;
     for (final IXdmItem aItem : aMaps)
     {
       aCtx.checkInterrupt ();
@@ -138,14 +144,29 @@ public final class FnMap
               aBuilder.put (aEntry.key (), aEntry.value ());
               break;
             case "combine":
-              aBuilder.put (aEntry.key (), XdmSequence.concat (aOld, aEntry.value ()));
+            {
+              // Optimisation: a key with many values is not copied again for each one
+              final XdmSequence.Builder aValues = aCombined.computeIfAbsent (AtomicComparator.getMapKey (aEntry.key ()),
+                                                                             k -> new XdmSequence.Builder ().addAll (aOld));
+              aValues.addAll (aEntry.value ());
+              // Keep the key's place; its value is set once all maps are read
               break;
+            }
             default:
               // use-first, use-any: keep the first
               break;
           }
       }
     }
+    if (aCombined != null && !aCombined.isEmpty ())
+      // Backwards, so that the key of the last duplicate is kept, as one put per duplicate kept it
+      for (int i = aMaps.size () - 1; i >= 0; --i)
+        for (final XdmMap.Entry aEntry : ((XdmMap) aMaps.get (i)).entries ())
+        {
+          final XdmSequence.Builder aValues = aCombined.remove (AtomicComparator.getMapKey (aEntry.key ()));
+          if (aValues != null)
+            aBuilder.put (aEntry.key (), aValues.build ());
+        }
     return XdmSequence.of (aBuilder.build ());
   }
 

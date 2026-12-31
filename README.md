@@ -342,6 +342,13 @@ basis of this project. See [NOTICE](NOTICE).
 
 v0.7.0 - work in progress
 * Requires at least ph-commons 12.9.2
+* Fixed growth that was faster than linear, found with the new scaling probe of the benchmark module (`MainScaling`):
+  steps with a literal position (`following-sibling::x[1]`, `ancestor::x[1]`, `preceding::x[1]`) and existence
+  checks of sibling, ancestor, preceding and following steps stop at the node they need; `$nodes/preceding::x` walks
+  the axis once; `fold-left`/`fold-right` with an accumulating function (`($a, E)`) and `map:merge` with
+  `combine` take linear time; general `=` of two long sequences and candidate predicates with many values use hash
+  sets; calls and filters over absolute paths in predicates (`(//item)[last()]`) are kept per document; deeply nested
+  calls, arrow chains and `let`/`for` expressions compile in linear time
 * `PhoxtrotVersion` now reads the version via `BuildVersionInfo` from ph-commons 12.9.2
 * Renamed `PhoxtrotVersion` to `CPhoxtrotVersion` (incompatible change, no deprecated alias)
 * Faster keys (suggestion S88, from the comparison with Saxon-HE and Dagný): string values are kept without a new

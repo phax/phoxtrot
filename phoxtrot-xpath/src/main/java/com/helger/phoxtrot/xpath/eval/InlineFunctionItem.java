@@ -25,6 +25,7 @@ import com.helger.annotation.concurrent.Immutable;
 import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.ICommonsList;
 import com.helger.phoxtrot.xdm.XdmQName;
+import com.helger.phoxtrot.xpath.ast.ExprWalker;
 import com.helger.phoxtrot.xpath.ast.IExpr;
 import com.helger.phoxtrot.xpath.ast.SeqType;
 import com.helger.phoxtrot.xpath.context.DynamicContext;
@@ -56,14 +57,60 @@ public final class InlineFunctionItem extends AbstractFunctionItem
    *        closure.
    * @param captureSlots
    *        Their slots in the frame of the enclosing expression (or inline function body).
+   * @param accumulation
+   *        Per parameter {@link #ACCUMULATION_NONE}, {@link #ACCUMULATION_FIRST} or
+   *        {@link #ACCUMULATION_LAST} (see {@link InlineFunctionItem#getAccumulation(int)}).
    */
   @Immutable
   record Body (@NonNull AbstractCompiledExpr expr,
                @NonNull VariableFrameLayout layout,
                @NonNull VariableSlot [] paramSlots,
                @NonNull XdmQName [] captureNames,
-               @NonNull VariableSlot [] captureSlots)
+               @NonNull VariableSlot [] captureSlots,
+               int @NonNull [] accumulation)
   {}
+
+  /** The body is no accumulation of the parameter. */
+  public static final int ACCUMULATION_NONE = 0;
+  /** The body is <code>($p, E)</code>, E without a reference to <code>$p</code>. */
+  public static final int ACCUMULATION_FIRST = 1;
+  /** The body is <code>(E, $p)</code>, E without a reference to <code>$p</code>. */
+  public static final int ACCUMULATION_LAST = 2;
+
+  /**
+   * Decide for each parameter of an inline function whether its body is the parameter followed or
+   * preceded by an expression that does not reference it, and whether the call result is that
+   * concatenation unchanged: the parameter has no declared type (any value is accepted as it is)
+   * and the function has no declared return type.
+   *
+   * @return One of the ACCUMULATION_* constants per parameter.
+   */
+  static int @NonNull [] getAccumulation (final IExpr.@NonNull InlineFunctionExpr aExpr)
+  {
+    final List <IExpr.Param> aParams = aExpr.params ();
+    final int [] ret = new int [aParams.size ()];
+    if (aExpr.returnType () != null || !(aExpr.body () instanceof final IExpr.SequenceExpr aSeq) || aSeq.items ().size () != 2)
+      return ret;
+    final IExpr aFirst = aSeq.items ().get (0);
+    final IExpr aLast = aSeq.items ().get (1);
+    for (int i = 0; i < ret.length; ++i)
+    {
+      final IExpr.Param aParam = aParams.get (i);
+      if (aParam.type () != null)
+        continue;
+      final XdmQName aName = aParam.name ();
+      if (aFirst instanceof final IExpr.VarRefExpr aRef &&
+          aRef.name ().equals (aName) &&
+          !ExprWalker.getFreeVariables (aLast).contains (aName))
+        ret[i] = ACCUMULATION_FIRST;
+      else
+        if (aLast instanceof final IExpr.VarRefExpr aRef &&
+            aRef.name ().equals (aName) &&
+            !ExprWalker.getFreeVariables (aFirst).contains (aName))
+          ret[i] = ACCUMULATION_LAST;
+    }
+    return ret;
+  }
 
   private final Body m_aBody;
   private final ICommonsList <SeqType> m_aParamTypes;
@@ -143,6 +190,23 @@ public final class InlineFunctionItem extends AbstractFunctionItem
     for (int i = 0; i < aParamSlots.length; ++i)
       aFrame.set (aParamSlots[i], aArgs.get (i));
     return m_aBody.expr ().evaluate (aBodyCtx);
+  }
+
+  /**
+   * Whether a call is an accumulation in one parameter: the call with value A for the parameter
+   * gives <code>(A, R)</code> ({@link #ACCUMULATION_FIRST}) or <code>(R, A)</code>
+   * ({@link #ACCUMULATION_LAST}), where R is the result of the same call with the empty sequence
+   * for the parameter. Callers that fold over a sequence (<code>fn:fold-left</code>) can then
+   * collect the R parts instead of copying the growing value at every step.
+   *
+   * @param nParam
+   *        0-based parameter index.
+   * @return One of the ACCUMULATION_* constants.
+   */
+  public int getAccumulation (final int nParam)
+  {
+    final int [] aAccumulation = m_aBody.accumulation ();
+    return nParam >= 0 && nParam < aAccumulation.length ? aAccumulation[nParam] : ACCUMULATION_NONE;
   }
 
   @Override

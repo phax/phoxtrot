@@ -355,9 +355,15 @@ public final class XPathOperators
     // instead of one comparison per pair
     if (!_isAllStringProbes (aProbes))
       return null;
-    final Object [] aSlots = _getEqualityIndexSlots (aBig, aCtx);
+    Object [] aSlots = _getEqualityIndexSlots (aBig, aCtx);
     if (aSlots == null)
-      return null;
+    {
+      // Optimisation: with many probes as well, an index used only for this comparison costs
+      // less than comparing every pair (two long lists compared once)
+      if (aProbes.size () < EQUALITY_INDEX_MIN_SIZE)
+        return null;
+      aSlots = new Object [4];
+    }
     final Set <Object> aStrings = _getEqualityIndex (aBig, aSlots, 3, aCtx);
     if (aStrings == null)
       return null;

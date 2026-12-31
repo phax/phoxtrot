@@ -165,6 +165,49 @@ public final class EqualityIndexTest
         }
   }
 
+  /**
+   * Two long sequences compared once (answered by an index of one of them, used only for this
+   * comparison) give the result of the comparisons of all pairs one by one.
+   */
+  @Test
+  public void testTwoLongSequences ()
+  {
+    final IXdmNode aDoc = _parse (DOC);
+    final String [] aLong = { "(for $i in 1 to 100 return 'c' || $i)",
+                              "(for $i in 90 to 200 return 'c' || $i)",
+                              "(for $i in 101 to 200 return 'c' || $i)",
+                              "(for $i in 1 to 100 return xs:untypedAtomic('c' || $i * 3))",
+                              "/r/q",
+                              "(/r/q, /r/p/@v)",
+                              "(for $i in 1 to 100 return 'd' || $i)",
+                              "(for $i in 1 to 100 return $i)",
+                              "(for $i in 1 to 100 return 'c' || $i, 5)" };
+    for (final String sLeft : aLong)
+      for (final String sRight : aLong)
+      {
+        final String sTest = _evalOrError ("let $l := " + sLeft + " let $r := " + sRight + " return $l = $r", aDoc);
+        // The same comparison pair by pair (single items, never indexed)
+        final String sReference = _evalOrError ("let $l := " +
+                                                sLeft +
+                                                " let $r := " +
+                                                sRight +
+                                                " return exists(for $a in $l, $b in $r return $a[. = $b])",
+                                                aDoc);
+        if (!sTest.startsWith ("error") && !sReference.startsWith ("error"))
+          assertEquals (sLeft + " = " + sRight, sReference, sTest);
+      }
+    // Without a previous comparison, decided by an index of this comparison alone
+    final XdmSequence.Builder aLeft = new XdmSequence.Builder ();
+    final XdmSequence.Builder aRight = new XdmSequence.Builder ();
+    for (int i = 0; i < 100; ++i)
+    {
+      aLeft.add (XdmAtomic.string ("c" + i));
+      aRight.add (XdmAtomic.untyped ("c" + (i + 99)));
+    }
+    final DynamicContext aCtx = XPathCompiler.compile ("1", new StaticContext ()).createDynamicContext ();
+    assertEquals (Boolean.TRUE, XPathOperators.getIndexedEquality (aLeft.build (), aRight.build (), aCtx));
+  }
+
   @Test
   public void testIndexedOnSecondComparison ()
   {

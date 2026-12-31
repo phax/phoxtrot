@@ -156,7 +156,10 @@ Do:
   global variable, a variable outside the loop) gets a hash index on its second comparison in a run: with `=`, one
   typed atomic value, or strings, untyped values and untyped nodes against a list of only `xs:string` and untyped
   values, is then one lookup per value. A list built anew for each comparison (a path in the predicate) is compared
-  item by item; so is any other combination of types.
+  item by item, unless both sides have 64 or more items (then one of them is hashed for this comparison); so is any
+  other combination of types.
+  A candidate predicate (`//item[@n = $vals]`) with 16 or more strings to compare looks each candidate up in a hash
+  set.
 - **Keep code lists and other constants in global variables or in variables with a literal `select`**: a variable
   bound to a literal is the same object on every binding, and invariant local variables are computed once per run.
 - **Keep repeated sub-expressions in a variable outside the loop**, or rely on the memo of loop-invariant calls and
@@ -181,6 +184,17 @@ Do:
   operands that begin with `self::N` or `parent::N` (exact names, also as the first operand of an `and`) on, only the
   operands of the names of the context node and its parent are evaluated. Grouping the operands by the element name
   (`self::cbc:ID and (parent::A[...] or parent::B[...])`) is no longer needed for speed.
+- **Ask for the nearest node with a literal position**: `following-sibling::x[1]`, `preceding-sibling::*[1]`,
+  `ancestor::x[1]` and `preceding::x[2]` walk the axis only to that node (named `preceding::`/`following::` steps
+  through the name index), so per node they cost the distance, not the length of the axis.
+  The same holds for existence checks of sibling, ancestor, preceding and following steps whose predicates do not read
+  `position()` or `last()` (`exists(following-sibling::x[@a])`, `[preceding::x[@id = $id]]`): they stop at the first
+  node that passes.
+  `$nodes/preceding::x` and `$nodes/following::x` walk the axis once, from the node that starts last (ends first).
+- **Accumulate with `fold-left` and `fold-right` in the form `function ($a, $x) { ($a, E) }`** (or `(E, $a)`), where
+  `E` does not reference `$a` and neither `$a` nor the function declares a type: the parts are collected once instead
+  of the accumulator being copied at every step, so the fold takes linear time.
+  `map:merge` with `duplicates: 'combine'` is linear too.
 - **Recurse over the rest of a sequence from the front**: `tail($s)`, `subsequence($s, 2)`, `remove($s, 1)` and
   `$s[position() > 1]` share the items of `$s` as long as they keep at least half of them, so the recursion is linear.
   Cutting from the end (`subsequence($s, 1, count($s) - 1)`) still copies.
@@ -195,8 +209,16 @@ Avoid:
 - **`//` at the start of expressions that run per node** (`//cac:TaxTotal` inside a rule that fires for every line):
   it is a search from the document root on every evaluation. Navigate relative to the context, or bind the result once
   in a global variable or a key.
+  A call or filter whose only access to the focus is through absolute paths (`count(//cac:TaxTotal)`,
+  `(//item)[last()]`) is kept per document for the run; a bare path (`[@id = //cbc:ID]`) is not.
 - **`preceding::*` and `following::*` without a name**: they walk the axis node by node, which visits most of the document. With an exact
   name, `preceding::` and `following::` use the name index.
+  A literal position (`[1]`) or an existence check stops the walk early.
+- **`array:put` and `array:insert-before` in a loop over a large array**: each copies the array (only `array:append`
+  shares its members), so building an array that way takes quadratic time; build a sequence and convert it once
+  (`array { $seq }`).
+- **Nested quantifiers in regular expressions** (`(a+)+b`): `fn:matches` and friends use backtracking, which can take
+  exponential time on input that almost matches.
 - **`count(preceding-sibling::x) + 1` for positions**: use `position()` where the context allows it, or `xsl:number`,
   which counts from the document's name index for patterns of exact names (`level="any"`, and `single`/`multiple`
   for parents with many children).
