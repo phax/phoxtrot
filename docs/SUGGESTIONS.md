@@ -3646,3 +3646,23 @@ In `descendant` (60 rules `x#//*[@y]` for absent names, one mode) Dagný needs 0
   Dagný does not do this; it would cut the 60 rules to the 3 that can match.
 * `XdmQName.equals` in `PatternMatcher._canAxisSelect` is 14 % of the CPU: names are interned, so equal names are decided by identity, but different names still compare strings.
   With both sides known to be interned (node test names and the builder's names), a mismatch can be decided by identity too.
+
+## Suggestions from xslt-schematron-bench (2026-12-31)
+
+From the cross-language benchmark `../xslt-schematron-bench` (https://github.com/phax/xslt-schematron-bench), which runs phoxtrot 0.6.1 next to Saxon-HE 13.1, Dagný 1.0.0, go-xslt 0.6.0, rustic-xslt and valmatik.
+phoxtrot gives the expected result on all 46 workloads, including the new real-world ones (DocBook XSL 1.79.2, DocBook xslTNG 2.7.1 and the HL7 CDA stylesheet 4.1.0-beta.2).
+
+### S91 - `system-property('xsl:product-version')` gives `0.1`
+
+Status: open.
+`XsltFunctions.getSystemProperty` returns the constant `"0.1"` for `product-version`, so phoxtrot 0.6.1 reports itself as version 0.1.
+Stylesheets write this value into their output: DocBook xslTNG puts `phoxtrot 0.1` into its generator `meta` element.
+Return `CPhoxtrotVersion.BUILD_VERSION` instead (`phoxtrot-xdm`, on the class path of `phoxtrot-xslt`), with a test that the property equals it.
+
+### S92 - Default HTML version of the html output method
+
+Status: open, optional (no bug).
+For `method="html"` without `version` and `html-version`, phoxtrot serialises HTML 4 (no document type declaration), as Dagný and go-xslt do; Saxon-HE 13.1 uses 5.0 and writes `<!DOCTYPE html>`.
+XSLT 3.0 section 26 leaves the default to the implementation ("The set of permitted values, and the default value, are implementation-defined"), so both are conformant.
+The DocBook XSL 1.79.2 stylesheets and many XSLT 1.0 stylesheets rely on this default; the benchmark pins `version="4.01"` in a wrapper to compare the processors.
+Worth deciding only if users ask for output identical to Saxon's; a change of the default would be a change of behaviour for the next major version.
