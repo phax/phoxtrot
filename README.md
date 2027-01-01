@@ -16,7 +16,7 @@ Status: initially released.
 * The XPath 3.1 engine passes 99.98% of the applicable W3C QT3 test cases (22,397 of 22,401; the 4 failing ones
   expect the XPath 2.0 conversion of `xs:numeric` arguments in XPath 1.0 compatibility mode);
   failing and skipped cases and the reasons: [qt3.md](phoxtrot-xpath-conformance/docs/accepted-failures/qt3.md).
-* The XSLT 3.0 engine passes 99.9% of the applicable W3C xslt30-test cases as a basic processor (8,642 of 8,647);
+* The XSLT 3.0 engine passes 99.9% of the applicable W3C xslt30-test cases as a basic processor (8,641 of 8,647);
   failing cases and the reasons: [xslt30.md](phoxtrot-xslt-conformance/docs/accepted-failures/xslt30.md).
 
 Schema-awareness and streaming are available as opt-ins (streaming: the streamability analysis, streamed execution of guaranteed-streamable constructs and output written while it is built).
@@ -63,7 +63,7 @@ typed sources, `schema-element()` and user-defined types in XPath) needs the nat
 on the class path. Without it the engine is a basic XSLT 3.0 processor. It needs no further dependencies; imported
 schemas are compiled as XSD 1.1, so assertions, conditional type assignment, open content and `xs:override` work.
 
-XML parsing stays on the JDK parser. The validator reads the documents an imported schema references
+XML is parsed with ph-xml-parser (see "News and noteworthy" of 0.7.0). The validator reads the documents an imported schema references
 (`xs:include`, `xs:import`, `xs:redefine`, `xs:override`) only from local files, never from the network, and only while
 `XsltCompileOptions.setReadLocalSchemaFiles` allows it (default `true`; the JAXP adapter derives it from
 `ACCESS_EXTERNAL_STYLESHEET`). A `schema-location` itself is read through the resolver of the compile options if one
@@ -342,6 +342,17 @@ basis of this project. See [NOTICE](NOTICE).
 
 v0.7.0 - work in progress
 * Requires at least ph-commons 12.9.2
+* XML is now parsed with [ph-xml-parser](https://github.com/phax/ph-xml-parser) 0.9.0 instead of the JDK parser, on
+  every path that reads a document (`XdmParser`, the JAXP adapter except a `SAXSource` with its own `XMLReader`, and
+  `XdmStreamReader` for streamed runs).
+  It parses faster and applies XML 1.0 (5th edition) as phoxtrot does elsewhere: names that the 4th edition rejects,
+  such as U+09EA or emoji in element names, are now read instead of failing with an explanation.
+  The rules of the XML declaration that phoxtrot applied in front of the JDK parser (encoding names, versions `1.x`,
+  Java encoding names in streamed runs) and the guard against the XML 1.1 scanner bug of the JDK are done by the
+  parser itself now; the readers for them were removed.
+  Adds the dependencies `ph-xml-parser-core` and `ph-xml-parser-stax` to `phoxtrot-xdm`.
+  One W3C XSLT 3.0 case fails until ph-xml-parser reports the system IDs of unparsed entities as written
+  (`unparsed-entity-50`, phax/ph-xml-parser#10)
 * New `CachingResourceResolver` (`com.helger.phoxtrot.xpath.context`, public API): wraps any `IResourceResolver`
   and keeps the documents and texts it returns across runs, numbered and indexed and shared by concurrent runs, for
   files a stylesheet reads in every run (localisation files of the HL7 CDA stylesheet and DocBook; suggestion S93).

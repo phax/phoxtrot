@@ -36,7 +36,7 @@ Templates aTemplates = new PhoxtrotTransformerFactory ().newTemplates (new Strea
 ```
 
 The source documents are read for every transformation, so their reading counts. Every reader ends in `XdmParser`
-(the JDK SAX parser, kept per thread, so a new `XdmParser` per document costs nothing worth saving). How the document
+(the SAX parser of ph-xml-parser, kept per thread, so a new `XdmParser` per document costs nothing worth saving). How the document
 reaches it makes a difference:
 
 | You have | Native (`XdmParser`) | JAXP |
@@ -83,7 +83,7 @@ Measured with JDK 21 on macOS (0.6.1, file in the page cache, mean time per pars
   parser reads and the serializer writes in large chunks, so the locks of the JDK classes cost nothing measurable);
   `NonBlockingStringReader` copies the string into a new array and parsed the 913 KB invoice about 20 % slower than
   `StringReader`. A `BufferedInputStream` or `NonBlockingBufferedInputStream` around a file stream did not help
-  either, the JDK parser buffers its input itself.
+  either, the parser buffers its input itself.
 - **Reuse a parsed tree**: a tree from `XdmParser` is numbered and may be read by several threads at the same time
   once it was handed over safely (see `IXdmNode`); its name indexes are built on first use and then serve every later
   run against the same tree.

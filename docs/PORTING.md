@@ -15,7 +15,7 @@ Read this fully before writing code. It applies to every workstream.
 ## Architecture (the contract)
 
 Module `phoxtrot-xdm` (`com.helger.phoxtrot.xdm`): `IXdmNode` (node tree, document order; sealed `AbstractXdmNode` with one class per node kind; `XdmSchemaType` for schema-validated trees), `XdmQName` (record, prefix not part
-of equality), `XdmParser`/`XdmTreeBuilder` (JDK SAX to tree), `IXdmItem` (marker for all items).
+of equality), `XdmParser`/`XdmTreeBuilder` (SAX of ph-xml-parser to tree), `IXdmItem` (marker for all items).
 
 Module `phoxtrot-xpath` (`com.helger.phoxtrot.xpath`):
 

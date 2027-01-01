@@ -6,7 +6,7 @@ Suites are cloned next to this repo (`../../git-thirdparty/{qt3tests,xslt30-test
 Decisions:
 
 * Apache 2.0, Java 21 (CI also on 25), groupId `com.helger.phoxtrot`, no `ph-` artifact prefix.
-* XML parsing: JDK SAX. XSD: the native validator (`phoxtrot-xsd`, XSD 1.0 and 1.1; schema-aware XPath and XSLT compile
+* XML parsing: ph-xml-parser (SAX and StAX, XML 1.0 5th edition; the JDK parser up to 0.6.x). XSD: the native validator (`phoxtrot-xsd`, XSD 1.0 and 1.1; schema-aware XPath and XSLT compile
   as 1.1) is the schema provider; the JDK validator (`JdkSchemaProvider`, validation only) is available explicitly.
   Apache Xerces-J was the fallback provider up to 0.2.0 and was removed on 2026-11-16 ([SCHEMA.md](SCHEMA.md)).
 * Own XDM tree (`IXdmNode`). `IMicroDocument` from ph-xml becomes an optional adapter module, not the model.

@@ -36,10 +36,10 @@ import org.xml.sax.InputSource;
 import org.xml.sax.SAXParseException;
 
 /**
- * Test class for the rules of the XML declaration that {@link XmlDeclaration} applies where the JDK
- * parser does not (the encoding name of a document read from characters, XML 1.0 production 81, and
- * a version number 1.x read as 1.0, section 2.8), on every way a document gets into
- * {@link XdmParser} and {@link XdmStreamReader}. The cases are those of go-xslt
+ * Test class for the rules of the XML declaration the JDK parser did not apply (the encoding name of
+ * a document read from characters, XML 1.0 production 81, and a version number 1.x read as 1.0,
+ * section 2.8), on every way a document gets into {@link XdmParser} and {@link XdmStreamReader}.
+ * The cases are those of go-xslt
  * (TestNotWellFormed, TestWellFormedNeighbours, TestXMLDeclWithSpaces).
  *
  * @author Philip Helger
@@ -151,7 +151,7 @@ public final class XmlDeclarationTest
   {
     // A name of the right form is not looked at for characters, also an unknown one
     assertEquals ("x", new XdmParser ().parse ("<?xml version='1.0' encoding='x.y_z-1'?><a>x</a>").getStringValue ());
-    // The error is at the start of the document
+    // The error is in the declaration
     try
     {
       new XdmParser ().parse ("<?xml version='1.0' encoding='8bit'?><a/>", "urn:d");
@@ -162,7 +162,6 @@ public final class XmlDeclarationTest
       assertTrue (ex.getMessage (), ex.getMessage ().contains ("'8bit'"));
       final SAXParseException aCause = (SAXParseException) ex.getCause ();
       assertEquals (1, aCause.getLineNumber ());
-      assertEquals (1, aCause.getColumnNumber ());
       assertEquals ("urn:d", aCause.getSystemId ());
     }
   }

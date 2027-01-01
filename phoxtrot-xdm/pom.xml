@@ -43,6 +43,14 @@
       <groupId>com.helger.commons</groupId>
       <artifactId>ph-collection</artifactId>
     </dependency>
+    <dependency>
+      <groupId>com.helger.xmlparser</groupId>
+      <artifactId>ph-xml-parser-core</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.helger.xmlparser</groupId>
+      <artifactId>ph-xml-parser-stax</artifactId>
+    </dependency>
     
     <!-- The DOM bridge tests need a DOM that fills entity reference nodes,
          which the JDK DOM does not -->

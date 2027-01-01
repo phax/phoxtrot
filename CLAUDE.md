@@ -61,7 +61,7 @@ for the architecture). Roadmap: `docs/PLAN.md`.
 - The official W3C specifications always take precedence over the Go implementation: where go-xslt deviates from a spec,
   follow the spec (and say so), do not port the deviation.
 - Traversals over input-controlled structure are iterative or depth-limited, never unbounded recursion.
-- Nodes are `IXdmNode` (own model, built from JDK SAX; one implementation class per node kind below the sealed
+- Nodes are `IXdmNode` (own model, built from SAX events; one implementation class per node kind below the sealed
   `AbstractXdmNode`). Do not switch to DOM or IMicroDom as the model.
 - Node locations: element, comment and PI have a nested `Located` subclass with line and column fields, created by
   the tree builders when they record locations (`XdmParser.setRecordLocations`, default off) and by
@@ -418,8 +418,7 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   compilation, reading the operands from the `StreamabilityIndex` the compiler fills only then) and
   `XsltTransformRequest.setSourceStreamed` (declaration only) / `setStreamedSourceUri` (read the principal source as a
   stream). The default run must keep claiming no streaming. Streamed execution: `com.helger.phoxtrot.xdm.XdmStreamReader`
-  (StAX, nodes numbered as created, `drop`/`skipSubtree`; it decodes an encoding with a Java name such as `UTF8`
-  itself, with replacement as the SAX parser does, since StAX knows only the IANA names), `IResourceResolver.openDocumentStream`, and in
+  (StAX of ph-xml-parser, nodes numbered as created, `drop`/`skipSubtree`), `IResourceResolver.openDocumentStream`, and in
   `com.helger.phoxtrot.xslt.stream` `StreamPlanner` (shape), `StreamConsumer` (the streamed branch of for-each,
   apply-templates, copy-of, iterate, for-each-group, fork; created with an `IStreamHandlerFactory`), `StreamRecordPath`
   (child steps, motionless boolean predicates), `StreamedRun` (the driver: several paths in one pass, records retained
@@ -940,30 +939,23 @@ for the architecture). Roadmap: `docs/PLAN.md`.
   `parseUtf8 (byte [], String)` skips the decision (UTF-8 whatever the declaration says, BOM through
   `EUnicodeBOM.BOM_UTF_8`); its fallback is the byte stream with the encoding set to UTF-8, which
   `testUtf8BytesMatchByteStream` compares it with.
-- Namespace well-formedness (Namespaces in XML 1.0 section 7): the JDK parsers refuse most violations; a leading
+- Namespace well-formedness (Namespaces in XML 1.0 section 7): the parser refuses most violations; a leading
   colon in a name and a colon in a PI target are refused by `XdmTreeBuilder` (`_getName` checks a name once, when
   it enters the name cache; `processingInstruction`, both `SAXParseException`) and `XdmStreamReader` (same places).
   `DomToXdm` turns them into `IllegalArgumentException`. Test: `NamespaceWellFormedTest`.
-- `XdmParser` keeps one JDK SAX parser per thread and per setting of external entities, taken out of the cache while
-  in use (a nested parse on the same thread creates its own) and reset with its handlers cleared afterwards, so the
-  cache holds no tree. Every per-parse setting must stay in `_parse` (set on each parse), the factory settings in
+- XML parser: ph-xml-parser (`com.helger.xmlparser`, version in the root POM through `ph-xml-parser-bom`), XML 1.0
+  5th edition with its name rules (the same as `XmlNames`), never the JAXP lookup and never the JDK parser:
+  `XdmParser._createSAXParser` creates a `PhXmlFastSAXParserFactory`, `XdmStreamReader._createFactory` a
+  `PhXmlFastXMLInputFactory`. Both read the JDK property names of the limits and `ACCESS_EXTERNAL_DTD`, and apply the
+  rules of the XML declaration themselves (an encoding name that is no `EncName` is refused, a version `1.x` is read as
+  1.0, Java encoding names such as `UTF8` are read on both paths); phoxtrot has no workaround readers for them any
+  more. The StAX factory has no switch to skip the external DTD subset, so the resolver of `XdmStreamReader` gives
+  empty content for the external subset and external parameter entities (external general entities are off).
+  Only a `SAXSource` with the caller's own `XMLReader` (`JaxpSources`) is read by another parser.
+- `XdmParser` keeps one SAX parser per thread and per setting of external entities, taken out of the cache while
+  in use (a nested parse on the same thread creates its own) and put back with its handlers cleared afterwards (not
+  reset: ph-xml-parser does not support `SAXParser.reset`), so the cache holds no tree. Every per-parse setting must stay in `_parse` (set on each parse), the factory settings in
   `_createSAXParser`.
-  A source with a character stream is read through `BracketHoldBackReader` (never ends a chunk with `]`): the XML 1.1
-  scanner of the JDK drops or repeats text characters when a `]` ends its buffer. Keep it for every character source;
-  byte sources are decoded by the JDK and stay affected. `XdmStreamReader` refuses XML 1.1, so it needs no wrapper.
-- XML declaration (`XmlDeclaration`, `XmlDeclarationReader`, `phoxtrot-xdm`): the rules the JDK parser leaves out are applied
-  to the declaration alone (read ahead at most `MAX_DECLARATION_LENGTH`, 512 characters or code units, never a pass over
-  the document): an encoding name that is no `EncName` (XML 1.0 production 81) is refused (the JDK ignores it for
-  characters and for bytes with an encoding given by the caller; `XmlDeclaration.DeclarationException`, which `XdmParser`
-  reports with a `SAXParseException` at 1:1), and a version number `1.x` other than 1.0 and 1.1 is presented as `1.0`
-  followed by spaces, so that no position moves (section 2.8: an XML 1.0 processor processes it as 1.0; the JDK refuses
-  it). Characters: `XmlDeclarationReader` (`XdmParser._getParserSource`, below `BracketHoldBackReader`;
-  `XdmStreamReader.open` with a character stream). Bytes in an ASCII compatible encoding or UTF-16: `getReplacedHead`
-  (`XdmParser` byte streams through `getWithDeclarationApplied (InputStream)`, `XdmStreamReader._createByteStreamReader`).
-  Left to the JDK (deviation, such a version is refused there): UCS-4 and EBCDIC, a source with only a system ID that the
-  parser opens itself (`XdmParser.parse (InputSource)`, a file larger than `MAX_DECODED_BYTES` or unreadable), the text
-  declarations of external parsed entities and a `SAXSource` with the caller's `XMLReader`. A U+FEFF at the start of a
-  character source stays an error. A new parse site goes through these readers.
 - Streamability (XSLT 3.0 section 19): `com.helger.phoxtrot.xpath.stream.XPathStreamability` classifies expressions and
   patterns; the XSLT layer supplies its knowledge through `StreamContext`. It fails closed: an unknown construct is
   roaming/free-ranging, never "streamable". `XPathStreamabilityAnalyzer` is its public facade (no AST in its API); its

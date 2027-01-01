@@ -16,20 +16,10 @@
  */
 package com.helger.phoxtrot.xdm;
 
-import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.io.SequenceInputStream;
 import java.net.URI;
-import java.nio.charset.Charset;
-import java.nio.charset.CharsetDecoder;
-import java.nio.charset.CodingErrorAction;
-import java.nio.charset.IllegalCharsetNameException;
-import java.nio.charset.StandardCharsets;
-import java.nio.charset.UnsupportedCharsetException;
-import java.util.Arrays;
 import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -37,8 +27,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.function.Predicate;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import javax.xml.stream.Location;
 import javax.xml.stream.XMLInputFactory;
@@ -58,9 +46,10 @@ import com.helger.base.enforce.ValueEnforcer;
 import com.helger.base.string.XmlWhitespace;
 import com.helger.collection.commons.CommonsHashMap;
 import com.helger.collection.commons.ICommonsMap;
+import com.helger.xmlparser.stax.PhXmlFastXMLInputFactory;
 
 /**
- * Reads a document incrementally with the JDK StAX parser and builds ordinary {@link IXdmNode}s one
+ * Reads a document incrementally with the ph-xml-parser StAX parser and builds ordinary {@link IXdmNode}s one
  * event at a time, the input side of streamed execution (XSLT 3.0 section 19). A port of go-xslt's
  * <code>internal/xmltree/stream.go</code>.
  * <p>
@@ -75,8 +64,7 @@ import com.helger.collection.commons.ICommonsMap;
  * The parser settings follow {@link XdmParser}: the internal DTD subset is read (default
  * attributes, ID types, entities), the external subset and external entities are not, and the same
  * entity and depth limits apply. Adjacent character data forms one text node (the reader merges it
- * itself; the coalescing mode of the JDK parser reports some whitespace in element content
- * inconsistently), whitespace in element-only content (a DTD declaration) is dropped, and
+ * itself, not through the coalescing mode of the parser), whitespace in element-only content (a DTD declaration) is dropped, and
  * whitespace text can be stripped by element name while it is read, honouring
  * <code>xml:space</code>.
  * <p>
@@ -120,19 +108,6 @@ public final class XdmStreamReader implements AutoCloseable
 
   /** The maximum number of nodes, so that the document order stays an int. */
   private static final int MAX_NODES = Integer.MAX_VALUE - 1;
-
-  /** The number of leading bytes in which the XML declaration is searched for its encoding name. */
-  private static final int MAX_DECLARATION_BYTES = 512;
-
-  /** The UTF-8 byte order mark. */
-  private static final byte [] UTF8_BOM = { (byte) 0xef, (byte) 0xbb, (byte) 0xbf };
-
-  /** The start of an XML declaration up to its encoding name (XML 1.0 productions 23, 24, 80, 81). */
-  private static final Pattern ENCODING_DECLARATION = Pattern.compile ("^<\\?xml[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*(?:\"[^\"]*\"|'[^']*')" +
-                                                                       "[ \t\r\n]+encoding[ \t\r\n]*=[ \t\r\n]*(?:\"([A-Za-z][A-Za-z0-9._-]*)\"|'([A-Za-z][A-Za-z0-9._-]*)')");
-
-  /** The bytes of the start of an XML declaration in an encoding that is compatible with ASCII. */
-  private static final byte [] DECLARATION_START = "<?xml".getBytes (StandardCharsets.US_ASCII);
 
   private final XMLStreamReader m_aReader;
   private final InputStream m_aOwnedStream;
@@ -879,7 +854,7 @@ public final class XdmStreamReader implements AutoCloseable
   }
 
   /**
-   * Create the JDK StAX factory with the settings of {@link XdmParser}: namespace aware, not
+   * Create the ph-xml-parser StAX factory with the settings of {@link XdmParser}: namespace aware, not
    * coalescing (text is merged by this reader), not validating, the internal DTD subset read and
    * entity references replaced, the external DTD subset ignored, every external resource refused by
    * the resolver, and the {@link XdmParser#ENTITY_LIMITS} and depth limit set.
@@ -891,122 +866,22 @@ public final class XdmStreamReader implements AutoCloseable
   @NonNull
   private static XMLInputFactory _createFactory (final int nMaxElementDepth)
   {
-    // Always the JDK parser, as in XdmParser
-    final XMLInputFactory aFactory = XMLInputFactory.newDefaultFactory ();
+    // Always ph-xml-parser, as in XdmParser
+    final XMLInputFactory aFactory = new PhXmlFastXMLInputFactory ();
     aFactory.setProperty (XMLInputFactory.IS_NAMESPACE_AWARE, Boolean.TRUE);
     aFactory.setProperty (XMLInputFactory.IS_COALESCING, Boolean.FALSE);
     aFactory.setProperty (XMLInputFactory.IS_VALIDATING, Boolean.FALSE);
     aFactory.setProperty (XMLInputFactory.SUPPORT_DTD, Boolean.TRUE);
     aFactory.setProperty (XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, Boolean.FALSE);
     aFactory.setProperty (XMLInputFactory.IS_REPLACING_ENTITY_REFERENCES, Boolean.TRUE);
-    aFactory.setProperty ("http://java.sun.com/xml/stream/properties/ignore-external-dtd", Boolean.TRUE);
-    aFactory.setXMLResolver ((sPublicId, sSystemId, sBaseUri, sNamespace) -> {
-      throw new XMLStreamException ("External resources are not read by the stream reader: " + sSystemId);
-    });
+    // The parser asks for the external DTD subset and external parameter entities (external
+    // general entities are not supported): nothing is read, each is empty
+    aFactory.setXMLResolver ((sPublicId, sSystemId, sBaseUri, sNamespace) -> new ByteArrayInputStream (new byte [0]));
     for (final String [] aLimit : XdmParser.ENTITY_LIMITS)
       aFactory.setProperty ("http://www.oracle.com/xml/jaxp/properties/" + aLimit[0], aLimit[1]);
     aFactory.setProperty ("http://www.oracle.com/xml/jaxp/properties/maxElementDepth",
                           Integer.toString (nMaxElementDepth));
     return aFactory;
-  }
-
-  /**
-   * @param sEncoding
-   *        An encoding name, from the source or from the XML declaration. May be <code>null</code>.
-   * @return The charset if the name is one that Java knows under another canonical name (as
-   *         <code>UTF8</code> or <code>Cp1252</code>) and that encodes the XML declaration as ASCII
-   *         does, <code>null</code> otherwise.
-   */
-  @Nullable
-  private static Charset _getAliasCharset (@Nullable final String sEncoding)
-  {
-    if (sEncoding == null)
-      return null;
-    final Charset aCharset;
-    try
-    {
-      aCharset = Charset.forName (sEncoding);
-    }
-    catch (final IllegalCharsetNameException | UnsupportedCharsetException ex)
-    {
-      // The StAX parser reports the unknown name
-      return null;
-    }
-    // A canonical name is left to the StAX parser, which knows the IANA names
-    if (aCharset.name ().equalsIgnoreCase (sEncoding))
-      return null;
-    // Only where the declaration itself reads the same as in ASCII
-    if (!aCharset.canEncode () || !Arrays.equals (DECLARATION_START, "<?xml".getBytes (aCharset)))
-      return null;
-    return aCharset;
-  }
-
-  /**
-   * @param aHead
-   *        The leading bytes of the document.
-   * @param nOffset
-   *        The offset after a byte order mark.
-   * @return The encoding name of the XML declaration at the offset, <code>null</code> if there is
-   *         none.
-   */
-  @Nullable
-  private static String _getDeclaredEncoding (final byte @NonNull [] aHead, final int nOffset)
-  {
-    final Matcher aMatcher = ENCODING_DECLARATION.matcher (new String (aHead,
-                                                                       nOffset,
-                                                                       aHead.length - nOffset,
-                                                                       StandardCharsets.ISO_8859_1));
-    if (!aMatcher.find ())
-      return null;
-    return aMatcher.group (1) != null ? aMatcher.group (1) : aMatcher.group (2);
-  }
-
-  /**
-   * Create the StAX reader for a byte stream. The JDK StAX parser knows only the IANA encoding names,
-   * while the JDK SAX parser of {@link XdmParser} also reads the Java names (as <code>UTF8</code>
-   * or <code>Cp1252</code>). For such a name, from the source or from the XML declaration, the bytes
-   * are decoded here and the parser reads characters; any other document is read from the bytes as
-   * before. Like the SAX parser, which reads a Java name with a Java reader, malformed and unmappable
-   * bytes become U+FFFD under such a name (under <code>UTF-8</code> they stay an error).
-   */
-  @NonNull
-  private static XMLStreamReader _createByteStreamReader (@NonNull final XMLInputFactory aFactory,
-                                                          @Nullable final String sSystemId,
-                                                          @NonNull final InputStream aIS,
-                                                          @Nullable final String sEncoding) throws XMLStreamException,
-                                                                                            IOException
-  {
-    final BufferedInputStream aBIS = new BufferedInputStream (aIS);
-    aBIS.mark (MAX_DECLARATION_BYTES);
-    final byte [] aHead = aBIS.readNBytes (MAX_DECLARATION_BYTES);
-    aBIS.reset ();
-    // The encoding name is checked, and a version number 1.x other than 1.0 and 1.1 is read as 1.0
-    // (XML 1.0 section 2.8), where the StAX parser refuses it
-    final byte [] aReplacedHead = XmlDeclaration.getReplacedHead (aHead, 0, aHead.length);
-    InputStream aIn = aBIS;
-    if (aReplacedHead != null)
-    {
-      aBIS.skipNBytes (aReplacedHead.length);
-      aIn = new SequenceInputStream (new ByteArrayInputStream (aReplacedHead), aBIS);
-    }
-    final boolean bUtf8Bom = aHead.length >= UTF8_BOM.length &&
-                             Arrays.equals (aHead, 0, UTF8_BOM.length, UTF8_BOM, 0, UTF8_BOM.length);
-    final Charset aCharset = _getAliasCharset (sEncoding != null ? sEncoding
-                                                                 : _getDeclaredEncoding (aHead,
-                                                                                         bUtf8Bom ? UTF8_BOM.length : 0));
-    // A byte order mark is skipped only for UTF-8; any other conflict is left to the StAX parser
-    if (aCharset != null && (!bUtf8Bom || aCharset.equals (StandardCharsets.UTF_8)))
-    {
-      if (bUtf8Bom)
-        aIn.skipNBytes (UTF8_BOM.length);
-      // Replaced as by the Java reader of the SAX parser, so that both read the same characters
-      final CharsetDecoder aDecoder = aCharset.newDecoder ()
-                                              .onMalformedInput (CodingErrorAction.REPLACE)
-                                              .onUnmappableCharacter (CodingErrorAction.REPLACE);
-      return aFactory.createXMLStreamReader (sSystemId, new InputStreamReader (aIn, aDecoder));
-    }
-    return sEncoding != null ? aFactory.createXMLStreamReader (aIn, sEncoding)
-                             : aFactory.createXMLStreamReader (sSystemId, aIn);
   }
 
   /**
@@ -1055,7 +930,7 @@ public final class XdmStreamReader implements AutoCloseable
     try
     {
       if (aSource.getCharacterStream () != null)
-        aReader = aFactory.createXMLStreamReader (sSystemId, new XmlDeclarationReader (aSource.getCharacterStream ()));
+        aReader = aFactory.createXMLStreamReader (sSystemId, aSource.getCharacterStream ());
       else
       {
         InputStream aIS = aSource.getByteStream ();
@@ -1066,7 +941,10 @@ public final class XdmStreamReader implements AutoCloseable
           aOwned = URI.create (sSystemId).toURL ().openStream ();
           aIS = aOwned;
         }
-        aReader = _createByteStreamReader (aFactory, sSystemId, aIS, aSource.getEncoding ());
+        // The parser reads the encoding names Java knows too (as UTF8 or Cp1252), as XdmParser
+        final String sEncoding = aSource.getEncoding ();
+        aReader = sEncoding != null ? aFactory.createXMLStreamReader (aIS, sEncoding)
+                                    : aFactory.createXMLStreamReader (sSystemId, aIS);
       }
     }
     catch (final XMLStreamException ex)

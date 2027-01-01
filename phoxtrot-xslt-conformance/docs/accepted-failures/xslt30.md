@@ -1,7 +1,7 @@
 # XSLT 3.0 (`xslt30-test`): failing cases
 
-Basic processor (no streaming, schema awareness or backwards compatibility claimed): 8,642 of 8,647 applicable cases
-pass, 5 fail. Measured offline, on JDK 21 and 25.
+Basic processor (no streaming, schema awareness or backwards compatibility claimed): 8,641 of 8,647 applicable cases
+pass, 6 fail. Measured offline, on JDK 21 and 25.
 
 Every failing case is named here in backticks under a heading with its status and reason. `XSLT30IT` fails on any
 failing case that is not named here (switch that off with `-Dxslt30.checkAccepted=false`), so a regression is loud
@@ -13,6 +13,14 @@ winnable later; **Accepted** means a decision not to.
 Both read live pages from www.w3.org. The harness never fetches network resources, so that a result never depends
 on the network; the resource is unavailable (FOUT1170, resp. `unparsed-text-available` returns false). go-xslt
 accepts the same two offline and passes them with its network switch on.
+
+### `unparsed-entity-50`
+**Status:** Open (parser).
+ph-xml-parser 0.9.0 reports the system ID of an unparsed entity percent-escaped (`images%5Crepository%5C...`), the JDK
+parser reported the characters as written (`images\repository\...`); the stylesheet splits the result of
+`unparsed-entity-uri()` on `\`. phoxtrot only sees the escaped form. Reported as
+[phax/ph-xml-parser#10](https://github.com/phax/ph-xml-parser/issues/10); remove this entry with the ph-xml-parser
+version that fixes it.
 
 ### `base-uri-052`
 **Status:** Accepted.

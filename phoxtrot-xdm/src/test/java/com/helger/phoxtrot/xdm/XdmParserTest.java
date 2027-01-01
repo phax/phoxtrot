@@ -329,43 +329,43 @@ public final class XdmParserTest
     return null;
   }
 
+  /**
+   * Names of XML 1.0 (5th edition) that the 4th edition, and so the JDK parser, rejects are read, in
+   * strings and in files.
+   */
   @Test
-  public void testFifthEditionNamesExplained ()
+  public void testFifthEditionNames () throws Exception
   {
-    // Names XML 1.0 (5th edition) allows, which the JDK parser rejects in an
-    // XML 1.0 document: the error says so
-    String sMsg = _parseError ("<\uD83D\uDE00/>");
-    assertTrue (sMsg, sMsg.contains ("U+1F600") && sMsg.contains ("5th edition"));
-    sMsg = _parseError ("<a><\u09EA/></a>");
-    assertTrue (sMsg, sMsg.contains ("U+09EA"));
-    sMsg = _parseError ("<?xml version='1.0'?>\n<r>\n<a \uD83D\uDE00x='1'/></r>");
-    assertTrue (sMsg, sMsg.contains ("line 3") && sMsg.contains ("U+1F600"));
-    // Other errors, also with such a character in text or an attribute value
-    assertFalse (_parseError ("<a></b>").contains ("5th edition"));
-    assertFalse (_parseError ("<a>\uD83D\uDE00</b>").contains ("5th edition"));
-    assertFalse (_parseError ("<a x='\uD83D\uDE00'></b>").contains ("5th edition"));
-    // Not names in either edition
-    assertFalse (_parseError ("<1a/>").contains ("5th edition"));
-  }
-
-  @Test
-  public void testFifthEditionNamesExplainedForFile () throws IOException
-  {
+    assertEquals ("\uD83D\uDE00", _parse ("<\uD83D\uDE00/>").getChildAtIndex (0).getName ().getLexicalName ());
+    assertEquals ("\u09EA", _parse ("<a><\u09EA/></a>").getChildAtIndex (0).getChildAtIndex (0).getName ().getLexicalName ());
+    assertEquals ("1", _parse ("<r><a \uD83D\uDE00x='1'/></r>").getChildAtIndex (0).getChildAtIndex (0).getAttribute ("", "\uD83D\uDE00x").getStringValue ());
     final Path aFile = Files.createTempFile ("xdm-names", ".xml");
     try
     {
       Files.writeString (aFile, "<r><\u09EA/></r>", StandardCharsets.UTF_8);
-      new XdmParser ().parse (aFile);
-      fail ();
-    }
-    catch (final XdmParseException ex)
-    {
-      assertTrue (ex.getMessage (), ex.getMessage ().contains ("U+09EA"));
+      assertEquals ("\u09EA", new XdmParser ().parse (aFile).getChildAtIndex (0).getChildAtIndex (0).getName ().getLexicalName ());
     }
     finally
     {
       Files.delete (aFile);
     }
+    // Not names in either edition
+    assertTrue (_parseError ("<1a/>").startsWith ("Failed to parse XML"));
+  }
+
+  /** XML 1.1 text with <code>]</code> at every position of the first buffers of a reader. */
+  @Test
+  public void testXml11Brackets () throws Exception
+  {
+    final XdmParser aParser = new XdmParser ();
+    for (final String sText : new String [] { "a]a]]&gt;", "a]b]]c]", "]x]]x", "x]]]y", "a]" })
+      for (int nPad = 0; nPad < 200; ++nPad)
+      {
+        final String sXml = "<?xml version='1.1'?><a>" + "x".repeat (nPad) + sText + "</a>";
+        final String sExpected = "x".repeat (nPad) + sText.replace ("&gt;", ">");
+        assertEquals (sXml, sExpected, aParser.parse (sXml).getStringValue ());
+        assertEquals (sXml, sExpected, aParser.parse (new InputSource (new StringReader (sXml))).getStringValue ());
+      }
   }
 
   /** Equal lexical names in the same namespace share one name instance; another prefix gives another one. */
