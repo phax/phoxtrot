@@ -19,7 +19,6 @@ package com.helger.phoxtrot.xdm;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.Reader;
 import java.io.StringReader;
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -56,8 +55,8 @@ import com.helger.xmlparser.sax.PhXmlFastSAXParserFactory;
 
 /**
  * Reads XML with ph-xml-parser (XML 1.0 5th edition, name rules included) into an {@link IXdmNode}
- * tree, whatever JAXP implementation is on the class path. The defaults are safe: secure processing is on and external
- * entities and the external DTD subset are not loaded.
+ * tree, whatever JAXP implementation is on the class path. The defaults are safe: secure processing
+ * is on and external entities and the external DTD subset are not loaded.
  * <p>
  * With a {@link #setSchemaSet(IXdmSchemaSet) schema set} the document is validated (strict) after
  * the tree is built, and the nodes carry the schema information (see
@@ -261,8 +260,8 @@ public class XdmParser
    * asked first for every external resource; when it returns <code>null</code> the parser opens the
    * system ID itself, as without a resolver. A returned source without system ID gets the absolute
    * system ID of the entity, which stays the base URI of the nodes read from it. An
-   * {@link EntityResolver2} gets the SAX2 call (the system ID as written plus the base URI; the parser
-   * passes no entity name), any other resolver the SAX1 call with the absolute system ID.
+   * {@link EntityResolver2} gets the SAX2 call (the system ID as written plus the base URI; the
+   * parser passes no entity name), any other resolver the SAX1 call with the absolute system ID.
    * {@link EntityResolver2#getExternalSubset(String, String)} is never called. An exception thrown
    * by the resolver fails the parse with an {@link XdmParseException}.
    * <p>
@@ -455,8 +454,8 @@ public class XdmParser
   }
 
   /**
-   * Create a ph-xml-parser SAX parser with the factory settings of a parse: namespace aware, not validating,
-   * secure processing on, and external entities and the external DTD subset as given.
+   * Create a ph-xml-parser SAX parser with the factory settings of a parse: namespace aware, not
+   * validating, secure processing on, and external entities and the external DTD subset as given.
    *
    * @param bLoadExternalEntities
    *        Whether external entities and the external DTD subset are loaded.
@@ -485,8 +484,8 @@ public class XdmParser
    * Put a parser back into the cache of the current thread after a parse, without the handlers and
    * resolver of the parse, so that the cache keeps no reference to the tree or to user objects. The
    * parser is not reset (ph-xml-parser does not support {@link SAXParser#reset()}): every per-parse
-   * setting is set again by {@link #_parse(InputSource)}. A parser whose handlers cannot be cleared is
-   * dropped.
+   * setting is set again by {@link #_parse(InputSource)}. A parser whose handlers cannot be cleared
+   * is dropped.
    *
    * @param aParsers
    *        The parser cache of the current thread.
@@ -518,9 +517,9 @@ public class XdmParser
   }
 
   /**
-   * Read a source with the ph-xml-parser SAX parser into a tree built by {@link XdmTreeBuilder}: namespace
-   * aware, not DTD validating, secure processing on, external entities and the external DTD subset
-   * only with {@link #setLoadExternalEntities(boolean)} (then through the
+   * Read a source with the ph-xml-parser SAX parser into a tree built by {@link XdmTreeBuilder}:
+   * namespace aware, not DTD validating, secure processing on, external entities and the external
+   * DTD subset only with {@link #setLoadExternalEntities(boolean)} (then through the
    * {@link #setEntityResolver(EntityResolver) entity resolver} if one is set, and opened by the
    * parser itself only for the schemes of {@link #setAccessExternalDtd(String)}), the
    * {@link #ENTITY_LIMITS} and the {@link #getMaxElementDepth() maximum element depth} set
@@ -589,7 +588,8 @@ public class XdmParser
   }
 
   /**
-   * @return <code>true</code> for the XML whitespace bytes (space, tab, line feed, carriage return).
+   * @return <code>true</code> for the XML whitespace bytes (space, tab, line feed, carriage
+   *         return).
    */
   private static boolean _isXmlWhitespace (final byte n)
   {
@@ -624,14 +624,14 @@ public class XdmParser
    * Decide from the start of a document given as bytes whether it is in UTF-8, as the parser would
    * decide it (XML 1.0 appendix F): a UTF-8 byte order mark or none, the first character
    * <code>&lt;</code> or whitespace, no zero byte among the first four (UTF-16 or UTF-32 without
-   * byte order mark), and an XML declaration that names UTF-8 or no encoding, or none. Anything else
-   * (another byte order mark or encoding, an XML declaration that does not end within
-   * {@value #MAX_XML_DECLARATION_LENGTH} bytes) is left to the parser.
+   * byte order mark), and an XML declaration that names UTF-8 or no encoding, or none. Anything
+   * else (another byte order mark or encoding, an XML declaration that does not end within
+   * {@code MAX_XML_DECLARATION_LENGTH} bytes) is left to the parser.
    *
    * @param aBytes
    *        The document.
-   * @return The offset of the text after the byte order mark (0 or 3), or -1 if the document is
-   *         not known to be in UTF-8.
+   * @return The offset of the text after the byte order mark (0 or 3), or -1 if the document is not
+   *         known to be in UTF-8.
    */
   @VisibleForTesting
   static int getUtf8TextStart (final byte @NonNull [] aBytes)
@@ -639,13 +639,16 @@ public class XdmParser
     final int nStart = _getUtf8BomLength (aBytes);
     if (nStart >= aBytes.length)
       return -1;
+
     final byte nFirst = aBytes[nStart];
     if (nFirst != '<' && !_isXmlWhitespace (nFirst))
       return -1;
+
     final int nProbeEnd = Math.min (aBytes.length, nStart + 4);
     for (int i = nStart; i < nProbeEnd; ++i)
       if (aBytes[i] == 0)
         return -1;
+
     if (_startsWithXmlDeclaration (aBytes, nStart))
     {
       int nEnd = -1;
@@ -656,8 +659,10 @@ public class XdmParser
           nEnd = i;
           break;
         }
+
       if (nEnd < 0)
         return -1;
+
       final String sDeclaration = new String (aBytes, nStart, nEnd - nStart, StandardCharsets.ISO_8859_1);
       final Matcher aMatcher = ENCODING_DECLARATION.matcher (sDeclaration);
       if (aMatcher.find ())
@@ -692,12 +697,15 @@ public class XdmParser
   {
     if (aBytes.length > MAX_DECODED_BYTES)
       return null;
+
     final int nStart = getUtf8TextStart (aBytes);
     if (nStart < 0)
       return null;
+
     final String ret = new String (aBytes, nStart, aBytes.length - nStart, StandardCharsets.UTF_8);
     if (ret.indexOf ('\uFFFD') >= 0)
       return null;
+
     return ret;
   }
 
@@ -821,17 +829,17 @@ public class XdmParser
   }
 
   /**
-   * Read a document from bytes. A document in UTF-8 (by its byte order mark, its XML declaration
-   * or the default of XML without either) is decoded with the decoder of the JDK, which is faster
-   * than the decoder of the SAX parser; any other document, and one with a malformed UTF-8
-   * sequence, is decoded by the parser as the bytes of an {@link InputSource} would be. The result
-   * is the same in both cases, also for errors.
+   * Read a document from bytes. A document in UTF-8 (by its byte order mark, its XML declaration or
+   * the default of XML without either) is decoded with the decoder of the JDK, which is faster than
+   * the decoder of the SAX parser; any other document, and one with a malformed UTF-8 sequence, is
+   * decoded by the parser as the bytes of an {@link InputSource} would be. The result is the same
+   * in both cases, also for errors.
    *
    * @param aBytes
    *        The document. May not be <code>null</code>.
    * @param sSystemId
-   *        The system ID of the document, against which the parser resolves relative references (the
-   *        external DTD subset and external entities); <code>null</code> for none.
+   *        The system ID of the document, against which the parser resolves relative references
+   *        (the external DTD subset and external entities); <code>null</code> for none.
    * @return The document node.
    * @throws XdmValidationException
    *         if a schema is set and the document is not valid against it
@@ -863,8 +871,8 @@ public class XdmParser
    * @param aBytes
    *        The document in UTF-8. May not be <code>null</code>.
    * @param sSystemId
-   *        The system ID of the document, against which the parser resolves relative references (the
-   *        external DTD subset and external entities); <code>null</code> for none.
+   *        The system ID of the document, against which the parser resolves relative references
+   *        (the external DTD subset and external entities); <code>null</code> for none.
    * @return The document node.
    * @throws XdmValidationException
    *         if a schema is set and the document is not valid against it
@@ -876,6 +884,7 @@ public class XdmParser
   public IXdmNode parseUtf8 (final byte @NonNull [] aBytes, @Nullable final String sSystemId) throws XdmParseException
   {
     ValueEnforcer.notNull (aBytes, "Bytes");
+
     final int nStart = _getUtf8BomLength (aBytes);
     final int nLength = aBytes.length - nStart;
     String sText = null;
@@ -886,6 +895,7 @@ public class XdmParser
       if (sText.indexOf ('\uFFFD') >= 0)
         sText = null;
     }
+
     final InputSource aSource;
     if (sText != null)
       aSource = new InputSource (new StringReader (sText));
@@ -906,8 +916,8 @@ public class XdmParser
    * @param aIS
    *        The stream to read. May not be <code>null</code>.
    * @param sSystemId
-   *        The system ID of the document, against which the parser resolves relative references (the
-   *        external DTD subset and external entities); <code>null</code> for none.
+   *        The system ID of the document, against which the parser resolves relative references
+   *        (the external DTD subset and external entities); <code>null</code> for none.
    * @return The document node.
    * @throws XdmValidationException
    *         if a schema is set and the document is not valid against it
@@ -919,6 +929,7 @@ public class XdmParser
   public IXdmNode parse (@NonNull final InputStream aIS, @Nullable final String sSystemId) throws XdmParseException
   {
     ValueEnforcer.notNull (aIS, "InputStream");
+
     final byte [] aBytes;
     try
     {

@@ -17,14 +17,12 @@
 package com.helger.phoxtrot.xdm;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
-import java.io.IOException;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -269,6 +267,9 @@ public final class XdmParserTest
   /**
    * The SAX parser of the thread is reused: the settings of one parse and a failed parse do not
    * affect the next, and a parse started from the entity resolver of another uses its own parser.
+   *
+   * @throws XdmParseException
+   *         in case of error
    */
   @Test
   public void testParserReuse () throws XdmParseException
@@ -297,20 +298,24 @@ public final class XdmParserTest
       assertEquals ("y", _parse ("<a>y</a>").getStringValue ());
 
       // A parse with external entities, one started from its resolver, then one without
-      final IXdmNode aDoc = new XdmParser ().setLoadExternalEntities (true).setEntityResolver ( (sPublicID, sSystemID) -> {
-        final IXdmNode aNested;
-        try
-        {
-          aNested = new XdmParser ().setLoadExternalEntities (true).parse ("<n>ext</n>");
-        }
-        catch (final XdmParseException ex)
-        {
-          throw new IllegalStateException (ex);
-        }
-        return new InputSource (new StringReader (aNested.getStringValue ()));
-      }).parse ("<!DOCTYPE a [<!ENTITY e SYSTEM 'urn:test:e'>]><a>&e;</a>");
+      final IXdmNode aDoc = new XdmParser ().setLoadExternalEntities (true)
+                                            .setEntityResolver ((sPublicID, sSystemID) -> {
+                                              final IXdmNode aNested;
+                                              try
+                                              {
+                                                aNested = new XdmParser ().setLoadExternalEntities (true)
+                                                                          .parse ("<n>ext</n>");
+                                              }
+                                              catch (final XdmParseException ex)
+                                              {
+                                                throw new IllegalStateException (ex);
+                                              }
+                                              return new InputSource (new StringReader (aNested.getStringValue ()));
+                                            })
+                                            .parse ("<!DOCTYPE a [<!ENTITY e SYSTEM 'urn:test:e'>]><a>&e;</a>");
       assertEquals ("ext", aDoc.getStringValue ());
-      assertEquals ("", _parse ("<!DOCTYPE a [<!ENTITY e SYSTEM 'file:///etc/hostname'>]><a>&e;</a>").getStringValue ());
+      assertEquals ("",
+                    _parse ("<!DOCTYPE a [<!ENTITY e SYSTEM 'file:///etc/hostname'>]><a>&e;</a>").getStringValue ());
     }
   }
 
@@ -330,20 +335,33 @@ public final class XdmParserTest
   }
 
   /**
-   * Names of XML 1.0 (5th edition) that the 4th edition, and so the JDK parser, rejects are read, in
-   * strings and in files.
+   * Names of XML 1.0 (5th edition) that the 4th edition, and so the JDK parser, rejects are read,
+   * in strings and in files.
+   *
+   * @throws Exception
+   *         In case of error
    */
   @Test
   public void testFifthEditionNames () throws Exception
   {
     assertEquals ("\uD83D\uDE00", _parse ("<\uD83D\uDE00/>").getChildAtIndex (0).getName ().getLexicalName ());
-    assertEquals ("\u09EA", _parse ("<a><\u09EA/></a>").getChildAtIndex (0).getChildAtIndex (0).getName ().getLexicalName ());
-    assertEquals ("1", _parse ("<r><a \uD83D\uDE00x='1'/></r>").getChildAtIndex (0).getChildAtIndex (0).getAttribute ("", "\uD83D\uDE00x").getStringValue ());
+    assertEquals ("\u09EA",
+                  _parse ("<a><\u09EA/></a>").getChildAtIndex (0).getChildAtIndex (0).getName ().getLexicalName ());
+    assertEquals ("1",
+                  _parse ("<r><a \uD83D\uDE00x='1'/></r>").getChildAtIndex (0)
+                                                          .getChildAtIndex (0)
+                                                          .getAttribute ("", "\uD83D\uDE00x")
+                                                          .getStringValue ());
     final Path aFile = Files.createTempFile ("xdm-names", ".xml");
     try
     {
       Files.writeString (aFile, "<r><\u09EA/></r>", StandardCharsets.UTF_8);
-      assertEquals ("\u09EA", new XdmParser ().parse (aFile).getChildAtIndex (0).getChildAtIndex (0).getName ().getLexicalName ());
+      assertEquals ("\u09EA",
+                    new XdmParser ().parse (aFile)
+                                    .getChildAtIndex (0)
+                                    .getChildAtIndex (0)
+                                    .getName ()
+                                    .getLexicalName ());
     }
     finally
     {
@@ -368,7 +386,10 @@ public final class XdmParserTest
       }
   }
 
-  /** Equal lexical names in the same namespace share one name instance; another prefix gives another one. */
+  /**
+   * Equal lexical names in the same namespace share one name instance; another prefix gives another
+   * one.
+   */
   @Test
   public void testSharedNames () throws Exception
   {

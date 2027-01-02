@@ -135,7 +135,8 @@ public final class Engine
   private static final AtomicLong IMPOSSIBLE_RULE_SETS = new AtomicLong (0);
   // The key values read from the node without evaluating the use expression, for tests
   private static final AtomicLong KEY_DIRECT_USES = new AtomicLong (0);
-  // The key() calls that looked up the declarations, the index and the collation themselves, for tests
+  // The key() calls that looked up the declarations, the index and the collation themselves, for
+  // tests
   private static final AtomicLong KEY_FULL_LOOKUPS = new AtomicLong (0);
 
   /**
@@ -163,20 +164,21 @@ public final class Engine
   {}
 
   /**
-   * A built key index (XSLT 3.0 section 20.2.2): a node is found by a searched value if one of its key
-   * values is equal to it under <code>eq</code>. Values are kept by their lookup keys (see
+   * A built key index (XSLT 3.0 section 20.2.2): a node is found by a searched value if one of its
+   * key values is equal to it under <code>eq</code>. Values are kept by their lookup keys (see
    * {@link Engine#_getKeyValue(XdmAtomic, ICollation)}): strings and other values, and numbers by
    * kind, xs:decimal (with xs:integer) by exact value, xs:double and xs:float by their value. eq
-   * compares numbers of different kinds after promotion (a decimal as the double or float it is cast
-   * to), which is not transitive: two different decimals can both equal one double. So a number is
-   * looked up under its own kind and under each other kind present in the index, promoted as eq
-   * promotes it; the decimals by their double and by their float value are views built on the first
-   * lookup that needs them. The nodes of a lookup key are one sequence in document order without
-   * duplicates, which a lookup of one value returns as it is when it finds only one of them.
+   * compares numbers of different kinds after promotion (a decimal as the double or float it is
+   * cast to), which is not transitive: two different decimals can both equal one double. So a
+   * number is looked up under its own kind and under each other kind present in the index, promoted
+   * as eq promotes it; the decimals by their double and by their float value are views built on the
+   * first lookup that needs them. The nodes of a lookup key are one sequence in document order
+   * without duplicates, which a lookup of one value returns as it is when it finds only one of
+   * them.
    * <p>
    * A composite key value is kept as the list of the lookup keys of its atoms; one that contains a
-   * number is kept apart under the list with every number as its double value (equal values under eq
-   * have equal doubles, except a decimal and a float) and is compared atom by atom.
+   * number is kept apart under the list with every number as its double value (equal values under
+   * eq have equal doubles, except a decimal and a float) and is compared atom by atom.
    */
   @NotThreadSafe
   private static final class KeyIndex
@@ -186,7 +188,8 @@ public final class Engine
     private final boolean m_bHasDecimals;
     private final boolean m_bHasDoubles;
     private final boolean m_bHasFloats;
-    // Composite keys only: the values with a number, by the lists with numbers as doubles; null if none
+    // Composite keys only: the values with a number, by the lists with numbers as doubles; null if
+    // none
     private final ICommonsMap <ICommonsList <Object>, ICommonsList <NumericTuple>> m_aNumericTuples;
     private final boolean m_bTuplesHaveDecimals;
     private final boolean m_bTuplesHaveFloats;
@@ -211,6 +214,8 @@ public final class Engine
     }
 
     /**
+     * @param d
+     *        key
      * @return The lookup key of an xs:double value that is no NaN, with negative zero normalised to
      *         zero.
      */
@@ -221,6 +226,8 @@ public final class Engine
     }
 
     /**
+     * @param f
+     *        key
      * @return The lookup key of an xs:float value that is no NaN, with negative zero normalised to
      *         zero.
      */
@@ -231,6 +238,8 @@ public final class Engine
     }
 
     /**
+     * @param aKey
+     *        key
      * @return <code>true</code> if the lookup key is that of an xs:decimal or xs:integer value.
      */
     static boolean isDecimalKey (@NonNull final Object aKey)
@@ -240,7 +249,8 @@ public final class Engine
 
     /**
      * @return The nodes of the given sequences (each in document order) in document order without
-     *         duplicates; the only non-null one itself, <code>null</code> if all are <code>null</code>.
+     *         duplicates; the only non-null one itself, <code>null</code> if all are
+     *         <code>null</code>.
      */
     @Nullable
     private static XdmSequence _merge (@Nullable final XdmSequence a,
@@ -282,7 +292,8 @@ public final class Engine
      *
      * @param aKey
      *        The lookup key of the value.
-     * @return The nodes in document order without duplicates, or <code>null</code> if there are none.
+     * @return The nodes in document order without duplicates, or <code>null</code> if there are
+     *         none.
      */
     @Nullable
     XdmSequence find (@NonNull final Object aKey)
@@ -290,7 +301,8 @@ public final class Engine
       if (aKey == NAN_KEY)
         return null;
       final XdmSequence aSame = m_aEntries.get (aKey);
-      // Optimisation: a string or any other value that is no number only equals values of its own kind
+      // Optimisation: a string or any other value that is no number only equals values of its own
+      // kind
       if (!(aKey instanceof Number))
         return aSame;
       XdmSequence aOther1 = null;
@@ -338,7 +350,8 @@ public final class Engine
      *
      * @param aKeys
      *        The lookup keys of its atoms.
-     * @return The nodes in document order without duplicates, or <code>null</code> if there are none.
+     * @return The nodes in document order without duplicates, or <code>null</code> if there are
+     *         none.
      */
     @Nullable
     XdmSequence findTuple (@NonNull final ICommonsList <Object> aKeys)
@@ -390,7 +403,8 @@ public final class Engine
      *        Its atoms.
      * @param aDyn
      *        For the comparison of numbers.
-     * @return The nodes in document order without duplicates, or <code>null</code> if there are none.
+     * @return The nodes in document order without duplicates, or <code>null</code> if there are
+     *         none.
      */
     @Nullable
     XdmSequence findNumericTuple (@NonNull final ICommonsList <Object> aKeys,
@@ -444,11 +458,16 @@ public final class Engine
     private boolean m_bTuplesHaveFloats;
 
     /**
-     * Add a node to the entry of a lookup key. A node that is already the last one in the entry (the
-     * same node with several equal key values) is not added twice. The nodes must be added in
-     * document order (both ways of filling an index, the walk over the tree and the candidates of the
-     * name index, visit the nodes in document order), so every entry is in document order without
-     * duplicates.
+     * Add a node to the entry of a lookup key. A node that is already the last one in the entry
+     * (the same node with several equal key values) is not added twice. The nodes must be added in
+     * document order (both ways of filling an index, the walk over the tree and the candidates of
+     * the name index, visit the nodes in document order), so every entry is in document order
+     * without duplicates.
+     *
+     * @param aKey
+     *        Key
+     * @param aNode
+     *        Node
      */
     @SuppressWarnings ("unchecked")
     void add (@NonNull final Object aKey, @NonNull final IXdmNode aNode)
@@ -483,7 +502,7 @@ public final class Engine
       }
     }
 
-    /** Add a composite key value that contains a number. */
+    /* Add a composite key value that contains a number. */
     void addNumericTuple (@NonNull final ICommonsList <Object> aKeys,
                           @NonNull final XdmSequence aAtoms,
                           @NonNull final IXdmNode aNode)
@@ -499,19 +518,24 @@ public final class Engine
       }
       if (m_aNumericTuples == null)
         m_aNumericTuples = new CommonsHashMap <> ();
-      m_aNumericTuples.computeIfAbsent (aKeys, k -> new CommonsArrayList <> ()).add (new NumericTuple (aKeys, aAtoms, aNode));
+      m_aNumericTuples.computeIfAbsent (aKeys, k -> new CommonsArrayList <> ())
+                      .add (new NumericTuple (aKeys, aAtoms, aNode));
     }
 
     /**
-     * Turn the node lists into the sequences that <code>key()</code> returns, each in document order
-     * without duplicates, so that a lookup of one value returns its sequence without copying or
-     * sorting it.
+     * Turn the node lists into the sequences that <code>key()</code> returns, each in document
+     * order without duplicates, so that a lookup of one value returns its sequence without copying
+     * or sorting it.
+     *
+     * @return Key index
      */
+    @SuppressWarnings ("unchecked")
     @NonNull
     KeyIndex build ()
     {
       final ICommonsMap <Object, XdmSequence> aEntries = new CommonsHashMap <> (m_aLists.size ());
-      // The nodes were added in document order without duplicates (see add), so no sorting is needed
+      // The nodes were added in document order without duplicates (see add), so no sorting is
+      // needed
       for (final Map.Entry <Object, Object> aEntry : m_aLists.entrySet ())
       {
         final Object aValue = aEntry.getValue ();
@@ -529,15 +553,20 @@ public final class Engine
     }
   }
 
-  /** The rules of a mode ruled out for a document (see {@link Engine#_getImpossibleRules(Mode, IXdmItem)}). */
+  /**
+   * The rules of a mode ruled out for a document (see
+   * {@link Engine#_getImpossibleRules(Mode, IXdmItem)}).
+   */
   @Immutable
   private record ImpossibleRules (@NonNull XdmDocumentNode document, boolean @Nullable [] rules)
   {}
 
   /**
-   * One key lookup that succeeded (see {@link #findKeyNodes(XsltContext, XdmQName, XdmSequence, IXdmNode)}): the key
-   * name, the tree root, the static context of the caller (in a multi-package stylesheet, where it selects the package,
-   * <code>null</code> otherwise), the built index and the settings of the first declaration.
+   * One key lookup that succeeded (see
+   * {@link #findKeyNodes(XsltContext, XdmQName, XdmSequence, IXdmNode)}): the key name, the tree
+   * root, the static context of the caller (in a multi-package stylesheet, where it selects the
+   * package, <code>null</code> otherwise), the built index and the settings of the first
+   * declaration.
    */
   @Immutable
   private record KeyLookup (@NonNull XdmQName name,
@@ -551,7 +580,8 @@ public final class Engine
 
   private final CompiledStylesheet m_aSheet;
   private final XsltTransformRequest m_aRequest;
-  // Per mode the rules ruled out for the last document (see _getImpossibleRules), created on first use
+  // Per mode the rules ruled out for the last document (see _getImpossibleRules), created on first
+  // use
   private Map <Mode, ImpossibleRules> m_aImpossibleRules;
   private final DynamicContext m_aRootDyn;
   private final DynamicContext m_aPatternDyn;
@@ -581,7 +611,8 @@ public final class Engine
   private final IXsltTraceListener m_aTraceListener;
   // The trace listener if it wants instructions, null otherwise
   private final IXsltTraceListener m_aInstructionTraceListener;
-  // The trace listener if it wants pattern matches, expressions and global variables, null otherwise
+  // The trace listener if it wants pattern matches, expressions and global variables, null
+  // otherwise
   private final IXsltTraceListener m_aExpressionTraceListener;
   // The source element with namespace declarations whose in-scope namespaces were copied last
   // (see copyInScopeNamespaces), null before the first one
@@ -599,7 +630,8 @@ public final class Engine
   // The key names of the last two key() calls with another name, most recent first, null before
   private KeyName m_aRecentKeyName0;
   private KeyName m_aRecentKeyName1;
-  // The lookups of the last two key() calls with another name or tree, most recent first, null before
+  // The lookups of the last two key() calls with another name or tree, most recent first, null
+  // before
   private KeyLookup m_aRecentKeyLookup0;
   private KeyLookup m_aRecentKeyLookup1;
 
@@ -724,7 +756,8 @@ public final class Engine
     @Nullable
     public ICommonsList <? extends IXdmItem> resolveCollection (@NonNull final ResourceUri aUri)
     {
-      final ICommonsList <? extends IXdmItem> aItems = m_aDelegate == null ? null : m_aDelegate.resolveCollection (aUri);
+      final ICommonsList <? extends IXdmItem> aItems = m_aDelegate == null ? null
+                                                                           : m_aDelegate.resolveCollection (aUri);
       if (aItems == null || !m_bStrips)
         return aItems;
       final ICommonsList <IXdmItem> ret = new CommonsArrayList <> (aItems.size ());
@@ -803,9 +836,9 @@ public final class Engine
   }
 
   /**
-   * Get the step count the trace listener measures with: the executed instructions of the
-   * execution budget (shared with the transformations started by <code>fn:transform</code>) plus
-   * the XPath steps of this run. Only the difference of two values is meaningful.
+   * Get the step count the trace listener measures with: the executed instructions of the execution
+   * budget (shared with the transformations started by <code>fn:transform</code>) plus the XPath
+   * steps of this run. Only the difference of two values is meaningful.
    *
    * @return The current step count.
    */
@@ -1270,7 +1303,8 @@ public final class Engine
     // Optimisation: a pattern that reads only the node kind (@*|node(), *, text()) is not matched;
     // the cancellation check of _findRule stands for its own
     if (nKindMask != 0 && m_aExpressionTraceListener == null)
-      return aItem instanceof final IXdmNode aNode && (nKindMask & (1 << NodeTestMatcher.getKind (aNode).ordinal ())) != 0;
+      return aItem instanceof final IXdmNode aNode &&
+             (nKindMask & (1 << NodeTestMatcher.getKind (aNode).ordinal ())) != 0;
     return _isPatternMatch (aRule, aMode, aItem, aCtx);
   }
 
@@ -1675,7 +1709,11 @@ public final class Engine
         try
         {
           // XSLT 3.0 section 5.2: without XPath 1.0 compatibility mode
-          aConverted = SequenceTypeMatcher.convert (aRaw, aTemplate.getAs (), aCtx.getDynamicContext (), "XTTE0505", false);
+          aConverted = SequenceTypeMatcher.convert (aRaw,
+                                                    aTemplate.getAs (),
+                                                    aCtx.getDynamicContext (),
+                                                    "XTTE0505",
+                                                    false);
         }
         catch (final XPathException ex)
         {
@@ -1692,7 +1730,6 @@ public final class Engine
       leaveDepth ();
     }
   }
-
 
   /**
    * Invoke a template rule for an item (apply-templates, next-match, apply-imports). With a trace
@@ -1859,7 +1896,8 @@ public final class Engine
     m_aLastScopeSourceDeclaring = aDeclaring;
     if (aDeclaring == null)
       return;
-    // Optimisation: the copies of the elements below one declaring element (an identity transform of
+    // Optimisation: the copies of the elements below one declaring element (an identity transform
+    // of
     // a document whose namespaces are declared on its document element) share one map instead of
     // building the in-scope namespaces per element
     if (aDeclaring != m_aLastNamespaceSource)
@@ -2329,10 +2367,10 @@ public final class Engine
    * needed; the string itself keeps its hash code, a new prefixed string per indexed node and per
    * lookup had to hash it again). xs:decimal and xs:integer values give their exact value
    * ({@link AtomicComparator#getCanonicalNumber(Object)}, a {@link BigInteger} or
-   * {@link BigDecimal}), xs:double values a {@link Double} and xs:float values a {@link Float}, with
-   * negative zero normalised to zero; {@link KeyIndex#find(Object)} finds the numbers of the other
-   * kinds that eq makes equal. NaN gives a unique object that is never searched for in a single-value
-   * lookup. Other values use {@link AtomicComparator#getMapKey(XdmAtomic)}.
+   * {@link BigDecimal}), xs:double values a {@link Double} and xs:float values a {@link Float},
+   * with negative zero normalised to zero; {@link KeyIndex#find(Object)} finds the numbers of the
+   * other kinds that eq makes equal. NaN gives a unique object that is never searched for in a
+   * single-value lookup. Other values use {@link AtomicComparator#getMapKey(XdmAtomic)}.
    *
    * @param aValue
    *        The atomic value.
@@ -2362,10 +2400,11 @@ public final class Engine
   }
 
   /**
-   * The lookup key of an atom of a composite key value: a number gives its xs:double value (negative
-   * zero normalised, NaN a unique object), any other value its lookup key of
+   * The lookup key of an atom of a composite key value: a number gives its xs:double value
+   * (negative zero normalised, NaN a unique object), any other value its lookup key of
    * {@link #_getKeyValue(XdmAtomic, ICollation)}. Numbers equal under eq give equal keys, except a
-   * decimal and a float (see {@link KeyIndex#findNumericTuple(ICommonsList, XdmSequence, DynamicContext)}).
+   * decimal and a float (see
+   * {@link KeyIndex#findNumericTuple(ICommonsList, XdmSequence, DynamicContext)}).
    */
   @NonNull
   private static Object _getTupleKeyValue (@NonNull final XdmAtomic aValue, @Nullable final ICollation aCollation)
@@ -2640,8 +2679,8 @@ public final class Engine
   /**
    * Get the number of nodes whose key values were read directly.
    *
-   * @return The number of nodes (in this JVM) whose key values a use expression
-   *         <code>@a</code> or <code>c</code> gave without being evaluated (see
+   * @return The number of nodes (in this JVM) whose key values a use expression <code>@a</code> or
+   *         <code>c</code> gave without being evaluated (see
    *         {@link KeyDefinition#getDirectUseStep()}). For tests that need to know which path ran:
    *         the index is the same either way.
    */
@@ -2665,9 +2704,10 @@ public final class Engine
 
   /**
    * The key name a key() call with this name as written and this static context resolved to, if it
-   * is one of the last two names resolved (see {@link #setRecentKeyName(String, StaticContext, XdmQName)}).
-   * A key name is resolved against the namespaces of the static context only, so the same text in the
-   * same static context always gives the same name.
+   * is one of the last two names resolved (see
+   * {@link #setRecentKeyName(String, StaticContext, XdmQName)}). A key name is resolved against the
+   * namespaces of the static context only, so the same text in the same static context always gives
+   * the same name.
    *
    * @param sLexical
    *        The key name as written.
@@ -2688,7 +2728,8 @@ public final class Engine
   }
 
   /**
-   * Remember a key name resolved for a key() call, for {@link #getRecentKeyName(String, StaticContext)}.
+   * Remember a key name resolved for a key() call, for
+   * {@link #getRecentKeyName(String, StaticContext)}.
    *
    * @param sLexical
    *        The key name as written.
@@ -2777,10 +2818,16 @@ public final class Engine
                                          @Nullable final StaticContext aCallerSC)
   {
     final KeyLookup aLookup0 = m_aRecentKeyLookup0;
-    if (aLookup0 != null && aLookup0.root () == aRoot && aLookup0.staticContext () == aCallerSC && aLookup0.name ().equals (aName))
+    if (aLookup0 != null &&
+        aLookup0.root () == aRoot &&
+        aLookup0.staticContext () == aCallerSC &&
+        aLookup0.name ().equals (aName))
       return aLookup0;
     final KeyLookup aLookup1 = m_aRecentKeyLookup1;
-    if (aLookup1 != null && aLookup1.root () == aRoot && aLookup1.staticContext () == aCallerSC && aLookup1.name ().equals (aName))
+    if (aLookup1 != null &&
+        aLookup1.root () == aRoot &&
+        aLookup1.staticContext () == aCallerSC &&
+        aLookup1.name ().equals (aName))
       return aLookup1;
     return null;
   }
@@ -2917,7 +2964,10 @@ public final class Engine
     final KeyIndex aIndex = aLookup.index ();
     final ICollation aCollation = aLookup.collation ();
     XdmSequence ret;
-    if (!aLookup.composite () && aValues.size () == 1 && aValues.get (0) instanceof final IXdmNode aValueNode && _isUntyped (aValueNode))
+    if (!aLookup.composite () &&
+        aValues.size () == 1 &&
+        aValues.get (0) instanceof final IXdmNode aValueNode &&
+        _isUntyped (aValueNode))
     {
       // Optimisation: an untyped node atomises to one string-like value, its string value, whose
       // lookup key is the string (or its collation key), also in backwards compatible mode; no
@@ -3000,10 +3050,10 @@ public final class Engine
   }
 
   /**
-   * Check the syntax of a scheme-based XPointer (XPointer Framework section 3.3):
-   * one or more parts <code>SchemeName(SchemeData)</code>, separated by optional
-   * whitespace, with balanced parentheses in the data and <code>^</code> escaping
-   * <code>(</code>, <code>)</code> and <code>^</code>.
+   * Check the syntax of a scheme-based XPointer (XPointer Framework section 3.3): one or more parts
+   * <code>SchemeName(SchemeData)</code>, separated by optional whitespace, with balanced
+   * parentheses in the data and <code>^</code> escaping <code>(</code>, <code>)</code> and
+   * <code>^</code>.
    *
    * @param s
    *        The fragment identifier.
@@ -3083,7 +3133,10 @@ public final class Engine
       // section 5), a shorthand pointer (an NCName) or scheme-based; anything else is XTDE1160
       // (go-xslt e366e1a, W3C case error-1160a)
       if (!sFragment.isEmpty () && !XmlNames.isNCName (sFragment) && !_isSchemeBasedPointer (sFragment))
-        throw new XPathException ("XTDE1160", "The fragment identifier '" + sFragment + "' is not a valid XPointer for an XML resource");
+        throw new XPathException ("XTDE1160",
+                                  "The fragment identifier '" +
+                                              sFragment +
+                                              "' is not a valid XPointer for an XML resource");
     }
     IXdmNode aDoc;
     // The same key as fn:doc, of the same package
@@ -3393,8 +3446,7 @@ public final class Engine
   /**
    * Get the replacement output definition of the principal result.
    *
-   * @return The replacement output definition of the principal result, or
-   *         <code>null</code>.
+   * @return The replacement output definition of the principal result, or <code>null</code>.
    */
   @Nullable
   public OutputDefinition getPrincipalOutputDefinition ()
@@ -3427,8 +3479,7 @@ public final class Engine
   /**
    * Get the stylesheet element of the principal module.
    *
-   * @return The stylesheet element of the principal module, or
-   *         <code>null</code>.
+   * @return The stylesheet element of the principal module, or <code>null</code>.
    */
   @Nullable
   public XslElement getPrincipalRoot ()
